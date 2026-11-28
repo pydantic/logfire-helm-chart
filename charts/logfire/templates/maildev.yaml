@@ -95,7 +95,7 @@ spec:
   ingressClassName: {{ . }}
   {{- end }}
   rules:
-    - host: {{ .Values.ingress.maildevHostname }}
+    - host: {{ with .Values.ingress.maildevHostname }}{{ . | quote }}{{ end }}
       http:
         paths:
           - path: /
@@ -109,7 +109,7 @@ spec:
   tls:
     - secretName: logfire-maildev-cert
       hosts:
-        - {{ .Values.ingress.maildevHostname }}
+        - {{ with .Values.ingress.maildevHostname }}{{ . | quote }}{{ end }}
   {{- end }}
 {{- end }}
 {{- if and .Values.gateway.enabled (or (not $intakeHosts) .Values.gateway.maildevHostname) }}

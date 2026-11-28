@@ -1101,3 +1101,24 @@ tests:
           pattern: "apiHost: window\\.location\\.host,"
         template: templates/logfire-frontend-service-config.yaml
         documentSelector: {path: metadata.name, value: logfire-frontend-service-config}
+
+  # The exact ingest-only hostname takes precedence over the wildcard in an Ingress.
+  - it: renders wildcard Ingress hostnames as strings, for the UI next to an ingest-only hostname and for maildev
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: true, tls: true, hostnames: ["*.example.com"], maildevHostname: "*.mail.example.com"}
+      intake: {hostnames: [ingest.example.com]}
+    templates: [templates/logfire-api-ingress.yaml, templates/maildev.yaml]
+    asserts:
+      - equal: {path: "spec.rules[0].host", value: "*.example.com"}
+        template: templates/logfire-api-ingress.yaml
+      - equal: {path: "spec.rules[1].host", value: ingest.example.com}
+        template: templates/logfire-api-ingress.yaml
+      - equal: {path: "spec.tls[0].hosts", value: ["*.example.com", ingest.example.com]}
+        template: templates/logfire-api-ingress.yaml
+      - equal: {path: "spec.rules[0].host", value: "*.mail.example.com"}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: Ingress}
+      - equal: {path: "spec.tls[0].hosts", value: ["*.mail.example.com"]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: Ingress}
