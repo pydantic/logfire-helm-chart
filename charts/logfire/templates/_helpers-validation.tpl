@@ -56,6 +56,10 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
       "At least one hostname is required for Logfire. Set gateway.hostnames or ingress.hostnames so the chart can generate public URLs and CORS settings." -}}
 {{- end -}}
 
+{{- if not (has (($values.haproxy | default dict).corsOriginMatch | default "exact") (list "exact" "prefix")) -}}
+  {{- fail "haproxy.corsOriginMatch must be exact or prefix." -}}
+{{- end -}}
+
 {{- if and $values.gateway.enabled $values.gateway.create (not $values.gateway.gatewayClassName) -}}
   {{- fail
       "gateway.gatewayClassName is required when gateway.create is true. Specify the GatewayClass name (e.g., 'istio', 'cilium', 'nginx', 'envoy-gateway')." -}}

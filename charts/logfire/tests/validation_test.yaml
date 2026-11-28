@@ -1283,3 +1283,8 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "integrations.slack.clientSecret and integrations.slack.signingSecret are required"
+
+  - it: rejects an unknown haproxy.corsOriginMatch
+    set: {haproxy: {corsOriginMatch: contains}}
+    asserts:
+      - failedTemplate: {errorPattern: "haproxy.corsOriginMatch must be exact or prefix"}

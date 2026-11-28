@@ -177,6 +177,17 @@ ingress:
     - logfire.example.com
 ```
 
+Every listed hostname is a CORS origin for the API. `logfire-service` grants CORS to an origin that equals `<scheme>://<hostname>` and adds `Vary: Origin`.
+It does not grant an origin with another port or a suffix, such as `https://logfire.example.com:8443`.
+If people open the UI on an origin that the hostnames do not list, list it, or set `haproxy.corsOriginMatch: prefix` until you have.
+`prefix` restores the old behavior: it grants any origin that starts with a listed URL, including `https://logfire.example.com.evil.example`, and the responses of the backend carry credentials for it.
+Only the preflight answer of `prefix` lacks the credentials header.
+The preflight answer for an exact match allows credentials, as the backend does, and lists the methods and request headers that the UI sends cross-origin.
+
+When a service answers with a redirect to its own in-cluster name, `logfire-service` rewrites the `Location` header to the path, so the browser stays on the public hostname.
+It rewrites only redirects to Logfire's own services and leaves every other redirect unchanged.
+It also leaves a redirect whose path starts with `//` or `/\`, because a browser would read the rewritten value as another host.
+
 Logfire Live View needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.
 A successful handshake returns `101 Switching Protocols`.
 Some controllers need extra configuration. For example, the [F5 NGINX Ingress Controller](https://docs.nginx.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/) needs this annotation:

@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.15.5-rc.5](https://img.shields.io/badge/Version-0.15.5--rc.5-informational?style=flat-square) ![AppVersion: 9f15587a](https://img.shields.io/badge/AppVersion-9f15587a-informational?style=flat-square)
+![Version: 0.15.5-rc.7](https://img.shields.io/badge/Version-0.15.5--rc.7-informational?style=flat-square) ![AppVersion: 9f15587a](https://img.shields.io/badge/AppVersion-9f15587a-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -175,6 +175,17 @@ ingress:
   hostnames:
     - logfire.example.com
 ```
+
+Every listed hostname is a CORS origin for the API. `logfire-service` grants CORS to an origin that equals `<scheme>://<hostname>` and adds `Vary: Origin`.
+It does not grant an origin with another port or a suffix, such as `https://logfire.example.com:8443`.
+If people open the UI on an origin that the hostnames do not list, list it, or set `haproxy.corsOriginMatch: prefix` until you have.
+`prefix` restores the old behavior: it grants any origin that starts with a listed URL, including `https://logfire.example.com.evil.example`, and the responses of the backend carry credentials for it.
+Only the preflight answer of `prefix` lacks the credentials header.
+The preflight answer for an exact match allows credentials, as the backend does, and lists the methods and request headers that the UI sends cross-origin.
+
+When a service answers with a redirect to its own in-cluster name, `logfire-service` rewrites the `Location` header to the path, so the browser stays on the public hostname.
+It rewrites only redirects to Logfire's own services and leaves every other redirect unchanged.
+It also leaves a redirect whose path starts with `//` or `/\`, because a browser would read the rewritten value as another host.
 
 Logfire Live View needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.
 A successful handshake returns `101 Switching Protocols`.
@@ -911,7 +922,8 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | gateway.tls | string | nil (uses ingress.tls) | Enable TLS/HTTPS for the Gateway listener. If not set, falls back to ingress.tls for backward compatibility. Also overrides the app's public URL scheme/CORS behavior (http vs https URLs) whenever set. |
 | gateway.tlsSecretName | string | nil (uses ingress.secretName) | TLS Secret name for the Gateway listener certificate. If not set, falls back to ingress.secretName for backward compatibility. |
 | groupOrganizationMapping | list | `[]` | Grant Logfire organization and project roles to members of identity-provider groups when they sign in |
-| haproxy | object | `{"image":{"pullPolicy":"IfNotPresent","repository":"haproxy","tag":"3.4"},"podSecurityContext":{},"securityContext":{}}` | HAProxy image configuration (used by the service and feature-flag proxies) |
+| haproxy | object | `{"corsOriginMatch":"exact","image":{"pullPolicy":"IfNotPresent","repository":"haproxy","tag":"3.4"},"podSecurityContext":{},"securityContext":{}}` | HAProxy image configuration (used by the service and feature-flag proxies) |
+| haproxy.corsOriginMatch | string | `"exact"` | How `logfire-service` matches a request `Origin` against the public URLs to grant CORS. `exact` grants only `<scheme>://<hostname>` for a listed hostname. `prefix` also grants any origin that starts with a public URL, such as `https://<host>.evil.example` or `https://<host>:8443`, and the backend's responses carry credentials for it. Only the preflight answer lacks the credentials header. Use `prefix` only until the hostnames list every origin that people open the UI on. |
 | haproxy.podSecurityContext | object | `{}` | Pod SecurityContext for the HAProxy pod. Defaults to the chart-wide `podSecurityContext`. |
 | haproxy.securityContext | object | `{}` | Container SecurityContext for the HAProxy proxies. The chart default pins the numeric identity the image already uses, so the kubelet can verify `runAsNonRoot`, applies the portable controls (no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp), and makes the image root read-only. The chart-wide `securityContext` merges over that default and this value merges over both; set a field to `null` to clear it. HAProxy writes no file outside its mounts, so it needs no scratch volume. |
 | hooksAnnotations | string | `nil` | Custom annotations for migration Jobs (uncomment as needed, e.g., with Argo CD hooks) |

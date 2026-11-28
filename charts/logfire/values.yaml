@@ -1762,6 +1762,12 @@ haproxy:
     repository: haproxy
     tag: "3.4"
     pullPolicy: IfNotPresent
+  # -- How `logfire-service` matches a request `Origin` against the public URLs to grant CORS.
+  # `exact` grants only `<scheme>://<hostname>` for a listed hostname. `prefix` also grants any origin
+  # that starts with a public URL, such as `https://<host>.evil.example` or `https://<host>:8443`, and the
+  # backend's responses carry credentials for it. Only the preflight answer lacks the credentials header.
+  # Use `prefix` only until the hostnames list every origin that people open the UI on.
+  corsOriginMatch: exact
   # -- Container SecurityContext for the HAProxy proxies. The chart default pins the numeric
   # identity the image already uses, so the kubelet can verify `runAsNonRoot`, applies the
   # portable controls (no privilege escalation, all capabilities dropped, `RuntimeDefault`
