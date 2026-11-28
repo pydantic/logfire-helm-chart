@@ -1311,3 +1311,53 @@ tests:
       gateway: {enabled: true, create: false, name: shared, hostnames: [a1.example.com, a2.example.com, a3.example.com, a4.example.com, a5.example.com, a6.example.com, a7.example.com, a8.example.com, a9.example.com, a10.example.com, a11.example.com, a12.example.com, a13.example.com, a14.example.com, a15.example.com, a16.example.com, a17.example.com]}
     asserts:
       - failedTemplate: {errorPattern: "gateway.hostnames lists 17 hostnames, but an HTTPRoute lists at most 16"}
+
+  - it: rejects an intake.hostnames entry that is not a lowercase hostname
+    set: {intake: {hostnames: ["ingest.example.com:4318"]}}
+    asserts:
+      - failedTemplate: {errorPattern: "intake.hostnames\\[0\\] .* is not a valid hostname"}
+
+  - it: rejects an intake.hostnames entry that is not a string
+    set: {intake: {hostnames: [123]}}
+    asserts:
+      - failedTemplate: {errorPattern: "intake.hostnames\\[0\\] must be a string"}
+
+  - it: rejects more than 16 intake hostnames on a Gateway
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: false, name: shared}
+      intake: {hostnames: [i1.example.com, i2.example.com, i3.example.com, i4.example.com, i5.example.com, i6.example.com, i7.example.com, i8.example.com, i9.example.com, i10.example.com, i11.example.com, i12.example.com, i13.example.com, i14.example.com, i15.example.com, i16.example.com, i17.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "intake.hostnames lists 17 hostnames, but an HTTPRoute lists at most 16"}
+
+  # The UI route and the ingest-only route attach to the listeners of their own hostnames.
+  - it: rejects a gateway.sectionName that names one listener when intake.hostnames is set
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, tls: true, sectionName: https-1, hostnames: [app.example.com, www.example.com]}
+      intake: {hostnames: [ingest.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.sectionName .* names one listener, but with intake.hostnames"}
+
+  # The Ingress reads ingress.hostnames even when gateway.hostnames is set.
+  - it: rejects an intake hostname that is also a frontend hostname
+    set:
+      ingress: {enabled: true, hostnames: [app.example.com, ingest.example.com]}
+      gateway: {hostnames: [other.example.com]}
+      intake: {hostnames: [ingest.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "is also a frontend hostname"}
+
+  - it: rejects a maildev hostname that is also an intake hostname
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: true, maildevHostname: ingest.example.com}
+      intake: {hostnames: [ingest.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "ingress.maildevHostname .* is also a frontend or ingest-only hostname"}
+
+  # Two Gateway listeners with one hostname make the Gateway invalid.
+  - it: rejects an intake hostname that repeats an earlier entry
+    set: {intake: {hostnames: [ingest.example.com, other.example.com, ingest.example.com]}}
+    asserts:
+      - failedTemplate: {errorPattern: "intake.hostnames\\[2\\] .* repeats an earlier entry"}

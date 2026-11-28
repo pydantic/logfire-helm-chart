@@ -201,7 +201,8 @@ gateway:
   # named `<name>`, `<name>-1`, `<name>-2`, ..., where `<name>` is `https` with TLS, `http` without, or
   # each `gateway.listeners[].name`. Empty attaches the route to the whole Gateway, `<name>` attaches it to
   # the listener of each of its hostnames, and the name of one listener, such as `https-1`, attaches it to
-  # that listener only. Any other name fails the render.
+  # that listener only, unless `intake.hostnames` is set, which needs empty or `<name>`. Any other name
+  # fails the render.
   sectionName: ""
 
   # -- Gateway addresses (optional, only used when create is true).
@@ -890,10 +891,26 @@ aiGatewayOauth:
   # -- OAuth authorization server issuer URL used by the AI gateway.
   issuer: ""
 
+# -- Ingest-only hostnames: hosts that receive telemetry and serve no UI, such as an `ingest.example.com`
+# that SDKs and browsers send OTLP to while people open the UI on another host. The chart gives them
+# their own HTTPRoute, or their own Ingress rules, for the OTLP paths, the intake OAuth metadata,
+# `/v1/info` and `/health`. Every other path answers `404` there, so they do not serve the public API,
+# including the SDK's managed variables (`/v1/variables/`...): point those clients at a UI hostname.
+# They are allowed in the browser's `connect-src`. They are not CORS origins, sign-in redirect URIs or
+# nginx server names.
+intake:
+  # -- Ordered list of ingest-only hostnames, each a lowercase DNS name without a scheme, a port or a
+  # wildcard. Do not repeat a `gateway.hostnames` or `ingress.hostnames` entry here, and list each
+  # hostname once. The first entry is the default intake OAuth resource
+  # (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and where the browser sends its own
+  # telemetry, so browsers must be able to reach it. Empty means the first UI hostname.
+  hostnames: []
+  #   - ingest.example.com
+
 # -- OTLP intake OAuth metadata configuration.
-# When `resourceUrl` is empty, the chart derives the self-hosted resource URL
-# from the primary Logfire URL:
-#   resourceUrl = <logfire.url>/v1
+# When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the first
+# `intake.hostnames` entry, or else from the primary Logfire URL:
+#   resourceUrl = <first intake hostname or logfire.url>/v1
 intakeOauth:
   # -- Public OTLP intake resource URL (RFC 8707 audience).
   resourceUrl: ""

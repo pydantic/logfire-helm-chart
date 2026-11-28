@@ -200,6 +200,46 @@ It keeps a value that arrives with the request and sets the header to `Host` onl
 That suits a proxy in front that rewrites `Host` and passes the public host in `X-Forwarded-Host`.
 Set `haproxy.overwriteForwardedHost: true` when every request reaches `logfire-service` with its public `Host` unchanged, so that no client can choose what the services read.
 
+To receive telemetry on a hostname that is not a UI hostname, list it in `intake.hostnames` and keep it out of `gateway.hostnames` and `ingress.hostnames`:
+
+```yaml
+gateway:
+  hostnames:
+    - logfire.example.com
+intake:
+  hostnames:
+    - ingest.example.com
+```
+
+An ingest-only hostname gets its own HTTPRoute, or its own Ingress rules, for the OTLP paths, the intake OAuth metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info` and `/health`.
+Every other path, including `/`, `/ui-api`, `/auth-api` and `/mcp`, answers `404` there.
+The hostname is allowed in the browser's `connect-src`. It is not a CORS origin, a sign-in redirect URI or an nginx server name.
+The first entry is the default intake OAuth resource (`https://ingest.example.com/v1`) and where the browser sends its own telemetry, so people's browsers must be able to reach it.
+Set `intakeOauth.resourceUrl` to choose another resource. A client that asks for another intake hostname as its OAuth resource gets `invalid_target`.
+The OAuth issuer uses the first UI hostname, so moving that hostname into `intake.hostnames` changes it.
+Setting `intakeOauth.resourceUrl` keeps the intake resource URL, but OAuth, MCP and CLI clients must authorize again, and identity providers need the new callback URL.
+The certificate of your Ingress or Gateway must cover the hostname.
+
+Ingest-only hostnames do not serve the public API, including the SDK's managed variables (`/v1/variables/`...). Point those clients at a UI hostname.
+The render fails when an entry is not a string or not a lowercase hostname, when it repeats an earlier entry, or when it is also a frontend hostname.
+With a Gateway, it also fails for more than 16 entries, the limit of an HTTPRoute.
+A wildcard frontend hostname such as `*.example.com` may cover an ingest-only hostname: the exact hostname takes precedence in an Ingress and in the Gateway API, and `logfire-service` answers `404` there for every path that is not an intake path.
+`gateway.filters` and `gateway.matches` apply to the UI route only.
+The chart creates one Gateway listener per hostname, the UI hostnames first, then the ingest-only ones, and last the maildev hostname.
+With `gateway.create: true` and `intake.hostnames`, `gateway.sectionName` must be empty or a listener name such as `https`, because the UI route and the ingest-only route attach to the listener of each of their hostnames.
+With `gateway.create: false`, `gateway.sectionName` must be empty or name a listener whose hostname covers the ingest-only hostnames too, because it is used as given for both routes.
+The dev-only maildev route (`dev.deployMaildev`) has no path limit, so with `intake.hostnames` set it renders only when `gateway.maildevHostname`, or `ingress.maildevHostname` for an Ingress, is set. Use a hostname of its own.
+
+An Ingress renders the ingest-only paths as `Exact` rules, except `/.well-known/oauth-protected-resource/v1`.
+That path is `ImplementationSpecific`, because ingress-nginx v1.12.0 to v1.12.5 and v1.13.0 to v1.13.1 reject a dot in an `Exact` or `Prefix` path ([kubernetes/ingress-nginx#13798](https://github.com/kubernetes/ingress-nginx/pull/13798)). The controller may match it as a prefix.
+The ingest-only rules are in the same Ingress object as the UI rules, so `ingress.annotations` and the TLS settings apply to them too, and per-host access control, such as source ranges for the UI only, needs the Gateway API or controller-level configuration.
+
+`logfire-service` also guards the ingest-only hostnames, because ingress controllers differ in how they match paths.
+A request whose `Host`, or any `X-Forwarded-Host` entry, is an ingest-only hostname gets `404` unless its path is exactly one of the paths above, in any method.
+The host is compared without case, a trailing dot or a port.
+The guard keys on the `Host` or `X-Forwarded-Host` that reaches `logfire-service`, so any per-host access control in front of it must apply to that same host.
+With `haproxy.overwriteForwardedHost: true`, only `Host` counts.
+
 Logfire Live View needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.
 A successful handshake returns `101 Switching Protocols`.
 Some controllers need extra configuration. For example, the [F5 NGINX Ingress Controller](https://docs.nginx.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/) needs this annotation:

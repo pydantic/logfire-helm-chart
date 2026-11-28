@@ -88,6 +88,41 @@ and a Gateway is invalid when two listeners have one port and hostname. */ -}}
   {{- end -}}
 {{- end -}}
 
+{{- /* An ingest-only hostname is written into HAProxy ACLs, so it must be a lowercase RFC 1123 name. A
+repeated hostname gives the Gateway two listeners with one hostname, and the Gateway is invalid. The frontend
+hostnames are the URL hostnames and the hostnames that the Ingress renders. */ -}}
+{{- $frontendHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
+{{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{- if and $values.gateway.enabled (gt (len $intakeHosts) 16) -}}
+  {{- fail (printf "intake.hostnames lists %d hostnames, but an HTTPRoute lists at most 16." (len $intakeHosts)) -}}
+{{- end -}}
+{{- range $index, $host := $intakeHosts -}}
+  {{- if not (kindIs "string" $host) -}}
+    {{- fail
+        (printf "intake.hostnames[%d] must be a string, got %v. Quote the hostname." $index $host) -}}
+  {{- end -}}
+  {{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" (toString $host)) -}}
+    {{- fail
+        (printf "intake.hostnames[%d] %q is not a valid hostname. List a bare lowercase hostname, such as ingest.example.com, without a scheme, a port, a wildcard or a path." $index $host) -}}
+  {{- end -}}
+  {{- if has $host (slice $intakeHosts 0 $index) -}}
+    {{- fail
+        (printf "intake.hostnames[%d] %q repeats an earlier entry. List each ingest-only hostname once." $index $host) -}}
+  {{- end -}}
+  {{- if has $host $frontendHosts -}}
+    {{- fail
+        (printf "intake.hostnames[%d] %q is also a frontend hostname. An ingest-only hostname serves no UI, so remove it from gateway.hostnames or ingress.hostnames, or from intake.hostnames." $index $host) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* The dev-only maildev route has no path limit, so it must not share a hostname with a frontend or ingest-only host. */ -}}
+{{- range $kind := list "gateway" "ingress" -}}
+  {{- $maildevHost := lower (toString ((index $values $kind).maildevHostname | default "")) -}}
+  {{- if and $intakeHosts $values.dev.deployMaildev (index $values $kind).enabled $maildevHost (or (has $maildevHost $frontendHosts) (has $maildevHost $intakeHosts)) -}}
+    {{- fail (printf "%s.maildevHostname %q is also a frontend or ingest-only hostname. Use a hostname of its own." $kind $maildevHost) -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if not $values.dev.deployPostgres -}}
   {{- if $values.postgresSecret.enabled -}}
     {{- if not $values.postgresSecret.name -}}

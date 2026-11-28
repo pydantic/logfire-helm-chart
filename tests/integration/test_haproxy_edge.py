@@ -96,3 +96,97 @@ def test_x_forwarded_host_is_kept_unless_overwrite_sets_it_from_the_host(default
     with running_proxy({**HOSTS, "haproxy": {"overwriteForwardedHost": True}}) as proxy:
         proxy.send("/", APP, sent)
         assert proxy.upstream_requests[-1]["x-forwarded-host"] == APP
+
+
+INTAKE = "ingest.example.com"
+INTAKE_HOSTS = {**HOSTS, "intake": {"hostnames": [INTAKE]}}
+INTAKE_PATHS = {
+    "/v1/traces": "logfire-ff-ingest",
+    "/v1/firehose/logs": "logfire-ff-ingest",
+    "/.well-known/oauth-protected-resource/v1": "logfire-backend",
+    "/v1/info": "logfire-backend",
+    "/health": "logfire-frontend-service",
+}
+# Paths that an ingress controller can route to an intake rule after it normalizes or prefix-matches them.
+OTHER_PATHS = {
+    "root": "/",
+    "ui-api": "/ui-api/x",
+    "dex-dot-segment": "/auth-api/../v1/traces",
+    "encoded-slash-dot-segments": "/api/x/..%2F..%2Fv1/traces",
+    "below-well-known": "/.well-known/oauth-protected-resource/v1/x",
+    "trailing-slash": "/v1/traces/",
+    "other-case": "/V1/traces",
+}
+
+
+@pytest.fixture(scope="module")
+def guarded() -> Iterator[Proxy]:
+    with running_proxy(INTAKE_HOSTS) as proxy:
+        yield proxy
+
+
+def test_an_intake_host_reaches_each_intake_path_at_its_backend_in_any_method(guarded: Proxy) -> None:
+    for path, service in INTAKE_PATHS.items():
+        assert guarded.served_by(path, INTAKE) == service, path
+    assert guarded.served_by("/v1/traces?x=%2e%2e/y", INTAKE) == "logfire-ff-ingest"
+    assert guarded.send("/v1/traces", INTAKE, method="POST").status == 200
+    assert preflight(guarded, ORIGIN, "/v1/traces", INTAKE).headers["access-control-allow-origin"] == ORIGIN
+
+
+@pytest.mark.parametrize("path", OTHER_PATHS.values(), ids=OTHER_PATHS.keys())
+def test_an_intake_host_answers_404_for_any_other_path_before_any_upstream(guarded: Proxy, path: str) -> None:
+    before = len(guarded.upstream_requests)
+    reply = guarded.send(path, INTAKE)
+    assert reply.status == 404 and reply.headers["cache-control"] == "no-store"
+    assert guarded.send(path, INTAKE, method="OPTIONS").status == 404
+    assert len(guarded.upstream_requests) == before
+
+
+# Spellings that nginx and other proxies accept and forward as written.
+@pytest.mark.parametrize(
+    "host", [INTAKE.upper(), f"{INTAKE}:8443", f"{INTAKE}.", f"{INTAKE}:", f"{INTAKE}:abc", f"{INTAKE}:443.", f"{INTAKE}:8443:1"]
+)
+def test_an_intake_host_is_recognised_in_any_spelling(guarded: Proxy, host: str) -> None:
+    assert guarded.served_by("/ui-api/x", host) is None
+
+
+@pytest.mark.parametrize(
+    "forwarded",
+    [
+        (INTAKE,),
+        (f"{APP}, {INTAKE}",),
+        (APP, INTAKE),
+        (INTAKE.upper(),),
+        (f"{INTAKE}:abc",),
+        (f"{INTAKE}.",),
+        (f"   {INTAKE}  ",),
+        (*[APP] * 12, INTAKE),
+        (",".join([APP] * 20 + [INTAKE]),),
+    ],
+    ids=["alone", "in-a-list", "second-line", "upper-case", "malformed-port", "trailing-dot", "padded", "13th-line", "21st-entry"],
+)
+def test_an_intake_host_named_in_x_forwarded_host_is_guarded(guarded: Proxy, forwarded: tuple[str, ...]) -> None:
+    headers = [("X-Forwarded-Host", value) for value in forwarded]
+    assert guarded.served_by("/v1/traces", APP, headers) == "logfire-ff-ingest"
+    assert guarded.served_by("/ui-api/x", APP, headers) is None
+
+
+def test_many_x_forwarded_host_lines_that_name_no_intake_host_are_not_guarded(guarded: Proxy) -> None:
+    lines = [("X-Forwarded-Host", APP)] * 12
+    assert guarded.served_by("/ui-api/x", APP, lines) == "logfire-backend"
+
+
+def test_the_guard_reads_the_host_of_an_absolute_form_request_line(guarded: Proxy) -> None:
+    assert guarded.served_by(f"http://{INTAKE}/auth-api/../v1/traces", None) is None
+
+
+def test_a_ui_host_is_not_guarded_and_with_overwrite_only_the_host_counts(guarded: Proxy) -> None:
+    for path in OTHER_PATHS.values():
+        assert guarded.send(path, APP, [("X-Forwarded-Host", f"{APP}:8443")]).status == 200, path
+    with running_proxy({**INTAKE_HOSTS, "haproxy": {"overwriteForwardedHost": True}}) as proxy:
+        assert proxy.served_by("/ui-api/x", APP, [("X-Forwarded-Host", INTAKE)]) == "logfire-backend"
+        assert proxy.served_by("/ui-api/x", INTAKE) is None
+
+
+def test_without_intake_hostnames_no_host_is_guarded(default: Proxy) -> None:
+    assert default.send("/ui-api/x", INTAKE).status == 200

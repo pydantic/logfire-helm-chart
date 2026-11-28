@@ -1,5 +1,6 @@
 {{- if .Values.ingress.enabled -}}
-{{- $hosts := .Values.ingress.hostnames -}}
+{{- $hosts := .Values.ingress.hostnames | default list -}}
+{{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $backendPort := 8080 -}}
 {{- if (include "logfire.inClusterTls.enabled" . | eq "true") -}}
   {{- $backendPort = .Values.inClusterTls.httpsPort -}}
@@ -36,10 +37,28 @@ spec:
                 port:
                   number: {{ $backendPort }}
     {{- end }}
+    {{- /* An ingest-only hostname serves only the intake paths. ingress-nginx v1.12.0 to v1.12.5 and
+    v1.13.0 to v1.13.1 reject a dot in an Exact or Prefix path, and ImplementationSpecific is exempt, so
+    the path with a dot uses it. The controller may then match it as a prefix, and the intake guard in
+    logfire-service answers 404 for any path below it. */}}
+    {{- range $intakeHosts }}
+    - host: {{ . }}
+      http:
+        paths:
+          {{- range splitList " " (include "logfire.intake_paths" $) }}
+          - path: {{ . }}
+            pathType: {{ ternary "ImplementationSpecific" "Exact" (contains "." .) }}
+            backend:
+              service:
+                name: logfire-service
+                port:
+                  number: {{ $backendPort }}
+          {{- end }}
+    {{- end }}
   {{- if .Values.ingress.tls }}
   tls:
     - secretName: {{ .Values.ingress.secretName }}
       hosts:
-        {{- toYaml $hosts | nindent 8 }}
+        {{- toYaml (concat $hosts $intakeHosts) | nindent 8 }}
   {{- end }}
 {{- end }}
