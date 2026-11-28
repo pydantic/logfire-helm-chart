@@ -196,7 +196,12 @@ gateway:
   #         - name: logfire-tls-cert
 
   # -- Section name within the Gateway to attach the HTTPRoute to (optional).
-  # Use this when the Gateway has multiple listeners.
+  # Use this when the Gateway has multiple listeners. For a Gateway that the chart does not create
+  # (`create: false`), it is used as given. A Gateway that the chart creates has one listener per hostname,
+  # named `<name>`, `<name>-1`, `<name>-2`, ..., where `<name>` is `https` with TLS, `http` without, or
+  # each `gateway.listeners[].name`. Empty attaches the route to the whole Gateway, `<name>` attaches it to
+  # the listener of each of its hostnames, and the name of one listener, such as `https-1`, attaches it to
+  # that listener only. Any other name fails the render.
   sectionName: ""
 
   # -- Gateway addresses (optional, only used when create is true).
@@ -232,7 +237,9 @@ gateway:
   #   backendRequest: 30s
 
   # -- Hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true).
-  # If not set, no hostname filter is applied to the maildev HTTPRoute.
+  # If not set, no hostname filter is applied to the maildev HTTPRoute. A Gateway that the chart
+  # creates gets a listener for it, after the listeners of the UI hostnames, unless a UI hostname is the
+  # same.
   maildevHostname: ""
 
 

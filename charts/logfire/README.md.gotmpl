@@ -156,6 +156,13 @@ gateway:
 
 The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
 
+The Gateway that the chart creates has one listener per hostname, named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname.
+The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`.
+With `dev.deployMaildev` and `gateway.maildevHostname`, the Gateway also gets a listener for the maildev hostname after the others, unless a UI hostname is the same, and the maildev HTTPRoute attaches to it.
+Leave `gateway.sectionName` empty to attach the HTTPRoute to the whole Gateway.
+Set it to `<name>` to attach the HTTPRoute to the listener of each of its hostnames, or to the name of one listener, such as `<name>-1`, to attach it to that listener only. Any other name fails the render.
+For an existing Gateway, `gateway.sectionName` is used as given.
+
 For an Ingress:
 
 ```yaml

@@ -155,6 +155,13 @@ gateway:
 
 The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
 
+The Gateway that the chart creates has one listener per hostname, named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname.
+The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`.
+With `dev.deployMaildev` and `gateway.maildevHostname`, the Gateway also gets a listener for the maildev hostname after the others, unless a UI hostname is the same, and the maildev HTTPRoute attaches to it.
+Leave `gateway.sectionName` empty to attach the HTTPRoute to the whole Gateway.
+Set it to `<name>` to attach the HTTPRoute to the listener of each of its hostnames, or to the name of one listener, such as `<name>-1`, to attach it to that listener only. Any other name fails the render.
+For an existing Gateway, `gateway.sectionName` is used as given.
+
 For an Ingress:
 
 ```yaml
@@ -918,11 +925,11 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | gateway.hostnames | list | `[]` | Hostname(s) for the Gateway listener and HTTPRoute. If not set, falls back to ingress.hostnames for backward compatibility. These hostnames also override the app's URL/CORS hostnames whenever set. |
 | gateway.labels | object | `{}` | HTTPRoute labels (in addition to standard labels) |
 | gateway.listeners | list | `[]` | Gateway listeners configuration. If not specified, a default HTTP/HTTPS listener will be auto-generated based on tls setting. |
-| gateway.maildevHostname | string | `""` | Hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true). If not set, no hostname filter is applied to the maildev HTTPRoute. |
+| gateway.maildevHostname | string | `""` | Hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true). If not set, no hostname filter is applied to the maildev HTTPRoute. A Gateway that the chart creates gets a listener for it, after the listeners of the UI hostnames, unless a UI hostname is the same. |
 | gateway.matches | list | `[]` | Path matches for the HTTPRoute rules. Defaults to a single prefix match on "/" if not specified. |
 | gateway.name | string | `""` | Name of the Gateway. Used for both created Gateway and HTTPRoute parentRef. If not set, defaults to "logfire-gateway". |
 | gateway.namespace | string | `""` | Namespace of an existing Gateway (only used when create is false). Leave empty to use the same namespace as the HTTPRoute. |
-| gateway.sectionName | string | `""` | Section name within the Gateway to attach the HTTPRoute to (optional). Use this when the Gateway has multiple listeners. |
+| gateway.sectionName | string | `""` | Section name within the Gateway to attach the HTTPRoute to (optional). Use this when the Gateway has multiple listeners. For a Gateway that the chart does not create (`create: false`), it is used as given. A Gateway that the chart creates has one listener per hostname, named `<name>`, `<name>-1`, `<name>-2`, ..., where `<name>` is `https` with TLS, `http` without, or each `gateway.listeners[].name`. Empty attaches the route to the whole Gateway, `<name>` attaches it to the listener of each of its hostnames, and the name of one listener, such as `https-1`, attaches it to that listener only. Any other name fails the render. |
 | gateway.timeouts | object | `{}` | Timeout settings for the HTTPRoute backend. |
 | gateway.tls | string | nil (uses ingress.tls) | Enable TLS/HTTPS for the Gateway listener. If not set, falls back to ingress.tls for backward compatibility. Also overrides the app's public URL scheme/CORS behavior (http vs https URLs) whenever set. |
 | gateway.tlsSecretName | string | nil (uses ingress.secretName) | TLS Secret name for the Gateway listener certificate. If not set, falls back to ingress.secretName for backward compatibility. |

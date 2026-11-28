@@ -111,7 +111,6 @@ spec:
 {{- end }}
 {{- if .Values.gateway.enabled }}
 ---
-{{- $gatewayName := .Values.gateway.name | default "logfire-gateway" -}}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -128,13 +127,7 @@ metadata:
   {{- end }}
 spec:
   parentRefs:
-    - name: {{ $gatewayName }}
-      {{- if and (not .Values.gateway.create) .Values.gateway.namespace }}
-      namespace: {{ .Values.gateway.namespace }}
-      {{- end }}
-      {{- with .Values.gateway.sectionName }}
-      sectionName: {{ . }}
-      {{- end }}
+    {{- include "logfire.gateway_parent_refs" (dict "ctx" . "hosts" (list (.Values.gateway.maildevHostname | default ""))) | trim | nindent 4 }}
   {{- with .Values.gateway.maildevHostname }}
   hostnames:
     - {{ . }}

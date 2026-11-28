@@ -73,6 +73,21 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
       "Both ingress.enabled and gateway.enabled are true. Enable only one of Ingress or Gateway API to avoid routing conflicts. Set ingress.enabled=false to use Gateway API, or gateway.enabled=false to use Ingress." -}}
 {{- end -}}
 
+{{- /* An HTTPRoute lists at most 16 hostnames. The Gateway that the chart creates has a listener per hostname,
+and a Gateway is invalid when two listeners have one port and hostname. */ -}}
+{{- if $values.gateway.enabled -}}
+  {{- $uiHosts := (include "logfire.effective_hostnames" . | fromJson).hosts -}}
+  {{- $uiList := ternary "gateway.hostnames" "ingress.hostnames" (not (empty $values.gateway.hostnames)) -}}
+  {{- if gt (len $uiHosts) 16 -}}
+    {{- fail (printf "%s lists %d hostnames, but an HTTPRoute lists at most 16." $uiList (len $uiHosts)) -}}
+  {{- end -}}
+  {{- range $index, $host := $uiHosts -}}
+    {{- if and $values.gateway.create (has $host (slice $uiHosts 0 $index)) -}}
+      {{- fail (printf "%s[%d] %q repeats an earlier entry. The Gateway that the chart creates has one listener per hostname, so list each hostname once." $uiList $index $host) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if not $values.dev.deployPostgres -}}
   {{- if $values.postgresSecret.enabled -}}
     {{- if not $values.postgresSecret.name -}}

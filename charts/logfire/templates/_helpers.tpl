@@ -334,6 +334,70 @@ cannot return a top-level array.
 {{- end -}}
 {{- end -}}
 
+{{/*
+The hostnames of the listeners that the Gateway created by the chart has, as {"hosts": [...]}: the UI hostnames,
+then the maildev hostname with `dev.deployMaildev`, unless a UI hostname is the same, because two listeners with
+one port and hostname conflict. The listener of the hostname at index `i` is named `<base>`, `<base>-<i>`.
+*/}}
+{{- define "logfire.gateway_listener_hostnames" -}}
+{{- $hosts := (include "logfire.effective_hostnames" . | fromJson).hosts -}}
+{{- $maildev := .Values.gateway.maildevHostname | default "" -}}
+{{- if and .Values.dev.deployMaildev $maildev (not (has $maildev $hosts)) -}}
+  {{- $hosts = append $hosts $maildev -}}
+{{- end -}}
+{{- dict "hosts" $hosts | toJson -}}
+{{- end -}}
+
+{{/*
+The parentRefs of an HTTPRoute, as YAML list items.
+- `gateway.create: false`: the listeners are the customer's, so `gateway.sectionName` is used as given.
+- `gateway.create: true` and no sectionName: one parentRef for the whole Gateway.
+- `gateway.create: true` and a sectionName: the chart creates one listener per hostname, `<base>`, `<base>-1`, ...,
+  where the base is `https` or `http`, or each `gateway.listeners[].name`. A sectionName that is a base gets a
+  parentRef to the listener of each hostname of the route. The name of one listener, such as `<base>-1`, is used
+  as given. Any other name fails.
+Input: dict "ctx" <root> "hosts" <the hostnames of the route>.
+*/}}
+{{- define "logfire.gateway_parent_refs" -}}
+{{- $gateway := .ctx.Values.gateway -}}
+{{- $sections := list ($gateway.sectionName | default "") -}}
+{{- if and $gateway.create $gateway.sectionName -}}
+  {{- $listenerHosts := (include "logfire.gateway_listener_hostnames" .ctx | fromJson).hosts -}}
+  {{- $bases := list -}}
+  {{- range $gateway.listeners -}}
+    {{- $bases = append $bases .name -}}
+  {{- end -}}
+  {{- $bases = $bases | default (list (ternary "https" "http" (include "logfire.effective_tls" .ctx | eq "true"))) -}}
+  {{- $names := list -}}
+  {{- range $base := $bases -}}
+    {{- range $index := until (int (max 1 (len $listenerHosts))) -}}
+      {{- $names = append $names (ternary $base (printf "%s-%d" $base $index) (eq $index 0)) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if has $gateway.sectionName $bases -}}
+    {{- $sections = list -}}
+    {{- range $host := .hosts -}}
+      {{- $index := 0 -}}
+      {{- range $i, $listenerHost := $listenerHosts -}}
+        {{- if eq (toString $listenerHost) (toString $host) -}}{{- $index = $i -}}{{- end -}}
+      {{- end -}}
+      {{- $sections = append $sections (ternary $gateway.sectionName (printf "%s-%d" $gateway.sectionName $index) (eq $index 0)) -}}
+    {{- end -}}
+  {{- else if not (has $gateway.sectionName $names) -}}
+    {{- fail (printf "gateway.sectionName %q is not a listener of the Gateway that the chart creates. Use one of: %s, or leave it empty." $gateway.sectionName (join ", " $bases)) -}}
+  {{- end -}}
+{{- end -}}
+{{- range $sections }}
+- name: {{ $gateway.name | default "logfire-gateway" }}
+  {{- if and (not $gateway.create) $gateway.namespace }}
+  namespace: {{ $gateway.namespace }}
+  {{- end }}
+  {{- if . }}
+  sectionName: {{ . }}
+  {{- end }}
+{{- end }}
+{{- end -}}
+
 {{/* Public OTLP intake resource URL (RFC 8707 audience). */}}
 {{- define "logfire.intakeOauthResourceUrl" -}}
 {{- .Values.intakeOauth.resourceUrl | default (printf "%s/v1" (include "logfire.url" . | trim)) -}}

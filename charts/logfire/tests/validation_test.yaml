@@ -1288,3 +1288,26 @@ tests:
     set: {haproxy: {corsOriginMatch: contains}}
     asserts:
       - failedTemplate: {errorPattern: "haproxy.corsOriginMatch must be exact or prefix"}
+
+  - it: rejects a gateway.sectionName that is not a listener of the Gateway that the chart creates
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, tls: true, sectionName: other}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.sectionName .* is not a listener of the Gateway that the chart creates"}
+
+  # A Gateway is invalid when two listeners have one hostname, and the Gateway API CRD limits an HTTPRoute to
+  # 16 hostnames.
+  - it: rejects a UI hostname that repeats an earlier one on a Gateway that the chart creates
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: [app.example.com, app.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.hostnames\\[1\\] .* repeats an earlier entry"}
+
+  - it: rejects more than 16 UI hostnames on a Gateway
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: false, name: shared, hostnames: [a1.example.com, a2.example.com, a3.example.com, a4.example.com, a5.example.com, a6.example.com, a7.example.com, a8.example.com, a9.example.com, a10.example.com, a11.example.com, a12.example.com, a13.example.com, a14.example.com, a15.example.com, a16.example.com, a17.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.hostnames lists 17 hostnames, but an HTTPRoute lists at most 16"}

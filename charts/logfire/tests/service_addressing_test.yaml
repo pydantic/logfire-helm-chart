@@ -837,3 +837,89 @@ tests:
         documentSelector:
           path: metadata.name
           value: logfire-ff-ingest-config
+
+  # cert-manager issues certificates from the hostnames of Gateway listeners, so the chart creates one
+  # listener per hostname. The route must name the listener of each of its hostnames.
+  - it: attaches the route to the listener of every hostname when gateway.sectionName is a listener name, and adds no maildev listener without gateway.maildevHostname
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, tls: true, sectionName: https, hostnames: [app.example.com, www.example.com]}
+    templates: [templates/logfire-gateway-httproute.yaml, templates/logfire-gateway.yaml, templates/maildev.yaml]
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value: [{name: logfire-gateway, sectionName: https}, {name: logfire-gateway, sectionName: https-1}]
+        template: templates/logfire-gateway-httproute.yaml
+      - equal: {path: "spec.listeners[1].name", value: https-1}
+        template: templates/logfire-gateway.yaml
+      - lengthEqual: {path: spec.listeners, count: 2}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  - it: takes the listener base from gateway.listeners
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: secure, hostnames: [app.example.com, www.example.com], listeners: [{name: secure, protocol: HTTPS, port: 443}]}
+    templates: [templates/logfire-gateway-httproute.yaml]
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value: [{name: logfire-gateway, sectionName: secure}, {name: logfire-gateway, sectionName: secure-1}]
+
+  - it: attaches the routes to the one listener that gateway.sectionName names
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, tls: true, sectionName: https-1, hostnames: [app.example.com, www.example.com], maildevHostname: mail.example.com}
+    templates: [templates/logfire-gateway-httproute.yaml, templates/maildev.yaml]
+    asserts:
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/logfire-gateway-httproute.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  # The maildev route has the hostname gateway.maildevHostname, so a Gateway that the chart creates needs a
+  # listener for it.
+  - it: gives the Gateway that the chart creates a listener for the maildev hostname and attaches the maildev route to it
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, tls: true, sectionName: https, hostnames: [app.example.com], maildevHostname: mail.example.com}
+    templates: [templates/maildev.yaml, templates/logfire-gateway.yaml]
+    asserts:
+      - equal: {path: "spec.listeners[1]", value: {name: https-1, protocol: HTTPS, port: 443, hostname: mail.example.com, tls: {mode: Terminate, certificateRefs: [{name: logfire-frontend-cert}]}, allowedRoutes: {namespaces: {from: Same}}}}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  # Two listeners with one port and hostname conflict, so the maildev route uses the UI listener.
+  - it: adds no maildev listener when the maildev hostname is a UI hostname, and attaches the maildev route to that listener
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, tls: true, sectionName: https, hostnames: [app.example.com, www.example.com], maildevHostname: www.example.com}
+    templates: [templates/maildev.yaml, templates/logfire-gateway.yaml]
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 2}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  - it: attaches the maildev route to the whole Gateway that the chart creates when gateway.sectionName is empty
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: [app.example.com], maildevHostname: mail.example.com}
+    templates: [templates/maildev.yaml, templates/logfire-gateway.yaml]
+    asserts:
+      - equal: {path: "spec.listeners[1].name", value: http-1}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
