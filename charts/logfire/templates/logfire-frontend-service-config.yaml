@@ -41,7 +41,7 @@ data:
   frontend-application-token: {{ $rumExportToken | quote }}
   config.1.js: |
     window.appConfig = {
-      apiHost: '{{ include "logfire.primary_hostname" . }}',
+      apiHost: {{ if (.Values.hostValidation | default dict).enabled }}window.location.host{{ else }}'{{ include "logfire.primary_hostname" . }}'{{ end }},
       region: '{{ .Values.logfireRegion | default "local" }}',
       regions: [{"name": "local", "frontend_host": "{{ include "logfire.url" . }}", "api_host": "{{ include "logfire.url" . }}", "auth_host": "{{ include "logfire.url" . }}"}],
       dexPublicUrl: '{{ include "logfire.url" . }}',

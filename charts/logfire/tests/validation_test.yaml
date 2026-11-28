@@ -1361,3 +1361,24 @@ tests:
     set: {intake: {hostnames: [ingest.example.com, other.example.com, ingest.example.com]}}
     asserts:
       - failedTemplate: {errorPattern: "intake.hostnames\\[2\\] .* repeats an earlier entry"}
+
+  - it: rejects a hostValidation.additionalHosts entry that is not a hostname
+    set: {hostValidation: {enabled: true, additionalHosts: ["https://localhost:8080"]}}
+    asserts:
+      - failedTemplate: {errorPattern: "hostValidation.additionalHosts\\[0\\] .* is not a hostname"}
+
+  # A wildcard never matches the host of a request, so every UI request would get 421.
+  - it: rejects hostValidation with a wildcard UI hostname
+    set:
+      hostValidation: {enabled: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: [app.example.com, "*.example.com"]}
+    asserts:
+      - failedTemplate: {errorPattern: "hostValidation.enabled needs literal hostnames, but \"\\*.example.com\" is a wildcard that never matches a request"}
+
+  - it: accepts a wildcard UI hostname while hostValidation is off
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: ["*.example.com"]}
+    asserts:
+      - notFailedTemplate: {}

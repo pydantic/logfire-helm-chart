@@ -137,6 +137,23 @@ ingress:
   annotations: {}
 
 
+# -- Host validation. When enabled, the UI answers `421 Misdirected Request` on a host that this
+# install does not list, and the UI calls the host it was opened on, so it works on each listed host.
+# The listed hosts are `gateway.hostnames` (or `ingress.hostnames`), the `ingress.hostnames` of an
+# enabled Ingress, and `additionalHosts`, matched literally: a wildcard never matches a request, so a
+# wildcard hostname fails the render. A request passes when its `Host` is listed or
+# internal (the service name, an IP address or no host) and every `X-Forwarded-Host` entry is listed.
+# The UI is the static frontend, `/ui-api` and `/auth-api`. Everything else answers on any host.
+hostValidation:
+  # -- Refuse the UI on hosts that are not listed. Sign-in with an identity provider, emails, OAuth
+  # issuer URLs and passkeys still use the first hostname. On any other host the UI works, but MCP
+  # OAuth, CLI OAuth and passkeys work only on the first hostname.
+  enabled: false
+  # -- Extra `Host` values that may open the UI, with the port if it has one, such as `localhost:8080`
+  # for a port-forward. Sign-in with an identity provider does not work on them, and they are not CORS
+  # origins, so a UI opened on one cannot send browser telemetry cross-origin.
+  additionalHosts: []
+
 # ==============================================================================
 # Gateway API
 # ==============================================================================

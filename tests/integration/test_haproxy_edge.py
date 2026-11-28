@@ -190,3 +190,64 @@ def test_a_ui_host_is_not_guarded_and_with_overwrite_only_the_host_counts(guarde
 
 def test_without_intake_hostnames_no_host_is_guarded(default: Proxy) -> None:
     assert default.send("/ui-api/x", INTAKE).status == 200
+
+
+@pytest.fixture(scope="module")
+def validating() -> Iterator[Proxy]:
+    with running_proxy({**HOSTS, "hostValidation": {"enabled": True}}) as proxy:
+        yield proxy
+
+
+def test_the_ui_answers_421_on_an_unlisted_host_and_other_backends_stay_open(validating: Proxy) -> None:
+    for path in ("/", "/ui-api/platform-config/", "/auth-api/callback"):
+        assert validating.send(path, APP.upper()).status == 200, path
+        for host in ("other.example.com", f"{APP}.evil.example", f"{APP}:8443"):
+            assert validating.send(path, host).status == 421, (path, host)
+    for path in ("/v1/traces", "/v2/query", "/mcp", "/proxy", "/health"):
+        assert validating.send(path, "other.example.com").status == 200, path
+    assert preflight(validating, ORIGIN, host="other.example.com").status == 421, "a preflight gets the same answer"
+    assert preflight(validating, ORIGIN).status == 204
+    for host in ("10.1.2.3:8080", "logfire-service.default.svc.cluster.local:8080", None):  # internal callers
+        assert validating.send("/", host).status == 200, host
+
+
+# Other layers decode these paths to a UI path, and HAProxy routes by the raw one.
+@pytest.mark.parametrize(
+    "path",
+    ["/.well-known/%2e%2e/config.1.js", "/v1/x%00/../ui-api/platform-config/", "/%75i-api/platform-config/"],
+    ids=["dot-segment", "nul-before-dot-segment", "encoded-ui-api"],
+)
+def test_a_path_that_a_backend_prefix_or_an_encoding_hides_is_still_checked(validating: Proxy, path: str) -> None:
+    assert validating.send(path, "other.example.com").status == 421
+    assert validating.send(path, APP).status == 200
+
+
+def test_every_x_forwarded_host_entry_on_every_line_must_be_listed(validating: Proxy) -> None:
+    other = "other.example.com"
+    assert validating.send("/", other, [("X-Forwarded-Host", APP)]).status == 421
+    assert validating.send("/", APP, [("X-Forwarded-Host", other)]).status == 421
+    assert validating.send("/", APP, [("X-Forwarded-Host", f"{APP}, {other}")]).status == 421
+    assert validating.send("/", APP, [("X-Forwarded-Host", f"{APP}, {APP}")]).status == 200
+    assert validating.send("/", APP, [("X-Forwarded-Host", f"  {APP.upper()}  ")]).status == 200
+    assert validating.send("/", APP, [("X-Forwarded-Host", APP)] * 12).status == 200
+    assert validating.send("/", APP, [("X-Forwarded-Host", APP)] * 12 + [("X-Forwarded-Host", other)]).status == 421
+    assert validating.send("/", APP, [("X-Forwarded-Host", ",".join([APP] * 20 + [other]))]).status == 421
+    assert validating.send("/", APP, [("X-Forwarded-Host", f"{APP},,{APP}")]).status == 421
+
+
+def test_with_overwrite_host_validation_checks_only_the_host() -> None:
+    values = {**HOSTS, "hostValidation": {"enabled": True}, "haproxy": {"overwriteForwardedHost": True}}
+    with running_proxy(values) as proxy:
+        assert proxy.send("/", APP, [("X-Forwarded-Host", "other.example.com")]).status == 200
+        assert proxy.send("/", "other.example.com", [("X-Forwarded-Host", APP)]).status == 421
+
+
+def test_the_intake_guard_runs_before_host_validation() -> None:
+    with running_proxy({**INTAKE_HOSTS, "hostValidation": {"enabled": True}}) as proxy:
+        assert [proxy.send(path, INTAKE).status for path in ("/", "/v1/traces")] == [404, 200]
+
+
+def test_host_validation_lists_the_hostnames_that_the_ingress_serves_even_when_gateway_hostnames_is_set() -> None:
+    values = {**HOSTS, "gateway": {"hostnames": ["leftover.example.com"]}, "hostValidation": {"enabled": True}}
+    with running_proxy(values) as proxy:
+        assert [proxy.send("/", host).status for host in (APP, "leftover.example.com", "other.example.com")] == [200, 200, 421]

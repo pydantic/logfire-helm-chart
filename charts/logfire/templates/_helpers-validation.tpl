@@ -60,6 +60,24 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
   {{- fail "haproxy.corsOriginMatch must be exact or prefix." -}}
 {{- end -}}
 
+{{- $hostValidation := $values.hostValidation | default dict -}}
+{{- range $index, $host := $hostValidation.additionalHosts -}}
+  {{- if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?$" (toString $host)) -}}
+    {{- fail
+        (printf "hostValidation.additionalHosts[%d] %q is not a hostname. List a bare hostname, with its port if it has one, such as localhost:8080." $index $host) -}}
+  {{- end -}}
+{{- end -}}
+{{- /* Host validation compares the host of a request with the listed hostnames literally. A wildcard never
+matches, so the UI would answer 421 on every host. */ -}}
+{{- if $hostValidation.enabled -}}
+  {{- range (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
+    {{- if hasPrefix "*" . -}}
+      {{- fail
+          (printf "hostValidation.enabled needs literal hostnames, but %q is a wildcard that never matches a request, so the UI would answer 421 on every host. List each hostname in gateway.hostnames or ingress.hostnames, or turn hostValidation.enabled off." .) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if and $values.gateway.enabled $values.gateway.create (not $values.gateway.gatewayClassName) -}}
   {{- fail
       "gateway.gatewayClassName is required when gateway.create is true. Specify the GatewayClass name (e.g., 'istio', 'cilium', 'nginx', 'envoy-gateway')." -}}

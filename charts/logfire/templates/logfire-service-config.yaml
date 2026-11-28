@@ -11,6 +11,12 @@
 {{- $haproxy := .Values.haproxy | default dict -}}
 {{- $corsExact := ne ($haproxy.corsOriginMatch | default "exact") "prefix" -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{- $hostValidationValues := .Values.hostValidation | default dict -}}
+{{- $hostValidation := $hostValidationValues.enabled -}}
+{{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
+{{- range $hostValidationValues.additionalHosts -}}
+  {{- $listedHosts = append $listedHosts (lower (toString .)) -}}
+{{- end -}}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -70,18 +76,71 @@ stringData:
       {{- if $haproxy.overwriteForwardedHost }}
       http-request del-header X-Forwarded-Host
       {{- end }}
+      {{- if or $intakeHosts $hostValidation }}
+
+      # The checks below read the Host and the X-Forwarded-Host entries as they arrive: they come before
+      # the header is set from Host, and an ACL on `req.hdr` tests every comma-separated entry of every
+      # X-Forwarded-Host line. Host and entries are compared without case.
+      http-request set-var-fmt(txn.host) "%[req.hdr(Host),lower]"
+      {{- end }}
       {{- if $intakeHosts }}
 
       # Intake guard. A request for an ingest-only hostname gets 404 unless its raw path is exactly an
       # intake path, because ingress controllers differ in how they match and normalize paths. The host
-      # is the Host or any X-Forwarded-Host entry, compared without case, a trailing dot or a port. An
-      # ACL on `req.hdr` tests every comma-separated entry of every X-Forwarded-Host line, and the
-      # checks come before the header is set from Host, so they see only what the client sent.
-      http-request set-var-fmt(txn.host) "%[req.hdr(Host),lower]"
+      # is the Host or any X-Forwarded-Host entry, without a trailing dot or a port.
       acl intake_request var(txn.host) -m reg ^{{ include "logfire.host_regex" $intakeHosts }}\.?(:.*)?$
       acl intake_request req.hdr(X-Forwarded-Host),lower -m reg ^{{ include "logfire.host_regex" $intakeHosts }}\.?(:.*)?$
       acl intake_path path -m str {{ include "logfire.intake_paths" . }}
       http-request return status 404 content-type text/plain hdr Cache-Control no-store string "Not Found: this host serves only telemetry intake.\n" if intake_request !intake_path
+      {{- end }}
+
+      # Backend paths. The path of each backend, for host validation and routing below.
+      acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
+      acl path_query_v2 path /v2/query
+      acl path_dex path_beg /auth-api
+      acl path_backend path_reg -i ^/(ui-api|v1|api)/
+      acl path_backend path_beg /.well-known/oauth-authorization-server /.well-known/openid-configuration
+      acl path_backend path -i /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/ /.well-known/oauth-protected-resource/v1
+      acl path_backend path_beg /integrations/
+      acl path_backend path /.well-known/passkey-endpoints /.well-known/oauth-client/logfire-cli
+      {{- if (get $aiGatewayValues "enabled") }}
+      acl path_ai_gateway path /proxy
+      acl path_ai_gateway path_beg /proxy/
+      acl path_ai_gateway path /.well-known/oauth-protected-resource/proxy
+      acl path_ai_gateway path_beg /.well-known/oauth-protected-resource/proxy/
+      {{- end }}
+      {{- if $remoteMcpEnabled }}
+      acl path_remote_mcp path /mcp
+      acl path_remote_mcp path_beg /mcp/
+      acl path_remote_mcp path /.well-known/oauth-protected-resource/mcp
+      acl path_remote_mcp path_beg /.well-known/oauth-protected-resource/mcp/
+      {{- end }}
+
+      {{- if $hostValidation }}
+
+      # Host validation. The UI answers 421 when the request names a host that this install does not
+      # list. The Host must be listed or internal (the service name, an IP address, or none), and no
+      # X-Forwarded-Host entry may be unlisted. Matching is exact and ignores case, so list a port too.
+      acl hv_host_ok var(txn.host) -m str {{ join " " $listedHosts }}
+      acl hv_host_ok var(txn.host) -m reg ^logfire-service(\.{{ regexQuoteMeta .Release.Namespace }}(\.svc(\.{{ regexQuoteMeta (.Values.clusterDomain | default "cluster.local") }})?)?)?\.?(:[0-9]+)?$
+      acl hv_host_ok var(txn.host) -m reg ^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$
+      acl hv_host_ok var(txn.host) -m reg ^\[[0-9a-f:.]+\](:[0-9]+)?$
+      acl hv_host_ok var(txn.host) -m reg ^$
+      acl hv_fwd_unlisted req.hdr(X-Forwarded-Host),lower -m reg ^(?!{{ include "logfire.host_regex" $listedHosts }}$)
+      http-request set-var(txn.hv_ok) bool(true) if hv_host_ok !hv_fwd_unlisted
+      acl hv_ok var(txn.hv_ok) -m bool
+
+      # The UI is the static frontend, `/ui-api` and `/auth-api`. A path that another backend owns, and
+      # `/health`, answer on any host. Other layers decode the path and resolve dot-segments, so a
+      # `/ui-api/` path in another case or encoded, and a path with a `.` or `..` segment or a `%00`,
+      # is checked as the UI.
+      acl hv_hidden_ui path,url_dec -i -m beg /ui-api/
+      acl hv_hidden_ui path,url_dec -m reg (^|/)\.\.?(/|$)
+      acl hv_hidden_ui path -m sub %00
+      http-request set-var(txn.hv_ui) bool(true) if path_dex or hv_hidden_ui
+      http-request set-var(txn.hv_ui) bool(true) if !path_ingest !path_query_v2 !path_backend{{ if (get $aiGatewayValues "enabled") }} !path_ai_gateway{{ end }}{{ if $remoteMcpEnabled }} !path_remote_mcp{{ end }} !{ path /health }
+      acl hv_ui var(txn.hv_ui) -m bool
+      http-request return status 421 content-type text/plain hdr Cache-Control no-store string "Misdirected Request: this host does not serve the Logfire UI.\n" if !hv_ok hv_ui
       {{- end }}
 
       http-request set-header Host %[req.hdr(Host)]
@@ -116,33 +175,12 @@ stringData:
       http-request set-var(txn.is_origin_allowed) bool(true) if is_allowed_origin
 
       # A browser reads `*` literally when a request has credentials, so the exact answer lists the
-      # methods and the request headers that clients send cross-origin, and allows credentials.
+      # methods and the request headers that clients send cross-origin, and allows credentials. The
+      # preflight comes after host validation, so it gets the same answer as the request.
       http-request return status 204 hdr "Access-Control-Allow-Origin" "%[req.hdr(Origin)]"{{ if $corsExact }} hdr "Access-Control-Allow-Credentials" "true"{{ end }} hdr "Vary" "Origin" hdr "Access-Control-Allow-Methods" "{{ ternary "GET,HEAD,POST,PUT,PATCH,DELETE" "*" $corsExact }}" hdr "Access-Control-Allow-Headers" "Authorization,Content-type,X-Logfire-Context,If-None-Match,Content-Encoding,X-PostHog-Session-Id" hdr "Access-Control-Max-Age" "1728000" if is_allowed_origin is_options cors_path
 
       http-response set-header Access-Control-Allow-Origin "%[var(txn.origin)]" if { var(txn.is_origin_allowed) -m bool }
       http-response add-header Vary Origin unless { res.hdr(Vary) -i -m str Origin }
-
-      acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
-      acl path_query_v2 path /v2/query
-      acl path_dex path_beg /auth-api
-      acl path_backend path_reg -i ^/(ui-api|v1|api)/
-      acl path_backend path_beg /.well-known/oauth-authorization-server /.well-known/openid-configuration
-      acl path_backend path -i /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/ /.well-known/oauth-protected-resource/v1
-      acl path_backend path_beg /integrations/
-      acl path_backend path /.well-known/passkey-endpoints /.well-known/oauth-client/logfire-cli
-      {{- if (get $aiGatewayValues "enabled") }}
-      acl path_ai_gateway path /proxy
-      acl path_ai_gateway path_beg /proxy/
-      acl path_ai_gateway path /.well-known/oauth-protected-resource/proxy
-      acl path_ai_gateway path_beg /.well-known/oauth-protected-resource/proxy/
-      {{- end }}
-      {{- if $remoteMcpEnabled }}
-      acl path_remote_mcp path /mcp
-      acl path_remote_mcp path_beg /mcp/
-      acl path_remote_mcp path /.well-known/oauth-protected-resource/mcp
-      acl path_remote_mcp path_beg /.well-known/oauth-protected-resource/mcp/
-      {{- end }}
-
 
       use_backend logfire-ingest if path_ingest
       use_backend logfire-ff-query-api if path_query_v2

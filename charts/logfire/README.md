@@ -239,6 +239,31 @@ The host is compared without case, a trailing dot or a port.
 The guard keys on the `Host` or `X-Forwarded-Host` that reaches `logfire-service`, so any per-host access control in front of it must apply to that same host.
 With `haproxy.overwriteForwardedHost: true`, only `Host` counts.
 
+#### Host validation
+
+By default the UI sends its API calls to the first hostname, and `logfire-service` serves the UI on any host that reaches it.
+Set `hostValidation.enabled: true` to serve the UI only on the listed hostnames.
+The UI then calls the host it was opened on, and `logfire-service` answers `421 Misdirected Request` for the UI on any other host.
+
+1. List every host that people use in `gateway.hostnames` or `ingress.hostnames`. Add `hostValidation.additionalHosts` for a name that is not a public hostname, such as `localhost:8080` for a port-forward.
+2. Set `hostValidation.enabled: true`.
+
+The UI is the static frontend, `/ui-api` and `/auth-api`. Everything else answers on any host: OTLP, the public API, `/mcp`, `/proxy`, `/integrations`, `/health` and the `/.well-known` documents that the backends serve.
+A path with a `.` or `..` segment or a `%00`, and a `/ui-api/` path in another case or percent-encoded, is checked as the UI, because other layers resolve it to a UI path.
+A CORS preflight for a checked path gets the same answer as the request.
+
+A request passes when its `Host` is listed or internal, and every `X-Forwarded-Host` entry on every line is listed.
+Internal means the service name that other pods use, an IP address that a load balancer health check uses, or no host.
+Matching ignores case and compares the whole value, so a host with a port is listed with its port.
+A wildcard hostname never matches a request, so the render fails when `hostValidation.enabled` is true and `gateway.hostnames` or `ingress.hostnames` lists one. List each host by name.
+The listed hostnames are the ones that the chart routes: `gateway.hostnames`, or `ingress.hostnames` when it is empty, and the `ingress.hostnames` of an enabled Ingress.
+With `haproxy.overwriteForwardedHost: true`, only `Host` is checked.
+
+On a listed hostname that is not the first, the UI works. MCP OAuth, CLI OAuth and passkeys work only on the first hostname.
+`hostValidation.additionalHosts` entries are not CORS origins, so a UI opened on one cannot send browser telemetry cross-origin.
+Emails and the OAuth issuer also use the first hostname, so sign-in through an identity provider works only for users who can reach it, and not on an `additionalHosts` entry.
+A health check that sends a named `Host` for `/` gets `421`. Use `/health`, an IP address, or `additionalHosts`.
+
 Logfire Live View needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.
 A successful handshake returns `101 Switching Protocols`.
 Some controllers need extra configuration. For example, the [F5 NGINX Ingress Controller](https://docs.nginx.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/) needs this annotation:
@@ -980,6 +1005,9 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | haproxy.podSecurityContext | object | `{}` | Pod SecurityContext for the HAProxy pod. Defaults to the chart-wide `podSecurityContext`. |
 | haproxy.securityContext | object | `{}` | Container SecurityContext for the HAProxy proxies. The chart default pins the numeric identity the image already uses, so the kubelet can verify `runAsNonRoot`, applies the portable controls (no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp), and makes the image root read-only. The chart-wide `securityContext` merges over that default and this value merges over both; set a field to `null` to clear it. HAProxy writes no file outside its mounts, so it needs no scratch volume. |
 | hooksAnnotations | string | `nil` | Custom annotations for migration Jobs (uncomment as needed, e.g., with Argo CD hooks) |
+| hostValidation | object | `{"additionalHosts":[],"enabled":false}` | Host validation. When enabled, the UI answers `421 Misdirected Request` on a host that this install does not list, and the UI calls the host it was opened on, so it works on each listed host. The listed hosts are `gateway.hostnames` (or `ingress.hostnames`), the `ingress.hostnames` of an enabled Ingress, and `additionalHosts`, matched literally: a wildcard never matches a request, so a wildcard hostname fails the render. A request passes when its `Host` is listed or internal (the service name, an IP address or no host) and every `X-Forwarded-Host` entry is listed. The UI is the static frontend, `/ui-api` and `/auth-api`. Everything else answers on any host. |
+| hostValidation.additionalHosts | list | `[]` | Extra `Host` values that may open the UI, with the port if it has one, such as `localhost:8080` for a port-forward. Sign-in with an identity provider does not work on them, and they are not CORS origins, so a UI opened on one cannot send browser telemetry cross-origin. |
+| hostValidation.enabled | bool | `false` | Refuse the UI on hosts that are not listed. Sign-in with an identity provider, emails, OAuth issuer URLs and passkeys still use the first hostname. On any other host the UI works, but MCP OAuth, CLI OAuth and passkeys work only on the first hostname. |
 | image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | imagePullSecrets | list | `[]` | Image pull secrets used by all pods |
 | inClusterTls | object | `{"caBundle":{"existingConfigMap":{"key":"ca.crt","name":""},"existingSecret":{"key":"ca.crt","name":""}},"certs":{"certManager":{"issuerRef":{"group":"cert-manager.io","kind":"Issuer","name":""}},"mode":"existingSecrets"},"enabled":false,"httpsPort":8443,"secretNamePrefix":"","waitImage":{"pullPolicy":"","repository":"curlimages/curl","tag":"8.12.1"}}` | Enable full in-cluster HTTPS with certificate verification. This is independent from `ingress.tls` / `gateway.tls`.  NOTE: Implementation is incremental; see the README's "In-cluster HTTPS" section for usage notes. |

@@ -1025,14 +1025,26 @@ tests:
         template: templates/logfire-gateway-intake-httproute.yaml
 
   # `null` removes a default, so the chart reads it as no ingest-only hostnames.
-  - it: reads a null intake.hostnames as no ingest-only hostnames on an Ingress
+  - it: reads a null intake.hostnames as no ingest-only hostnames, and a null hostValidation as host validation off, on an Ingress
     set:
       ingress: {enabled: true, tls: true, hostnames: [app.example.com]}
       intake: {hostnames: null}
-    templates: [templates/logfire-api-ingress.yaml]
+      hostValidation: null
+    templates: [templates/logfire-api-ingress.yaml, templates/logfire-frontend-service-config.yaml, templates/logfire-service-config.yaml]
     asserts:
       - lengthEqual: {path: spec.rules, count: 1}
+        template: templates/logfire-api-ingress.yaml
       - equal: {path: "spec.tls[0].hosts", value: [app.example.com]}
+        template: templates/logfire-api-ingress.yaml
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: "apiHost: 'app.example.com',"
+        template: templates/logfire-frontend-service-config.yaml
+        documentSelector: {path: metadata.name, value: logfire-frontend-service-config}
+      - notMatchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "hv_host_ok"
+        template: templates/logfire-service-config.yaml
 
   - it: reads null values as unset on a Gateway
     set:
@@ -1066,3 +1078,26 @@ tests:
         template: templates/logfire-gateway-httproute.yaml
       - equal: {path: spec.parentRefs, value: [{name: shared, namespace: infra, sectionName: web}]}
         template: templates/logfire-gateway-intake-httproute.yaml
+
+  # The Ingress serves ingress.hostnames even when gateway.hostnames sets the public URL. The UI may call the
+  # host it was opened on only while HAProxy refuses the UI on unlisted hosts.
+  - it: lists the hostnames that the Ingress serves for host validation, and makes the UI call the host it was opened on
+    set:
+      ingress: {enabled: true, hostnames: [ui.example.com]}
+      gateway: {hostnames: [leftover.example.com]}
+      hostValidation: {enabled: true, additionalHosts: ["localhost:8080"]}
+    templates: [templates/logfire-service-config.yaml, templates/logfire-frontend-service-config.yaml]
+    asserts:
+      - matchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "acl hv_host_ok var\\(txn.host\\) -m str leftover.example.com ui.example.com localhost:8080\\n"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "acl hv_fwd_unlisted req.hdr\\(X-Forwarded-Host\\),lower -m reg \\^\\(\\?!\\(leftover\\\\.example\\\\.com\\|ui\\\\.example\\\\.com\\|localhost:8080\\)\\$\\)"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: "apiHost: window\\.location\\.host,"
+        template: templates/logfire-frontend-service-config.yaml
+        documentSelector: {path: metadata.name, value: logfire-frontend-service-config}
