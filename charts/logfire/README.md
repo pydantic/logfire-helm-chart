@@ -187,6 +187,11 @@ When a service answers with a redirect to its own in-cluster name, `logfire-serv
 It rewrites only redirects to Logfire's own services and leaves every other redirect unchanged.
 It also leaves a redirect whose path starts with `//` or `/\`, because a browser would read the rewritten value as another host.
 
+`logfire-service` passes the public host to the services in `X-Forwarded-Host`.
+It keeps a value that arrives with the request and sets the header to `Host` only when it is missing, so a client can name any host.
+That suits a proxy in front that rewrites `Host` and passes the public host in `X-Forwarded-Host`.
+Set `haproxy.overwriteForwardedHost: true` when every request reaches `logfire-service` with its public `Host` unchanged, so that no client can choose what the services read.
+
 Logfire Live View needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.
 A successful handshake returns `101 Switching Protocols`.
 Some controllers need extra configuration. For example, the [F5 NGINX Ingress Controller](https://docs.nginx.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/) needs this annotation:
@@ -922,8 +927,9 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | gateway.tls | string | nil (uses ingress.tls) | Enable TLS/HTTPS for the Gateway listener. If not set, falls back to ingress.tls for backward compatibility. Also overrides the app's public URL scheme/CORS behavior (http vs https URLs) whenever set. |
 | gateway.tlsSecretName | string | nil (uses ingress.secretName) | TLS Secret name for the Gateway listener certificate. If not set, falls back to ingress.secretName for backward compatibility. |
 | groupOrganizationMapping | list | `[]` | Grant Logfire organization and project roles to members of identity-provider groups when they sign in |
-| haproxy | object | `{"corsOriginMatch":"exact","image":{"pullPolicy":"IfNotPresent","repository":"haproxy","tag":"3.4"},"podSecurityContext":{},"securityContext":{}}` | HAProxy image configuration (used by the service and feature-flag proxies) |
+| haproxy | object | `{"corsOriginMatch":"exact","image":{"pullPolicy":"IfNotPresent","repository":"haproxy","tag":"3.4"},"overwriteForwardedHost":false,"podSecurityContext":{},"securityContext":{}}` | HAProxy image configuration (used by the service and feature-flag proxies) |
 | haproxy.corsOriginMatch | string | `"exact"` | How `logfire-service` matches a request `Origin` against the public URLs to grant CORS. `exact` grants only `<scheme>://<hostname>` for a listed hostname. `prefix` also grants any origin that starts with a public URL, such as `https://<host>.evil.example` or `https://<host>:8443`, and the backend's responses carry credentials for it. Only the preflight answer lacks the credentials header. Use `prefix` only until the hostnames list every origin that people open the UI on. |
+| haproxy.overwriteForwardedHost | bool | `false` | Set `X-Forwarded-Host` to the `Host` that `logfire-service` received, and discard a value that arrived with the request. By default the incoming value is kept, so a client, or a proxy in front that rewrites `Host`, decides what the services read as the public host. Turn this on only when every request reaches `logfire-service` with its public `Host` unchanged. |
 | haproxy.podSecurityContext | object | `{}` | Pod SecurityContext for the HAProxy pod. Defaults to the chart-wide `podSecurityContext`. |
 | haproxy.securityContext | object | `{}` | Container SecurityContext for the HAProxy proxies. The chart default pins the numeric identity the image already uses, so the kubelet can verify `runAsNonRoot`, applies the portable controls (no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp), and makes the image root read-only. The chart-wide `securityContext` merges over that default and this value merges over both; set a field to `null` to clear it. HAProxy writes no file outside its mounts, so it needs no scratch volume. |
 | hooksAnnotations | string | `nil` | Custom annotations for migration Jobs (uncomment as needed, e.g., with Argo CD hooks) |

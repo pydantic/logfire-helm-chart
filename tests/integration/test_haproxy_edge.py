@@ -87,3 +87,12 @@ def test_every_upstream_service_that_haproxy_names_is_rewritten() -> None:
         for service in sorted(named):
             reply = proxy.send("/", APP, [("X-Stub-Location", f"http://{service}.default.svc.cluster.local:8000/p")])
             assert reply.headers["location"] == "/p", service
+
+
+def test_x_forwarded_host_is_kept_unless_overwrite_sets_it_from_the_host(default: Proxy) -> None:
+    sent = [("X-Forwarded-Host", "chosen-by-client.example")]
+    default.send("/", APP, sent)
+    assert default.upstream_requests[-1]["x-forwarded-host"] == "chosen-by-client.example"
+    with running_proxy({**HOSTS, "haproxy": {"overwriteForwardedHost": True}}) as proxy:
+        proxy.send("/", APP, sent)
+        assert proxy.upstream_requests[-1]["x-forwarded-host"] == APP

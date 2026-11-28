@@ -1777,6 +1777,11 @@ haproxy:
   securityContext: {}
   # -- Pod SecurityContext for the HAProxy pod. Defaults to the chart-wide `podSecurityContext`.
   podSecurityContext: {}
+  # -- Set `X-Forwarded-Host` to the `Host` that `logfire-service` received, and discard a value that
+  # arrived with the request. By default the incoming value is kept, so a client, or a proxy in
+  # front that rewrites `Host`, decides what the services read as the public host. Turn this on only
+  # when every request reaches `logfire-service` with its public `Host` unchanged.
+  overwriteForwardedHost: false
 
 
 # ==============================================================================
