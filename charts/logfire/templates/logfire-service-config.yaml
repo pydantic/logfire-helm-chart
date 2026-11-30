@@ -61,28 +61,11 @@ stringData:
       http-request set-var(txn.log_path) var(txn.log_path),regsub('/[^/]{20}[^/]*','/[redacted]','g')
       http-request set-var-fmt(txn.log_path) "/l/[redacted]" if { path,url_dec -m beg /l/ }
       http-request set-var-fmt(txn.log_path) "/ui-api/short-link/[redacted]" if { path,url_dec -m beg /ui-api/short-link/ }
-      http-request set-header Host %[req.hdr(Host)]
-      http-request set-header X-Forwarded-Host %[req.hdr(Host)] unless { req.hdr(X-Forwarded-Host) -m found }
+      # Always derive X-Forwarded-Host from the request Host so clients cannot spoof it.
+      http-request set-header X-Forwarded-Host %[req.hdr(Host)]
       http-request set-header X-Real-IP %[src]
 
-      # Handle WebSocket upgrade headers
-      acl is_websocket hdr(Upgrade) -i WebSocket
-      http-request set-header Connection Upgrade if is_websocket
-      
-      acl is_options method OPTIONS
-      acl cors_path_ingest path_reg -i ^/(v1/(traces|metrics|logs)|v1development/profiles)$
-      acl cors_path_api path_reg -i ^/(ui-api|v1|api)/
-
-      # Capture request origin Header and check against list of valid urls
-      http-request set-var(txn.origin) req.hdr(Origin)
-      acl is_allowed_origin req.hdr(Origin) -i -m beg {{ include "logfire.all_urls" . }}
-      http-request set-var(txn.is_origin_allowed) bool(true) if is_allowed_origin
-
-      # Respond to preflight requests directly from HAProxy
-      http-request return status 204 hdr "Access-Control-Allow-Origin" "%[req.hdr(Origin)]" hdr "Access-Control-Allow-Methods" "*" hdr "Access-Control-Allow-Headers" "Authorization,Content-type,X-Logfire-Context" hdr "Access-Control-Max-Age" "1728000" if is_allowed_origin is_options cors_path_ingest or is_allowed_origin is_options cors_path_api
-      
-      http-response set-header Access-Control-Allow-Origin "%[var(txn.origin)]" if { var(txn.is_origin_allowed) -m bool }
-      
+      # Backend paths.
       acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
       acl path_query_v2 path /v2/query
       acl path_dex path_beg /auth-api
@@ -90,6 +73,7 @@ stringData:
       acl path_backend path_beg /.well-known/oauth-authorization-server /.well-known/openid-configuration
       acl path_backend path -i /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/ /.well-known/oauth-protected-resource/v1
       acl path_backend path_beg /integrations/
+      acl path_backend path /.well-known/passkey-endpoints /.well-known/oauth-client/logfire-cli
       {{- if (get $aiGatewayValues "enabled") }}
       acl path_ai_gateway path /proxy
       acl path_ai_gateway path_beg /proxy/
@@ -102,6 +86,38 @@ stringData:
       acl path_remote_mcp path /.well-known/oauth-protected-resource/mcp
       acl path_remote_mcp path_beg /.well-known/oauth-protected-resource/mcp/
       {{- end }}
+
+      # Handle WebSocket upgrade headers
+      acl is_websocket hdr(Upgrade) -i WebSocket
+      http-request set-header Connection Upgrade if is_websocket
+
+      {{- /* The upstream names are the `serviceName` of each backend below. */}}
+      {{- $upstreamServices := list "logfire-backend" "logfire-frontend-service" "logfire-dex" "logfire-ff-ingest" "logfire-ff-query-api" "logfire-ai-gateway" "logfire-remote-mcp" }}
+
+      # HAProxy sends each upstream `<service>.<namespace>.svc.<clusterDomain>` as Host, and a service
+      # may put that name in a redirect. Keep only the path and query, so the browser stays on the host
+      # it asked. Only Logfire's own services are rewritten. `fhdr` reads the whole line, because a
+      # comma in the query of another host's URL would otherwise split it. A path that starts with `//`
+      # or `/\`, or with a control character such as a tab, is left alone: a browser would read the
+      # rewritten value as another host.
+      acl location_in_cluster res.fhdr(Location) -i -m reg ^https?://({{ join "|" $upstreamServices }})\.{{ regexQuoteMeta .Release.Namespace }}\.svc(\.{{ regexQuoteMeta (.Values.clusterDomain | default "cluster.local") }})?(:[0-9]+)?(/([^/\\\\[:cntrl:]]|$)|\?|$)
+      http-response replace-header Location (?i)^https?://[^/?]*(/.*)$ \1 if location_in_cluster
+      http-response replace-header Location (?i)^https?://[^/?]*(\?.*)?$ /\1 if location_in_cluster
+
+      # CORS. Every public UI URL is an allowed origin (exact match only).
+      acl is_options method OPTIONS
+      acl cors_path path_reg -i ^/(v1/(traces|metrics|logs)|v1development/profiles)$
+      acl cors_path path_reg -i ^/(ui-api|v1|api)/
+      http-request set-var(txn.origin) req.hdr(Origin)
+      acl is_allowed_origin req.hdr(Origin) -i -m str {{ include "logfire.all_urls" . }}
+      http-request set-var(txn.is_origin_allowed) bool(true) if is_allowed_origin
+
+      # A browser reads `*` literally when a request has credentials, so the preflight lists the
+      # methods and request headers that clients send cross-origin and allows credentials.
+      http-request return status 204 hdr "Access-Control-Allow-Origin" "%[req.hdr(Origin)]" hdr "Access-Control-Allow-Credentials" "true" hdr "Vary" "Origin" hdr "Access-Control-Allow-Methods" "GET,HEAD,POST,PUT,PATCH,DELETE" hdr "Access-Control-Allow-Headers" "Authorization,Content-type,X-Logfire-Context,If-None-Match,Content-Encoding,X-PostHog-Session-Id" hdr "Access-Control-Max-Age" "1728000" if is_allowed_origin is_options cors_path
+
+      http-response set-header Access-Control-Allow-Origin "%[var(txn.origin)]" if { var(txn.is_origin_allowed) -m bool }
+      http-response add-header Vary Origin unless { res.hdr(Vary) -i -m str Origin }
 
 
       use_backend logfire-ingest if path_ingest
