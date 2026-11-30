@@ -368,10 +368,13 @@ before any workload rolls out. With dev.deployMaildev the workloads get a placeh
     (dig "existingSecret" "name" "" $smtpCaBundle) -}}
   {{- fail "smtp.caBundle: specify only one of existingConfigMap.name or existingSecret.name" -}}
 {{- end -}}
-{{- if and (include "logfire.smtp.caBundle.source" .) (eq (toString (get $smtp "validate_certs"))
+{{- $vcRes := include "logfire.smtp.validateCerts" . | fromJson -}}
+{{- $vcVal := index $vcRes "value" -}}
+{{- $vcKey := get $vcRes "key" -}}
+{{- if and (include "logfire.smtp.caBundle.source" .) (not (kindIs "invalid" $vcVal)) (eq (toString $vcVal)
     "false") -}}
   {{- fail
-      "smtp.caBundle is set but smtp.validate_certs is false, so the bundle would never be used. Remove smtp.validate_certs to verify the SMTP server against the bundle." -}}
+      (printf "smtp.caBundle is set but %s is false, so the bundle would never be used. Remove %s to verify the SMTP server against the bundle." $vcKey $vcKey) -}}
 {{- end -}}
 {{- $trustedCaBundle := $values.trustedCaBundle | default dict -}}
 {{- if and (dig "existingConfigMap" "name" "" $trustedCaBundle)

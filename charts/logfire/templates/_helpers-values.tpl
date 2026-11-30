@@ -285,6 +285,171 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- else -}}true{{- end -}}
 {{- end -}}
 
+{{/* ==================== Telemetry ==================== */}}
+
+{{- define "logfire.telemetry.defaultTraceSampleRatio" -}}0.05{{- end -}}
+
+{{- define "logfire.telemetry.resourceAttributes" -}}
+{{- $t := .Values.telemetry | default dict -}}
+{{- $new := get $t "resourceAttributes" | default dict -}}
+{{- $old := (get .Values "otelResourceAttributes") | default dict -}}
+{{- if not (empty $new) -}}
+{{- $new | toJson -}}
+{{- else if not (empty $old) -}}
+{{- $old | toJson -}}
+{{- else -}}
+{{- dict | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.telemetry.traceSampleRatio" -}}
+{{- $t := .Values.telemetry | default dict -}}
+{{- $new := index $t "traceSampleRatio" -}}
+{{- $old := .Values.otelTraceSampleRatio -}}
+{{- if and (not (kindIs "invalid" $new)) (ne (float64 $new) 0.05) -}}
+{{- printf "%v" $new -}}
+{{- else if not (kindIs "invalid" $old) -}}
+{{- printf "%v" $old -}}
+{{- else if not (kindIs "invalid" $new) -}}
+{{- printf "%v" $new -}}
+{{- else -}}
+0.05
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.telemetry.collectorDefaults" -}}
+{{- dict
+  "serviceAccount" (dict "annotations" (dict))
+  "extraExporters" (dict)
+  "extraProcessors" (dict)
+  "extraPipelines" (dict)
+  "queueStorage" (dict
+    "enabled" true
+    "sizeLimit" "4Gi"
+    "ephemeralStorageRequest" "512Mi"
+    "ephemeralStorageLimit" "5Gi"
+    "fsync" false
+    "maxSizeBytes" 536870912
+  )
+  "debug" (dict "enabled" false)
+  "sendingQueueBytes" 67108864
+  "selfMetricsPort" 8888
+  "selfMetrics" (dict "enabled" true)
+  "exporter" (dict
+    "endpoint" "http://logfire-ff-ingest:8012"
+    "tls" (dict "insecure" true)
+    "headers" (dict)
+    "sending_queue" (dict
+      "batch" (dict
+        "sizer" "bytes"
+        "min_size" 1048576
+        "max_size" 4194304
+        "flush_timeout" "1s"
+      )
+    )
+  )
+  "image" (dict
+    "repository" "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib"
+    "tag" "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"
+    "pullPolicy" "IfNotPresent"
+  )
+  "prometheus" (dict
+    "enabled" false
+    "port" 9090
+    "endpoint" "0.0.0.0"
+    "send_timestamp" true
+    "metric_expiration" "180m"
+    "enable_open_metrics" true
+    "add_metric_suffixes" false
+    "translation_strategy" ""
+    "delta_to_cumulative" true
+    "max_stale" "5m"
+    "max_streams" 10000
+    "resource_to_telemetry_conversion" (dict "enabled" true)
+  )
+  | toJson -}}
+{{- end -}}
+
+{{- define "logfire.telemetry.collector" -}}
+{{- $t := .Values.telemetry | default dict -}}
+{{- $defaults := include "logfire.telemetry.collectorDefaults" . | fromJson -}}
+{{- $new := get $t "collector" | default dict | deepCopy -}}
+{{- $old := .Values.otel_collector | default dict | deepCopy -}}
+{{- $merged := deepCopy $new -}}
+{{- $usedLegacy := false -}}
+{{- range $k, $oldVal := $old -}}
+  {{- $defVal := index $defaults $k -}}
+  {{- $oldIsDefault := and (hasKey $defaults $k) (eq (toJson $oldVal) (toJson $defVal)) -}}
+  {{- if not $oldIsDefault -}}
+    {{- $newVal := index $new $k -}}
+    {{- $newIsDefault := or (not (hasKey $new $k)) (and (hasKey $defaults $k) (eq (toJson $newVal) (toJson $defVal))) -}}
+    {{- if $newIsDefault -}}
+      {{- $usedLegacy = true -}}
+      {{- if and (kindIs "map" $oldVal) (kindIs "map" $newVal) -}}
+        {{- $_ := set $merged $k (mergeOverwrite (deepCopy $newVal) (deepCopy $oldVal)) -}}
+      {{- else -}}
+        {{- $_ := set $merged $k $oldVal -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- dict "config" $merged "key" (ternary "otel_collector" "telemetry.collector" $usedLegacy) | toJson -}}
+{{- end -}}
+
+{{/* ==================== Fusionfire ==================== */}}
+
+{{- define "logfire.fusionfire.forceConsoleLogging" -}}
+{{- $ff := .Values.fusionfire | default dict -}}
+{{- $new := dig "forceConsoleLogging" false $ff -}}
+{{- $old := .Values.fusionfireForceConsoleLogging -}}
+{{- if or $new (and (not (kindIs "invalid" $old)) $old) -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
+{{- define "logfire.fusionfire.materializedViewsDefaults" -}}
+{{- dict "initialBackfillWindow" "1d" "minSourceBytes" "5gb" "derivedMembers" false "derivedBaseReads" false | toJson -}}
+{{- end -}}
+
+{{- define "logfire.fusionfire.materializedViews" -}}
+{{- $ff := .Values.fusionfire | default dict -}}
+{{- $defaults := include "logfire.fusionfire.materializedViewsDefaults" . | fromJson -}}
+{{- $new := get $ff "materializedViews" | default dict -}}
+{{- $old := .Values.fusionfireMaterializedViews | default dict -}}
+{{- $res := deepCopy $defaults -}}
+{{- range $k, $defVal := $defaults -}}
+  {{- $hasNew := and (hasKey $new $k) (not (kindIs "invalid" (index $new $k))) -}}
+  {{- $hasOld := and (hasKey $old $k) (not (kindIs "invalid" (index $old $k))) -}}
+  {{- $newVal := ternary (index $new $k) $defVal $hasNew -}}
+  {{- if ne (toJson $newVal) (toJson $defVal) -}}
+    {{- $_ := set $res $k $newVal -}}
+  {{- else if $hasOld -}}
+    {{- $_ := set $res $k (index $old $k) -}}
+  {{- else -}}
+    {{- $_ := set $res $k $newVal -}}
+  {{- end -}}
+{{- end -}}
+{{- $res | toJson -}}
+{{- end -}}
+
+{{/* ==================== SMTP ==================== */}}
+
+{{- define "logfire.smtp.useTls" -}}
+{{- $smtp := .Values.smtp | default dict -}}
+{{- $new := dig "useTls" false $smtp -}}
+{{- $old := index $smtp "use_tls" -}}
+{{- if or $new (and (not (kindIs "invalid" $old)) $old) -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
+{{- define "logfire.smtp.validateCerts" -}}
+{{- $smtp := .Values.smtp | default dict -}}
+{{- $new := index $smtp "validateCerts" -}}
+{{- $old := index $smtp "validate_certs" -}}
+{{- if not (kindIs "invalid" $new) -}}
+{{- dict "value" $new "key" "smtp.validateCerts" | toJson -}}
+{{- else -}}
+{{- dict "value" $old "key" "smtp.validate_certs" | toJson -}}
+{{- end -}}
+{{- end -}}
+
 {{/* ==================== Conflict validation ==================== */}}
 
 {{- define "logfire.validateValuesConsolidation" -}}
@@ -398,5 +563,57 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $gwSecOldSet := or (get $gwSecOld "enabled") (get $gwSecOld "name") (not (empty (get $gwSecOld "annotations"))) -}}
 {{- if and $gwSecNewSet $gwSecOldSet -}}
   {{- fail "Set aiGateway.existingSecret or legacy existingGatewaySecret, not both." -}}
+{{- end -}}
+
+{{- /* Telemetry conflicts */ -}}
+{{- $t := $values.telemetry | default dict -}}
+{{- $resAttrNew := get $t "resourceAttributes" | default dict -}}
+{{- $resAttrOld := (get $values "otelResourceAttributes") | default dict -}}
+{{- if and (not (empty $resAttrNew)) (not (empty $resAttrOld)) (ne ($resAttrNew | toJson) ($resAttrOld | toJson)) -}}
+  {{- fail "Set telemetry.resourceAttributes or legacy otelResourceAttributes, not both." -}}
+{{- end -}}
+{{- $ratioNew := index $t "traceSampleRatio" -}}
+{{- $ratioOld := $values.otelTraceSampleRatio -}}
+{{- if and (not (kindIs "invalid" $ratioNew)) (ne (float64 $ratioNew) 0.05) (not (kindIs "invalid" $ratioOld)) (ne (float64 $ratioOld) 0.05) (ne (float64 $ratioNew) (float64 $ratioOld)) -}}
+  {{- fail "Set telemetry.traceSampleRatio or legacy otelTraceSampleRatio, not both." -}}
+{{- end -}}
+{{- $colDefaults := include "logfire.telemetry.collectorDefaults" . | fromJson -}}
+{{- $colNew := get $t "collector" | default dict -}}
+{{- $colOld := $values.otel_collector | default dict -}}
+{{- range $k, $oldVal := $colOld -}}
+  {{- $defVal := index $colDefaults $k -}}
+  {{- $oldIsDefault := and (hasKey $colDefaults $k) (eq (toJson $oldVal) (toJson $defVal)) -}}
+  {{- if not $oldIsDefault -}}
+    {{- $newVal := index $colNew $k -}}
+    {{- $newIsDefault := or (not (hasKey $colNew $k)) (and (hasKey $colDefaults $k) (eq (toJson $newVal) (toJson $defVal))) -}}
+    {{- if and (not $newIsDefault) (ne (toJson $oldVal) (toJson $newVal)) -}}
+      {{- fail (printf "Set telemetry.collector.%s or legacy otel_collector.%s, not both." $k $k) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* Fusionfire conflicts */ -}}
+{{- $ff := $values.fusionfire | default dict -}}
+{{- $mvDefaults := include "logfire.fusionfire.materializedViewsDefaults" . | fromJson -}}
+{{- $mvNew := get $ff "materializedViews" | default dict -}}
+{{- $mvOld := $values.fusionfireMaterializedViews | default dict -}}
+{{- range $k, $defVal := $mvDefaults -}}
+  {{- $hasNew := and (hasKey $mvNew $k) (not (kindIs "invalid" (index $mvNew $k))) -}}
+  {{- $hasOld := and (hasKey $mvOld $k) (not (kindIs "invalid" (index $mvOld $k))) -}}
+  {{- if and $hasNew $hasOld -}}
+    {{- $newVal := index $mvNew $k -}}
+    {{- $oldVal := index $mvOld $k -}}
+    {{- if and (ne (toJson $newVal) (toJson $defVal)) (ne (toJson $oldVal) (toJson $defVal)) (ne (toJson $newVal) (toJson $oldVal)) -}}
+      {{- fail (printf "Set fusionfire.materializedViews.%s or legacy fusionfireMaterializedViews.%s, not both." $k $k) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* SMTP conflicts */ -}}
+{{- $smtp := $values.smtp | default dict -}}
+{{- $vcNew := index $smtp "validateCerts" -}}
+{{- $vcOld := index $smtp "validate_certs" -}}
+{{- if and (not (kindIs "invalid" $vcNew)) (not (kindIs "invalid" $vcOld)) (ne (toString $vcNew) (toString $vcOld)) -}}
+  {{- fail "Set smtp.validateCerts or legacy smtp.validate_certs, not both." -}}
 {{- end -}}
 {{- end -}}

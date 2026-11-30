@@ -595,7 +595,10 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
 {{- $moved := dict -}}
 {{- $secret := dict -}}
 {{- $valueFrom := dict -}}
-{{- $exporter := (.Values.otel_collector | default dict).exporter | default dict -}}
+{{- $collectorRes := include "logfire.telemetry.collector" . | fromJson -}}
+{{- $collector := get $collectorRes "config" | default dict -}}
+{{- $collectorKey := get $collectorRes "key" -}}
+{{- $exporter := get $collector "exporter" | default dict -}}
 {{- $headers := dict -}}
 {{- if kindIs "map" $exporter }}{{ $headers = $exporter.headers }}{{ end -}}
 {{- if kindIs "map" $headers -}}
@@ -607,21 +610,21 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
     {{- $literal := and (kindIs "string" $value) $value (not (contains "$" $value)) (not (regexMatch "^[-+]?([0-9]{19,}|0[xX][0-9a-fA-F]{16,}|0[oO][0-7]{21,}|0[bB][01]{63,})$" (replace "_" "" $value))) -}}
     {{- $reference := and (kindIs "map" $value) (hasKey $value "valueFrom") -}}
     {{- if and $reference (or (ne (len $value) 1) (not (kindIs "map" $value.valueFrom)) (ne (len $value.valueFrom) 1)) -}}
-      {{- fail (printf "otel_collector.exporter.headers %q: set only valueFrom, with exactly one source such as secretKeyRef." $name) -}}
+      {{- fail (printf "%s.exporter.headers %q: set only valueFrom, with exactly one source such as secretKeyRef." $collectorKey $name) -}}
     {{- end -}}
     {{- if $reference -}}
       {{- $source := $value.valueFrom.secretKeyRef | default $value.valueFrom.configMapKeyRef -}}
       {{- if not (and (kindIs "map" $source) $source.name $source.key) -}}
-        {{- fail (printf "otel_collector.exporter.headers %q: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key." $name) -}}
+        {{- fail (printf "%s.exporter.headers %q: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key." $collectorKey $name) -}}
       {{- end -}}
     {{- end -}}
     {{- if or $literal $reference -}}
       {{- $env := printf "LOGFIRE_EXPORTER_HEADER_%s_%s" (regexReplaceAll "[^A-Z0-9]" (upper $name) "_" | trunc 64) (sha256sum $name | trunc 8) -}}
       {{- if has $env $userEnv -}}
-        {{- fail (printf "logfire-otel-collector.env sets %s, which the chart sets for otel_collector.exporter.headers %q. Remove it from logfire-otel-collector.env." $env $name) -}}
+        {{- fail (printf "logfire-otel-collector.env sets %s, which the chart sets for %s.exporter.headers %q. Remove it from logfire-otel-collector.env." $env $collectorKey $name) -}}
       {{- end -}}
       {{- if has $env (values $moved) -}}
-        {{- fail (printf "otel_collector.exporter.headers %q maps to the same environment variable as another header. Rename one of them." $name) -}}
+        {{- fail (printf "%s.exporter.headers %q maps to the same environment variable as another header. Rename one of them." $collectorKey $name) -}}
       {{- end -}}
       {{- $_ := set $moved $name $env -}}
       {{- if $literal }}{{ $_ := set $secret $env $value }}{{ else }}{{ $_ := set $valueFrom $env $value.valueFrom }}{{ end -}}
@@ -686,7 +689,7 @@ fall back to default.
 {{- with .codeWorkDir }}
   {{- $_ := set $attrs "logfire.code.work_dir" . -}}
 {{- end }}
-{{- $attrs = mergeOverwrite $attrs ((get .root.Values "otelResourceAttributes") | default dict) -}}
+{{- $attrs = mergeOverwrite $attrs (include "logfire.telemetry.resourceAttributes" .root | fromJson) -}}
 {{- include "logfire.renderOtelResourceAttributes" $attrs -}}
 {{- end -}}
 
@@ -1197,8 +1200,10 @@ platform falls back to its own local directory otherwise.
 {{- end -}}
 
 {{- define "isPrometheusExporterEnabled" -}}
-{{- with (.Values.otel_collector | default dict).prometheus -}}
-  {{- dig "enabled" false . | eq true -}}
+{{- $collector := (include "logfire.telemetry.collector" . | fromJson).config | default dict -}}
+{{- $prom := index $collector "prometheus" -}}
+{{- if kindIs "map" $prom -}}
+  {{- dig "enabled" false $prom | eq true -}}
 {{- else -}}
   false
 {{- end -}}
@@ -1781,7 +1786,7 @@ true
 
 {{/* The SMTP CA bundle reaches the client through `logfire.trustedCa.env`. */}}
 {{- define "logfire.smtp.tlsEnv" -}}
-{{- $validateCerts := (.Values.smtp | default dict).validate_certs -}}
+{{- $validateCerts := index (include "logfire.smtp.validateCerts" . | fromJson) "value" -}}
 {{- if and (not .Values.dev.deployMaildev) (not (kindIs "invalid" $validateCerts)) }}
 - name: SMTP_VALIDATE_CERTS
   value: {{ $validateCerts | toString | quote }}

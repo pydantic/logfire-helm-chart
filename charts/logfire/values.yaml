@@ -128,19 +128,27 @@ auth:
 # -- Workload sizing preset. Leave empty to skip preset sizing, or set to `large`, `standard`, `small`, or `tiny` to apply built-in customer sizing defaults.
 sizingPreset: ""
 
-# -- Also write Fusionfire telemetry to the container console in addition to sending it through OTLP.
-fusionfireForceConsoleLogging: false
+# -- Fusionfire engine settings shared across Fusionfire services.
+fusionfire:
+  # -- Also write Fusionfire telemetry to the container console in addition to sending it through OTLP.
+  forceConsoleLogging: false
+  # -- Materialized-view creation policy shared by all Fusionfire services.
+  materializedViews:
+    # -- Maximum source-history window to materialize when a new view is created. Set to `0s` to opt into a full-history initial backfill. Existing views retain the floor stamped when they were created.
+    initialBackfillWindow: 1d
+    # -- Minimum source data written over the trailing seven days required to materialize a new view. Set to `0` to disable the source-volume floor.
+    minSourceBytes: 5gb
+    # -- Create a 1 hour and a 1 day derived view for each eligible aggregating view. The derived views are refreshed by `derived_mv_refresh` jobs.
+    derivedMembers: false
+    # -- Read whole hours and days from the derived views when the requested bucket width allows. Requires `derivedMembers`.
+    derivedBaseReads: false
 
-# -- Materialized-view creation policy shared by all Fusionfire services.
-fusionfireMaterializedViews:
-  # -- Maximum source-history window to materialize when a new view is created. Set to `0s` to opt into a full-history initial backfill. Existing views retain the floor stamped when they were created.
-  initialBackfillWindow: 1d
-  # -- Minimum source data written over the trailing seven days required to materialize a new view. Set to `0` to disable the source-volume floor.
-  minSourceBytes: 5gb
-  # -- Create a 1 hour and a 1 day derived view for each eligible aggregating view. The derived views are refreshed by `derived_mv_refresh` jobs.
-  derivedMembers: false
-  # -- Read whole hours and days from the derived views when the requested bucket width allows. Requires `derivedMembers`.
-  derivedBaseReads: false
+# -- @deprecated Use `fusionfire.forceConsoleLogging` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `fusionfire.forceConsoleLogging`)
+fusionfireForceConsoleLogging:
+
+# -- @deprecated Use `fusionfire.materializedViews` instead (will be removed in 0.17.0).
+fusionfireMaterializedViews: {}
 
 # ==============================================================================
 # Public Hostnames & Exposure
@@ -484,8 +492,14 @@ smtp:
   # -- SMTP password. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`.
   password:
   # -- Use implicit TLS from the first byte, for SMTPS ports such as 465. If it is false, Logfire connects in plaintext and upgrades with STARTTLS whenever the server offers it, which is what a port 25 or 587 relay expects.
-  use_tls: false
+  useTls: false
   # -- (bool) Verify the SMTP server certificate. If it is not set, Logfire verifies it. Setting it to false sends email, including password reset links, over a connection open to interception. Prefer `smtp.caBundle` for a relay signed by an internal CA.
+  validateCerts:
+  # -- @deprecated Use `smtp.useTls` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `smtp.useTls`)
+  use_tls:
+  # -- @deprecated Use `smtp.validateCerts` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `smtp.validateCerts`)
   validate_certs:
   # -- CA bundle (PEM) that verifies the SMTP server certificate, for a relay signed by an internal CA. Provide exactly one of existingConfigMap or existingSecret, in the release namespace. `logfire-task-runner` and `logfire-worker` trust these certificates in addition to the system trust store. `trustedCaBundle` does the same for these and the other workloads that connect to Redis, so prefer it for new installs.
   caBundle:
@@ -2104,128 +2118,146 @@ trustedCaBundle:
 
 
 # ==============================================================================
-# OpenTelemetry Collector
+# Internal Telemetry & OpenTelemetry Collector
 # ==============================================================================
 
-# -- Additional OTEL resource attributes to stamp onto internal telemetry emitted by Logfire workloads.
-# These are merged on top of the chart defaults and can override them.
-# Example:
-#   deployment.environment.name: prod
-#   service.namespace: logfire
-otelResourceAttributes: {}
-# -- Fraction of new traces that the high-volume workloads keep, from 0 to 1. Spans of a kept
-# trace are all kept. Applies to `logfire-worker`, `logfire-alert-runner`, and the Fusionfire
-# ingest and bcache workloads.
-otelTraceSampleRatio: 0.05
+# -- Internal telemetry configuration for Logfire workloads and the bundled OpenTelemetry Collector.
+# Use `logfire-otel-collector` for per-workload Kubernetes overrides (replicas, resources, env, etc.).
+telemetry:
+  # -- Additional OTEL resource attributes to stamp onto internal telemetry emitted by Logfire workloads.
+  # These are merged on top of the chart defaults and can override them.
+  # Example:
+  #   deployment.environment.name: prod
+  #   service.namespace: logfire
+  resourceAttributes: {}
+  # -- Fraction of new traces that the high-volume workloads keep, from 0 to 1. Spans of a kept
+  # trace are all kept. Applies to `logfire-worker`, `logfire-alert-runner`, and the Fusionfire
+  # ingest and bcache workloads.
+  traceSampleRatio: 0.05
+  # -- OpenTelemetry Collector configuration.
+  collector:
+    serviceAccount:
+      # -- Annotations for the collector's ServiceAccount, for example a Workload Identity binding.
+      annotations: {}
+    # -- Additional collector exporters. Chart-owned component names are reserved. The chart writes
+    # them into the collector ConfigMap as given, so reference credentials as `${env:VAR}` and set
+    # `VAR` in `logfire-otel-collector.env` with a `valueFrom`. See "External secrets and automatic
+    # reloads" in the README.
+    extraExporters: {}
+    # -- Additional collector processors. These only run in pipelines that reference them.
+    extraProcessors: {}
+    # -- Additional collector pipelines. The chart's existing telemetry pipelines stay unchanged.
+    extraPipelines: {}
+    # -- Disk-backed OTLP queues on a per-pod emptyDir. Survives container restarts,
+    # but not pod replacement, rollouts, or eviction. Disable to use memory queues.
+    # Storage exhaustion can still lose already-acknowledged records.
+    queueStorage:
+      enabled: true
+      sizeLimit: 4Gi
+      # -- Scheduling reservation for node-local storage, including logs.
+      # Explicit logfire-otel-collector.resources ephemeral-storage settings take precedence.
+      ephemeralStorageRequest: 512Mi
+      # -- Container limit for node-local storage, including queues, compaction, and logs.
+      ephemeralStorageLimit: 5Gi
+      # -- Force each database write to stable storage. Off by default, like upstream:
+      # process-restart recovery uses the live node filesystem; unclean host failure can lose
+      # unsynced writes or corrupt the database. Enabling this adds substantial disk I/O cost.
+      fsync: false
+      # -- Per-database limit. There are three signal databases. Keep the volume large enough
+      # for all three plus their temporary compaction copies (at least 6x this value).
+      # Byte queues require at least 4x payload capacity per database for page/index overhead;
+      # this headroom minimum is not a guarantee for arbitrary request shapes or disk failure.
+      maxSizeBytes: 536870912
+    debug:
+      # -- Emit per-request summaries to collector logs. Enable for troubleshooting; disabled
+      # by default to avoid logging every incoming telemetry request.
+      enabled: false
+    # -- Byte size of the OTLP/HTTP exporter sending queue. The sizing presets set this per
+    # profile; this value applies when no sizing preset is used.
+    sendingQueueBytes: 67108864
+    # -- Port for the collector's own Prometheus self-metrics. Must differ from `prometheus.port`
+    # (the application exporter), or the collector cannot bind both and fails to start.
+    selfMetricsPort: 8888
+    selfMetrics:
+      # -- Forward collector queue, delivery, and receiver metrics to the configured OTLP exporter
+      # every 60 seconds. Each pod scrapes only itself. Independent external monitoring is still
+      # needed to detect a collector or destination outage.
+      enabled: true
+    # -- exporter configuration for the otlp_http exporter
+    # Override these to send telemetry data to a different OTLP-compatible destination.
+    exporter:
+      endpoint: http://logfire-ff-ingest:8012
+      tls:
+        insecure: true
+      # -- Exporter headers. The chart moves each string value to the Secret
+      # `logfire-otel-collector-exporter-headers`, and the config reads it from an environment
+      # variable. These stay in the collector ConfigMap as written: a list of headers, values that
+      # are not strings, values that contain `$`, and integers too large for int64. Quote numeric
+      # credentials. To keep a value out of the chart values, give the header a Kubernetes
+      # `valueFrom`, for example
+      # `Authorization: {valueFrom: {secretKeyRef: {name: my-secret, key: authorization}}}`.
+      headers: {}
+      # -- Exporter queue overrides. Batching here keeps queue rejection synchronous with OTLP
+      # ingestion, so senders can retry refused data. Queue limits measure serialized bytes.
+      # The queue capacity still comes from the sizing preset or sendingQueueBytes unless
+      # queue_size is explicitly overridden here. Each signal has its own queue and consumers.
+      sending_queue:
+        batch:
+          sizer: bytes
+          min_size: 1048576
+          max_size: 4194304
+          flush_timeout: 1s
+    image:
+      repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
+      tag: "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"
+      pullPolicy: IfNotPresent
+    prometheus:
+      enabled: false
+      port: 9090
+      endpoint: "0.0.0.0"
+      send_timestamp: true
+      metric_expiration: 180m
+      enable_open_metrics: true
+      add_metric_suffixes: false
+      # -- Override the Prometheus exporter `translation_strategy`. When empty it is derived from
+      # `add_metric_suffixes`: `UnderscoreEscapingWithoutSuffixes` when false, and
+      # `UnderscoreEscapingWithSuffixes` when true. The exporter no longer emits `add_metric_suffixes`
+      # (deprecated and ignored by recent collectors); this value drives `translation_strategy`.
+      translation_strategy: ""
+      # -- Convert delta metrics to cumulative for Prometheus with the alpha `delta_to_cumulative` processor.
+      # Runs only when `telemetry.collector.prometheus.enabled` is true.
+      # The OTLP pipeline keeps delta metrics unchanged.
+      # Each stream must reach the same collector replica.
+      # Cumulative state resets when that replica is replaced.
+      # Set false to pass metrics through unchanged.
+      delta_to_cumulative: true
+      # -- Retention of inactive delta-to-cumulative streams. Independent of metric_expiration.
+      max_stale: 5m
+      # -- Cap on the delta-to-cumulative stream map. The in-pipeline `memory_limiter` bounds ingress
+      # but cannot evict this processor's state, so an unbounded cap lets high-cardinality attributes
+      # grow until the collector refuses telemetry. Streams past the cap are dropped, so raise this
+      # for high-cardinality scrapes.
+      max_streams: 10000
+      # -- OpenTelemetry resource attributes exposed as Prometheus metric labels. Review this
+      # deprecated option when upgrading the collector to use resource_constant_labels instead.
+      resource_to_telemetry_conversion:
+        enabled: true
 
-# -- otel-collector configuration
+# -- @deprecated Use `telemetry.resourceAttributes` instead (will be removed in 0.17.0).
+otelResourceAttributes: {}
+
+# -- @deprecated Use `telemetry.traceSampleRatio` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `telemetry.traceSampleRatio`)
+otelTraceSampleRatio:
+
+# -- @deprecated Use `telemetry.collector` instead (will be removed in 0.17.0).
+# `image` stays populated with the default collector image in 0.16.x for downstream templates
+# (such as extraObjects) that read `.Values.otel_collector.image`.
 otel_collector:
-  serviceAccount:
-    # -- Annotations for the collector's ServiceAccount, for example a Workload Identity binding.
-    annotations: {}
-  # -- Additional collector exporters. Chart-owned component names are reserved. The chart writes
-  # them into the collector ConfigMap as given, so reference credentials as `${env:VAR}` and set
-  # `VAR` in `logfire-otel-collector.env` with a `valueFrom`. See "External secrets and automatic
-  # reloads" in the README.
-  extraExporters: {}
-  # -- Additional collector processors. These only run in pipelines that reference them.
-  extraProcessors: {}
-  # -- Additional collector pipelines. The chart's existing telemetry pipelines stay unchanged.
-  extraPipelines: {}
-  # -- Disk-backed OTLP queues on a per-pod emptyDir. Survives container restarts,
-  # but not pod replacement, rollouts, or eviction. Disable to use memory queues.
-  # Storage exhaustion can still lose already-acknowledged records.
-  queueStorage:
-    enabled: true
-    sizeLimit: 4Gi
-    # -- Scheduling reservation for node-local storage, including logs.
-    # Explicit logfire-otel-collector.resources ephemeral-storage settings take precedence.
-    ephemeralStorageRequest: 512Mi
-    # -- Container limit for node-local storage, including queues, compaction, and logs.
-    ephemeralStorageLimit: 5Gi
-    # -- Force each database write to stable storage. Off by default, like upstream:
-    # process-restart recovery uses the live node filesystem; unclean host failure can lose
-    # unsynced writes or corrupt the database. Enabling this adds substantial disk I/O cost.
-    fsync: false
-    # -- Per-database limit. There are three signal databases. Keep the volume large enough
-    # for all three plus their temporary compaction copies (at least 6x this value).
-    # Byte queues require at least 4x payload capacity per database for page/index overhead;
-    # this headroom minimum is not a guarantee for arbitrary request shapes or disk failure.
-    maxSizeBytes: 536870912
-  debug:
-    # -- Emit per-request summaries to collector logs. Enable for troubleshooting; disabled
-    # by default to avoid logging every incoming telemetry request.
-    enabled: false
-  # -- Byte size of the OTLP/HTTP exporter sending queue. The sizing presets set this per
-  # profile; this value applies when no sizing preset is used.
-  sendingQueueBytes: 67108864
-  # -- Port for the collector's own Prometheus self-metrics. Must differ from `prometheus.port`
-  # (the application exporter), or the collector cannot bind both and fails to start.
-  selfMetricsPort: 8888
-  selfMetrics:
-    # -- Forward collector queue, delivery, and receiver metrics to the configured OTLP exporter
-    # every 60 seconds. Each pod scrapes only itself. Independent external monitoring is still
-    # needed to detect a collector or destination outage.
-    enabled: true
-  # -- exporter configuration for the otlp_http exporter
-  # Override these to send telemetry data to a different OTLP-compatible destination.
-  exporter:
-    endpoint: http://logfire-ff-ingest:8012
-    tls:
-      insecure: true
-    # -- Exporter headers. The chart moves each string value to the Secret
-    # `logfire-otel-collector-exporter-headers`, and the config reads it from an environment
-    # variable. These stay in the collector ConfigMap as written: a list of headers, values that
-    # are not strings, values that contain `$`, and integers too large for int64. Quote numeric
-    # credentials. To keep a value out of the chart values, give the header a Kubernetes
-    # `valueFrom`, for example
-    # `Authorization: {valueFrom: {secretKeyRef: {name: my-secret, key: authorization}}}`.
-    headers: {}
-    # -- Exporter queue overrides. Batching here keeps queue rejection synchronous with OTLP
-    # ingestion, so senders can retry refused data. Queue limits measure serialized bytes.
-    # The queue capacity still comes from the sizing preset or sendingQueueBytes unless
-    # queue_size is explicitly overridden here. Each signal has its own queue and consumers.
-    sending_queue:
-      batch:
-        sizer: bytes
-        min_size: 1048576
-        max_size: 4194304
-        flush_timeout: 1s
   image:
     repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
     tag: "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"
     pullPolicy: IfNotPresent
-  prometheus:
-    enabled: false
-    port: 9090
-    endpoint: "0.0.0.0"
-    send_timestamp: true
-    metric_expiration: 180m
-    enable_open_metrics: true
-    add_metric_suffixes: false
-    # -- Override the Prometheus exporter `translation_strategy`. When empty it is derived from
-    # `add_metric_suffixes`: `UnderscoreEscapingWithoutSuffixes` when false, and
-    # `UnderscoreEscapingWithSuffixes` when true. The exporter no longer emits `add_metric_suffixes`
-    # (deprecated and ignored by recent collectors); this value drives `translation_strategy`.
-    translation_strategy: ""
-    # -- Convert delta metrics to cumulative for Prometheus with the alpha `delta_to_cumulative` processor.
-    # Runs only when `otel_collector.prometheus.enabled` is true.
-    # The OTLP pipeline keeps delta metrics unchanged.
-    # Each stream must reach the same collector replica.
-    # Cumulative state resets when that replica is replaced.
-    # Set false to pass metrics through unchanged.
-    delta_to_cumulative: true
-    # -- Retention of inactive delta-to-cumulative streams. Independent of metric_expiration.
-    max_stale: 5m
-    # -- Cap on the delta-to-cumulative stream map. The in-pipeline `memory_limiter` bounds ingress
-    # but cannot evict this processor's state, so an unbounded cap lets high-cardinality attributes
-    # grow until the collector refuses telemetry. Streams past the cap are dropped, so raise this
-    # for high-cardinality scrapes.
-    max_streams: 10000
-    # -- OpenTelemetry resource attributes exposed as Prometheus metric labels. Review this
-    # deprecated option when upgrading the collector to use resource_constant_labels instead.
-    resource_to_telemetry_conversion:
-      enabled: true
 
 
 # ==============================================================================

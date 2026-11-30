@@ -1,42 +1,46 @@
 {{- $serviceName := "logfire-otel-collector" }}
-{{- $otel := .Values.otel_collector }}
+{{- $otelRes := include "logfire.telemetry.collector" . | fromJson }}
+{{- $otel := get $otelRes "config" | default dict }}
+{{- $otelKey := get $otelRes "key" }}
 {{- $collectorValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson }}
 {{- $memoryLimitMi := include "logfire.otelCollectorMemoryLimitMi" . | trim }}
 {{- $queueSizeBytes := $collectorValues.sendingQueueBytes | default $otel.sendingQueueBytes | default 67108864 }}
-{{- $queueStorage := $otel.queueStorage }}
+{{- $queueStorage := get $otel "queueStorage" | default dict }}
 {{- $prometheusEnabled := include "isPrometheusExporterEnabled" . | eq "true" }}
-{{- $promValues := $otel.prometheus | default dict }}
+{{- $promRaw := index $otel "prometheus" }}
+{{- $promValues := kindIs "map" $promRaw | ternary $promRaw (dict) }}
 {{- $selfMetricsEnabled := dig "enabled" true ($otel.selfMetrics | default dict) }}
+{{- $debugEnabled := dig "enabled" false (get $otel "debug" | default dict) }}
 {{- $headers := include "logfire.otelCollectorExporterHeaders" . | fromJson }}
 {{- if $queueStorage.enabled }}
   {{- /* Each of the three signal databases needs room for its compaction copy. */}}
   {{- $maximum := $queueStorage.maxSizeBytes | int64 }}
   {{- if lt $maximum 1048576 }}
-    {{- fail "otel_collector.queueStorage.maxSizeBytes must be at least 1048576 (1MiB)." }}
+    {{- fail (printf "%s.queueStorage.maxSizeBytes must be at least 1048576 (1MiB)." $otelKey) }}
   {{- end }}
   {{- if lt (mul (include "logfire.memoryToMi" $queueStorage.sizeLimit | int64) 1048576) (mul $maximum 6) }}
-    {{- fail "otel_collector.queueStorage.sizeLimit must allow at least 6x maxSizeBytes for three databases and their compaction copies." }}
+    {{- fail (printf "%s.queueStorage.sizeLimit must allow at least 6x maxSizeBytes for three databases and their compaction copies." $otelKey) }}
   {{- end }}
   {{- $resources := include "logfire.otelCollectorResources" . | fromYaml }}
   {{- $limitMi := include "logfire.memoryToMiFloat" (dig "resources" "limits" "ephemeral-storage" "0" $resources) | float64 }}
   {{- if lt $limitMi (include "logfire.memoryToMiFloat" $queueStorage.sizeLimit | float64) }}
-    {{- fail "The collector ephemeral-storage limit must be at least otel_collector.queueStorage.sizeLimit; allow extra space for container logs." }}
+    {{- fail (printf "The collector ephemeral-storage limit must be at least %s.queueStorage.sizeLimit; allow extra space for container logs." $otelKey) }}
   {{- end }}
   {{- $queue := $otel.exporter.sending_queue | default dict }}
   {{- $queueBytes := hasKey $queue "queue_size" | ternary $queue.queue_size $queueSizeBytes }}
   {{- /* Small requests need bbolt page/index headroom; this minimum is not a storage-loss guarantee. */}}
   {{- if and (eq ($queue.sizer | default "bytes") "bytes") (ne (dig "enabled" true $queue) false) (lt $maximum (mul ($queueBytes | int64) 4)) }}
-    {{- fail "otel_collector.queueStorage.maxSizeBytes must allow at least 4x the effective byte queue_size for database overhead; increase the disk budgets when increasing the queue." }}
+    {{- fail (printf "%s.queueStorage.maxSizeBytes must allow at least 4x the effective byte queue_size for database overhead; increase the disk budgets when increasing the queue." $otelKey) }}
   {{- end }}
 {{- end }}
 {{- /* The self-metrics, OTLP receivers, health check, and Prometheus exporter each bind a port. */}}
 {{- $selfPort := int ($otel.selfMetricsPort | default 8888) }}
 {{- if has $selfPort (list 4317 4318 13133) }}
-  {{- fail (printf "otel_collector.selfMetricsPort (%d) collides with a fixed collector port (4317 OTLP gRPC, 4318 OTLP HTTP, or 13133 health check)." $selfPort) }}
+  {{- fail (printf "%s.selfMetricsPort (%d) collides with a fixed collector port (4317 OTLP gRPC, 4318 OTLP HTTP, or 13133 health check)." $otelKey $selfPort) }}
 {{- end }}
 {{- $promPort := int ((get $promValues "port") | default 9090) }}
 {{- if and $prometheusEnabled (eq $selfPort $promPort) }}
-  {{- fail (printf "otel_collector.selfMetricsPort (%d) must differ from otel_collector.prometheus.port (%d); the collector binds both and cannot start when they match." $selfPort $promPort) }}
+  {{- fail (printf "%s.selfMetricsPort (%d) must differ from %s.prometheus.port (%d); the collector binds both and cannot start when they match." $otelKey $selfPort $otelKey $promPort) }}
 {{- end }}
 {{- /* Extra collector components must not replace the chart's telemetry path. */}}
 {{- $reserved := dict
@@ -50,11 +54,11 @@
 {{- range $key, $names := $reserved }}
   {{- $components := get $otel $key | default dict }}
   {{- if not (kindIs "map" $components) }}
-    {{- fail (printf "otel_collector.%s must be a map of collector component names to configuration." $key) }}
+    {{- fail (printf "%s.%s must be a map of collector component names to configuration." $otelKey $key) }}
   {{- end }}
   {{- range $name, $_ := $components }}
     {{- if has $name $names }}
-      {{- fail (printf "otel_collector.%s cannot replace chart-owned component %q. Use a different component name." $key $name) }}
+      {{- fail (printf "%s.%s cannot replace chart-owned component %q. Use a different component name." $otelKey $key $name) }}
     {{- end }}
   {{- end }}
 {{- end }}
@@ -91,7 +95,7 @@ data:
             - job_name: otelcol
               scrape_interval: 60s
               static_configs:
-                - targets: ["127.0.0.1:{{ .Values.otel_collector.selfMetricsPort | default 8888 }}"]
+                - targets: ["127.0.0.1:{{ $selfPort }}"]
               metric_relabel_configs:
                 - source_labels: [__name__]
                   action: keep
@@ -102,10 +106,10 @@ data:
       {{- end }}
 
     exporters:
-      {{- if .Values.otel_collector.debug.enabled }}
+      {{- if $debugEnabled }}
       debug:
       {{- end }}
-      {{- $exporter := .Values.otel_collector.exporter | default dict }}
+      {{- $exporter := get $otel "exporter" | default dict }}
       otlp_http:
         endpoint: {{ $exporter.endpoint | default "http://logfire-ff-ingest:8012" }}
         tls:
@@ -134,7 +138,7 @@ data:
           {{- end }}
           {{- mergeOverwrite $queueDefaults (deepCopy ($exporter.sending_queue | default dict)) | toYaml | nindent 10 }}
       {{- if include "isPrometheusExporterEnabled" . | eq "true" }}
-      {{- with .Values.otel_collector.prometheus }}
+      {{- with $promValues }}
       {{- $translationStrategy := .translation_strategy | default (ternary "UnderscoreEscapingWithSuffixes" "UnderscoreEscapingWithoutSuffixes" .add_metric_suffixes) }}
       prometheus:
         endpoint: {{ printf "%s:%s" .endpoint (.port | toString) }}
@@ -148,7 +152,7 @@ data:
         {{- end }}
       {{- end }}
       {{- end }}
-      {{- with .Values.otel_collector.extraExporters }}
+      {{- with (get $otel "extraExporters") }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
 
@@ -243,7 +247,7 @@ data:
             - tag_name: kube_app_managed_by
               key: app.kubernetes.io/managed-by
               from: pod
-      {{- with .Values.otel_collector.extraProcessors }}
+      {{- with (get $otel "extraProcessors") }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
     extensions:
@@ -272,7 +276,7 @@ data:
                 exporter:
                   prometheus:
                     host: 0.0.0.0
-                    port: {{ .Values.otel_collector.selfMetricsPort | default 8888 }}
+                    port: {{ $selfPort }}
                     without_type_suffix: true
       extensions: [health_check{{ if $queueStorage.enabled }}, file_storage/queue{{ end }}]
       pipelines:
@@ -285,11 +289,11 @@ data:
         traces:
           receivers: [otlp]
           processors: [memory_limiter, k8s_attributes]
-          exporters: [{{ if .Values.otel_collector.debug.enabled }}debug, {{ end }}otlp_http]
+          exporters: [{{ if $debugEnabled }}debug, {{ end }}otlp_http]
         metrics:
           receivers: [otlp]
           processors: [memory_limiter, k8s_attributes]
-          exporters: [{{ if .Values.otel_collector.debug.enabled }}debug, {{ end }}otlp_http]
+          exporters: [{{ if $debugEnabled }}debug, {{ end }}otlp_http]
         {{- if $prometheusEnabled }}
         # The Prometheus exporter gets its own metrics pipeline so the otlp_http pipeline keeps
         # its delta semantics to the backend. Behind `delta_to_cumulative` (when enabled) this
@@ -305,7 +309,7 @@ data:
           receivers: [otlp]
           processors: [memory_limiter, k8s_attributes]
           exporters: [otlp_http]
-        {{- with .Values.otel_collector.extraPipelines }}
+        {{- with (get $otel "extraPipelines") }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
 {{- with $headers.secret }}
