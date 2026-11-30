@@ -11,10 +11,36 @@ const script = step.split('          script: |\n')[1].split('\n').map(line => li
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const updateNotes = new AsyncFunction('require', 'core', 'github', 'context', script);
 
-async function check(summary) {
-  const automaticNotes = '### Automatic changelog\n- Previous generated notes';
+const readYamlScalar = (content, key) => {
+  const pattern = new RegExp(
+    `^${key}:\\s*(?:"([^"]*)"|'([^']*)'|([^\\s#]+(?:[ \\t]+[^\\s#]+)*))\\s*(?:#.*)?$`,
+    'm',
+  );
+  const match = content.match(pattern);
+  if (!match) return '';
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+};
+
+const chartYaml = fs.readFileSync(path.join(repo, 'charts/logfire/Chart.yaml'), 'utf8');
+const chartVersion = readYamlScalar(chartYaml, 'version');
+const appVersion = readYamlScalar(chartYaml, 'appVersion');
+const chartDescription = readYamlScalar(chartYaml, 'description');
+const valuesYaml = fs.readFileSync(path.join(repo, 'charts/logfire/values.yaml'), 'utf8');
+const releaseVersion = readYamlScalar(valuesYaml, 'releaseVersion');
+
+const expectedMetadata = [
+  `**Chart:** \`${chartVersion}\``,
+  ...(appVersion ? [`**App version:** \`${appVersion}\``] : []),
+  ...(releaseVersion ? [`**Platform release:** \`${releaseVersion}\``] : []),
+].join(' | ');
+
+async function runUpdate({
+  prBody,
+  initialBody = '### Automatic changelog\n- Previous generated notes',
+  releases = [],
+}) {
   const unrelatedSummary = 'Only change the CI configuration.';
-  let body = automaticNotes;
+  let body = initialBody;
   const github = { rest: {
     repos: {
       getReleaseByTag: async () => ({ data: { id: 1, body } }),
@@ -24,10 +50,11 @@ async function check(summary) {
         merged_at: '2026-01-01',
         base: { ref: 'main' },
       }] }),
+      listReleases: async () => ({ data: releases }),
       updateRelease: async args => { body = args.body; },
     },
     pulls: { get: async ({ pull_number }) => ({ data: {
-      body: `## Summary\n${pull_number === 1 ? summary : unrelatedSummary}`,
+      body: pull_number === 1 ? prBody : `## Summary\n${unrelatedSummary}`,
       html_url: `https://example.com/pull/${pull_number}`,
     } }) },
   } };
@@ -35,14 +62,85 @@ async function check(summary) {
     repo: { owner: 'example', repo: 'chart' },
     sha: 'later-ci-only-commit',
   }];
-  const expected = '<!-- BEGIN PR NOTES -->\n## Summary\n\n'
+  await updateNotes(...args);
+  const first = body;
+  await updateNotes(...args);
+  assert.equal(body, first, 'Repeating the update must preserve the complete release notes');
+  return body;
+}
+
+async function check(summary) {
+  const automaticNotes = '### Automatic changelog\n- Previous generated notes';
+  const body = await runUpdate({ prBody: `## Summary\n${summary}`, initialBody: automaticNotes });
+  const expected = `<!-- BEGIN PR NOTES -->\n${expectedMetadata}\n\n## Summary\n\n`
     + summary + '\n\nPR: https://example.com/pull/1\n<!-- END PR NOTES -->'
     + '\n\n---\n\n' + automaticNotes;
-  await updateNotes(...args);
   assert.equal(body, expected, 'Release notes must use the release PR and preserve literal prose');
-  await updateNotes(...args);
-  assert.equal(body, expected, 'Repeating the update must preserve the complete release notes');
   console.log(`PASS literal release prose and repeat updates: ${summary}`);
+}
+
+async function checkEmptySubheadingsAndDescription() {
+  const prBody = [
+    '## Summary',
+    '<!-- comment -->',
+    'Clean summary.',
+    '',
+    '## Upgrade notes',
+    '<!-- operator checklist -->',
+    '',
+    '### Deprecations',
+    '<!-- none -->',
+    '',
+    '### Breaking changes',
+    '<!-- none -->',
+  ].join('\n');
+  const tag = `logfire-${chartVersion}`;
+  const isPrerelease = chartVersion.includes('-');
+  const releases = [
+    { tag_name: 'logfire-99.0.0', draft: false, prerelease: false },
+    { tag_name: tag, draft: false, prerelease: isPrerelease },
+    { tag_name: 'logfire-0.15.99-rc.1', draft: false, prerelease: true },
+    { tag_name: 'logfire-0.15.4', draft: false, prerelease: false },
+    { tag_name: 'logfire-0.15.3', draft: false, prerelease: false },
+  ];
+  const expectedPrev = isPrerelease ? 'logfire-0.15.99-rc.1' : 'logfire-0.15.4';
+  const body = await runUpdate({ prBody, initialBody: chartDescription, releases });
+  const expected = [
+    '<!-- BEGIN PR NOTES -->',
+    expectedMetadata,
+    '',
+    '## Summary',
+    '',
+    'Clean summary.',
+    '',
+    `PR: https://example.com/pull/1\nFull changelog: https://github.com/example/chart/compare/${expectedPrev}...${tag}`,
+    '<!-- END PR NOTES -->',
+  ].join('\n');
+  assert.equal(body, expected, 'Empty subheadings and redundant chart description must be stripped');
+  console.log('PASS strip empty subheadings, redundant chart description, and compare link');
+}
+
+async function checkNonEmptySubheadingsAndCodeFences() {
+  const prBody = [
+    '## Summary',
+    'Adds new features.',
+    '',
+    '## Upgrade notes',
+    '```yaml',
+    '### not-a-heading',
+    '```',
+    '',
+    '### Deprecations',
+    '<!-- empty -->',
+    '',
+    '### Breaking changes',
+    '- Old key removed.',
+  ].join('\n');
+  const body = await runUpdate({ prBody, initialBody: '' });
+  assert.ok(!body.includes('### Deprecations'), 'Empty Deprecations heading should be stripped');
+  assert.ok(body.includes('### not-a-heading'), 'Comments inside fenced code blocks must be preserved');
+  assert.ok(body.includes('### Breaking changes\n- Old key removed.'), 'Non-empty Breaking changes must be preserved');
+  console.log('PASS preserve code fences and non-empty subheadings');
 }
 
 (async () => {
@@ -54,4 +152,6 @@ async function check(summary) {
   ]) {
     await check(summary);
   }
+  await checkEmptySubheadingsAndDescription();
+  await checkNonEmptySubheadingsAndCodeFences();
 })().catch(error => { console.error(error); process.exitCode = 1; });
