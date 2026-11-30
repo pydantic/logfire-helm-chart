@@ -41,9 +41,11 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresFFDsn") | nindent 8 }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresDsn") | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresFFDsn") | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresDsn") | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}

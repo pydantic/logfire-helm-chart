@@ -1,5 +1,7 @@
 {{- $serviceName := "logfire-redis" }}
-{{- $redisValues := index .Values $serviceName | default dict }}
+{{- $redisValues := include "logfire.redis.bundledValues" . | fromJson }}
+{{- $redisValuesMap := mergeOverwrite (dict) .Values (dict $serviceName $redisValues) }}
+{{- $redisCtx := dict "Values" $redisValuesMap "Chart" .Chart "Release" .Release "Capabilities" .Capabilities }}
 {{- if $redisValues.enabled }}
 {{- $persistence := get $redisValues "persistence" | default dict }}
 {{- $persistenceEnabled := get $persistence "enabled" | default false }}
@@ -52,7 +54,7 @@ metadata:
   name: {{ $serviceName }}-instance
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
-    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" $redisValuesMap "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
 spec:
   replicas: 1
@@ -67,9 +69,9 @@ spec:
     metadata:
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
-        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" $redisValuesMap "serviceName" $serviceName) | nindent 8 }}
         app.kubernetes.io/component: {{ $serviceName }}
-      {{- with (include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | trim) }}
+      {{- with (include "logfire.podAnnotations" (dict "Values" $redisValuesMap "serviceName" $serviceName) | trim) }}
       annotations:
         {{- . | nindent 8 }}
       {{- end }}
@@ -84,19 +86,19 @@ spec:
       priorityClassName: {{ .Values.priorityClassName }}
       {{- end }}
       {{- /* The bundled redis stays on the chart-wide contexts for now. Per-workload
-             `logfire-redis.podSecurityContext` still wins, so an installation can supply the
-             restricted controls itself. */}}
+             `redis.bundled.podSecurityContext` (or legacy `logfire-redis.podSecurityContext`)
+             still wins, so an installation can supply the restricted controls itself. */}}
       {{- $podSecurityContext := deepCopy (.Values.podSecurityContext | default dict) }}
       {{- $podSecurityContext = mergeOverwrite $podSecurityContext (deepCopy (get $redisValues "podSecurityContext" | default dict)) }}
       {{- include "logfire.securityContext" $podSecurityContext | nindent 6 }}
-      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName) | nindent 6}}
+      {{- include "logfire.podScheduling" (dict "Values" $redisValuesMap "serviceName" $serviceName) | nindent 6}}
       {{- $redisImage := get $redisValues "image" | default dict }}
       {{- $redisImagePullPolicy := default "IfNotPresent" (default .Values.image.pullPolicy $redisImage.pullPolicy) }}
       containers:
         - name: redis
           image: {{ include "logfire.imageRef" (dict "image" $redisImage "defaultRepository" "redis" "defaultTag" "7.2") }}
           imagePullPolicy: {{ $redisImagePullPolicy | quote }}
-          {{- $redisSecurityContext := include "logfire.mergeSecurityContext" (dict "ctx" . "serviceName" $serviceName "defaults" (dict)) | fromJson }}
+          {{- $redisSecurityContext := include "logfire.mergeSecurityContext" (dict "ctx" $redisCtx "serviceName" $serviceName "defaults" (dict)) | fromJson }}
           {{- include "logfire.securityContext" $redisSecurityContext | nindent 10 }}
           ports:
             - name: redis
@@ -113,8 +115,8 @@ spec:
           startupProbe:
             {{- toYaml . | nindent 12 }}
           {{- end }}
-          {{- if (index .Values $serviceName | default dict).resources }}
-          {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
+          {{- if $redisValues.resources }}
+          {{- include "logfire.resources" (dict "Values" $redisValuesMap "serviceName" $serviceName) | nindent 10 }}
           {{ else }}
           resources:
             requests:

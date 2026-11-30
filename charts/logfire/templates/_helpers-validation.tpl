@@ -193,18 +193,24 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- fail (printf "MailDev hostname %q is also a UI or ingest-only hostname. Use a hostname of its own." $maildevHost) -}}
 {{- end -}}
 
+{{- include "logfire.validateValuesConsolidation" . -}}
+
 {{- if not $values.dev.deployPostgres -}}
-  {{- if $values.postgresSecret.enabled -}}
-    {{- if not $values.postgresSecret.name -}}
+  {{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
+  {{- $pgDsn := include "logfire.postgres.dsn" . -}}
+  {{- $pgFFDsn := include "logfire.postgres.ffDsn" . -}}
+  {{- if get $pgSecret "enabled" -}}
+    {{- if not (get $pgSecret "name") -}}
+      {{- $keyName := ternary "postgres.existingSecret.name" "postgresSecret.name" (dig "existingSecret" "enabled" false ($values.postgres | default dict)) -}}
       {{- fail
-          "postgresSecret.name is required when postgresSecret.enabled is true. Provide the name of your Kubernetes Secret containing 'postgresDsn' and 'postgresFFDsn' keys." -}}
+          (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing 'postgresDsn' and 'postgresFFDsn' keys." $keyName (replace ".name" ".enabled" $keyName)) -}}
     {{- end -}}
-  {{- else if not $values.postgresDsn -}}
+  {{- else if not $pgDsn -}}
     {{- fail
-        "postgresDsn is required when not using dev.deployPostgres or postgresSecret. Provide a PostgreSQL DSN for the crud database." -}}
-  {{- else if not $values.postgresFFDsn -}}
+        "postgres.dsn / postgresDsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the crud database." -}}
+  {{- else if not $pgFFDsn -}}
     {{- fail
-        "postgresFFDsn is required when not using dev.deployPostgres or postgresSecret. Provide a PostgreSQL DSN for the ff database." -}}
+        "postgres.ffDsn / postgresFFDsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the ff database." -}}
   {{- end -}}
   {{- $dexStorage := dig "config" "storage" dict (index $values "logfire-dex" | default dict) -}}
   {{- if and (eq (dig "type" "" $dexStorage) "postgres")
@@ -325,15 +331,16 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- end -}}
 {{- end -}}
 
-{{- $redisSecret := $values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" . | fromJson -}}
 {{- if and (get $redisSecret "enabled") (not (get $redisSecret "name")) -}}
+  {{- $rKeyName := ternary "redis.existingSecret.name" "redisSecret.name" (dig "existingSecret" "enabled" false ($values.redis | default dict)) -}}
   {{- fail
-      "redisSecret.name is required when redisSecret.enabled is true. Set it to a Secret that holds the sharedDsn, tailDsn, tokenDsn and usageDsn keys." -}}
+      (printf "%s is required when %s is true. Set it to a Secret that holds the sharedDsn, tailDsn, tokenDsn and usageDsn keys." $rKeyName (replace ".name" ".enabled" $rKeyName)) -}}
 {{- end -}}
-{{- if and (not (get $redisSecret "enabled")) (not (dig "enabled" true
-    (index $values "logfire-redis" | default dict))) (not $values.redisDsn) -}}
+{{- $redisDsn := include "logfire.redis.dsn" . -}}
+{{- if and (not (get $redisSecret "enabled")) (not (include "logfire.redis.bundledEnabled" .)) (not $redisDsn) -}}
   {{- fail
-      "redisDsn is required when logfire-redis.enabled is false and redisSecret is not in use. Provide a Redis DSN for your external Redis instance, or set redisSecret.name to a Secret that holds the Redis DSNs." -}}
+      "redis.dsn / redisDsn is required when redis.bundled.enabled is false and redis.existingSecret is not in use. Provide a Redis DSN for your external Redis instance, or set redis.existingSecret.name to a Secret that holds the Redis DSNs." -}}
 {{- end -}}
 
 {{- /* The platform does not send email as pydantic.dev from a self-hosted install, and the task

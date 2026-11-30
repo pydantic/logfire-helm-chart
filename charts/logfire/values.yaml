@@ -372,18 +372,48 @@ inClusterTls:
 
 # -- User-provided Secret containing database credentials
 # Must include `postgresDsn` and `postgresFFDsn` keys.
+# ==============================================================================
+# PostgreSQL
+# ==============================================================================
+
+# -- PostgreSQL database configuration.
+postgres:
+  # -- Postgres DSN used for the `crud` database. Ignored when `postgres.existingSecret.enabled` is true.
+  dsn: "postgresql://postgres:postgres@logfire-postgres:5432/crud"
+  # -- Postgres DSN used for the `ff` database. Ignored when `postgres.existingSecret.enabled` is true.
+  ffDsn: "postgresql://postgres:postgres@logfire-postgres:5432/ff"
+  # -- Optional session DSN for the `crud` database: a session-mode pool or a direct connection to PostgreSQL.
+  # Set it when `postgres.dsn` points at a transaction-mode pool. `logfire-backend-migrations` then uses it,
+  # because migrations need session state: advisory locks, `SET`, and concurrent index DDL.
+  # See "Connection poolers" in the README.
+  sessionDsn: ""
+  # -- Optional session DSN for the `ff` database: a session-mode pool or a direct connection to PostgreSQL.
+  # Set it when `postgres.ffDsn` points at a transaction-mode pool. `logfire-ff-migrations` and the
+  # index rebuilds of `logfire-ff-maintenance-scheduler` then use it, because they need session state:
+  # advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README.
+  ffSessionDsn: ""
+  # -- User-provided Secret containing the `postgresDsn` and `postgresFFDsn` keys (and optionally
+  # `postgresSessionDsn` / `postgresFFSessionDsn`). Recommended for GitOps / Argo CD users.
+  existingSecret:
+    # -- Set to true to use an existing Secret.
+    enabled: false
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+    # -- Set to true when the Secret also has a `postgresSessionDsn` key. See `postgres.sessionDsn`.
+    sessionDsn: false
+    # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgres.ffSessionDsn`.
+    ffSessionDsn: false
+
+# -- @deprecated Use `postgres.existingSecret` instead (will be removed in 0.17.0).
 postgresSecret:
-  # -- Set to true to use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
-  # -- Set to true when the Secret also has a `postgresSessionDsn` key. See `postgresSessionDsn`.
   sessionDsn: false
-  # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgresFFSessionDsn`.
   ffSessionDsn: false
 
 # -- Custom annotations for migration Jobs (uncomment as needed, e.g., with Argo CD hooks)
@@ -391,25 +421,21 @@ hooksAnnotations:
   # argocd.argoproj.io/hook: PreSync
   # argocd.argoproj.io/hook-delete-policy: HookSucceeded
 
-# -- NOTE: The DSNs below are ignored if `postgresSecret.enabled` is true.
+# -- @deprecated Use `postgres.dsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.dsn`)
+postgresDsn:
 
-# -- Postgres DSN used for the `crud` database
-postgresDsn: "postgresql://postgres:postgres@logfire-postgres:5432/crud"
+# -- @deprecated Use `postgres.ffDsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.ffDsn`)
+postgresFFDsn:
 
-# -- Postgres DSN used for the `ff` database
-postgresFFDsn: "postgresql://postgres:postgres@logfire-postgres:5432/ff"
+# -- @deprecated Use `postgres.sessionDsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.sessionDsn`)
+postgresSessionDsn:
 
-# -- Optional session DSN for the `crud` database: a session-mode pool or a direct connection to PostgreSQL.
-# Set it when `postgresDsn` points at a transaction-mode pool. `logfire-backend-migrations` then uses it,
-# because migrations need session state: advisory locks, `SET`, and concurrent index DDL.
-# See "Connection poolers" in the README.
-postgresSessionDsn: ""
-
-# -- Optional session DSN for the `ff` database: a session-mode pool or a direct connection to PostgreSQL.
-# Set it when `postgresFFDsn` points at a transaction-mode pool. `logfire-ff-migrations` and the
-# index rebuilds of `logfire-ff-maintenance-scheduler` then use it, because they need session state:
-# advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README.
-postgresFFSessionDsn: ""
+# -- @deprecated Use `postgres.ffSessionDsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.ffSessionDsn`)
+postgresFFSessionDsn:
 
 
 # ==============================================================================
@@ -1840,136 +1866,155 @@ haproxy:
 # Redis
 # ==============================================================================
 
-logfire-redis:
-  # -- Deploy Redis as part of this chart.
-  # Disable to use an external Redis instance.
+# -- Redis configuration (DSNs, external Secret, and optional bundled single-node Redis).
+redis:
+  # -- Redis DSN for the shared role and live-tail DSN. Ignored when `redis.existingSecret.enabled` is true.
+  # Change if using an external Redis instance.
+  dsn: redis://logfire-redis:6379
+
+  # -- Redis settings for auth token caches. Empty DSN falls back to `redis.dsn`.
+  # Use a prefix only when sharing one Redis instance with other data.
+  token:
+    # -- Redis DSN for auth token caches.
+    dsn: ""
+    # -- Key prefix for auth token cache keys.
+    prefix: ""
+
+  # -- Redis settings for usage, autocomplete, and rate limiting data. Empty DSN falls back to `redis.dsn`.
+  # Use a prefix only when sharing one Redis instance with other data.
+  usage:
+    # -- Redis DSN for usage, autocomplete, and rate limiting data.
+    dsn: ""
+    # -- Key prefix for usage keys.
+    prefix: ""
+
+  # -- User-provided Secret containing the Redis DSNs, one key per role:
   #
-  # The bundled Redis is a single-node instance intended for development, evaluation,
-  # and simple self-contained installs. It is not highly available, and upgrades that
-  # change its pod template cause a brief interruption while Redis is replaced.
-  # For production, disable this and set redisDsn to a managed Redis endpoint.
-  enabled: true
-
-  # -- Redis image configuration
-  image:
-    # -- Redis image repository
-    repository: redis
-    # -- Redis image tag
-    tag: "7.2"
-    # -- Redis image pull policy
-    pullPolicy: IfNotPresent
-
-  # -- Resource requests/limits.
-  # Supports the chart shorthand, for example:
-  #   cpu: "100m"
-  #   memory: "128Mi"
-  # or native requests/limits.
-  resources: {}
-
-  # -- Pod SecurityContext for the bundled Redis pod. Merged over the chart-wide
-  # `podSecurityContext` and a default of `fsGroup: 999` with `fsGroupChangePolicy:
-  # OnRootMismatch`, so the non-root Redis user can write a fresh data volume.
-  podSecurityContext: {}
-  # -- Container SecurityContext for the bundled Redis container. Merged over the chart-wide
-  # `securityContext` and the image defaults: uid and gid 999, all capabilities dropped, no
-  # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root.
-  securityContext: {}
-
-  # -- Redis liveness probe. Override or set to null to disable.
-  livenessProbe:
-    tcpSocket:
-      port: redis
-    initialDelaySeconds: 30
-    periodSeconds: 10
-    timeoutSeconds: 1
-
-  # -- Redis readiness probe. Override or set to null to disable.
-  readinessProbe:
-    tcpSocket:
-      port: redis
-    initialDelaySeconds: 5
-    periodSeconds: 10
-    timeoutSeconds: 1
-
-  # -- Redis startup probe. Override or set to null to disable.
-  startupProbe:
-    tcpSocket:
-      port: redis
-    failureThreshold: 30
-    periodSeconds: 10
-    timeoutSeconds: 1
-
-  # -- Persistence for the bundled Redis data directory.
-  # This improves recovery across pod restarts but does not make Redis highly available.
-  persistence:
+  #  - `sharedDsn`  shared caches, the generic `REDIS_DSN` of every service, and
+  #                 the arq queues (`WORKER_REDIS_DSN`, `BACKEND_REDIS_DSN`)
+  #  - `tailDsn`    Fusionfire live-tail registration (`FF_REDIS_TAIL_DSN`)
+  #  - `tokenDsn`   auth token caches
+  #  - `usageDsn`   usage, autocomplete, and rate limiting data
+  #
+  # The chart reads the DSNs only from a Secret, so a password never reaches a
+  # ConfigMap or a plain env value. When `enabled` is false the chart creates its
+  # own Secret from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
+  existingSecret:
+    # -- Set to true to use an existing Secret (recommended for Argo CD users).
     enabled: false
-    existingClaim: ""
-    # Empty uses the cluster default StorageClass.
-    storageClassName: ""
-    accessModes:
-      - ReadWriteOnce
-    size: 1Gi
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
     annotations: {}
 
-  # -- Node selector for the bundled Redis pod.
-  nodeSelector: {}
-  # -- Affinity for the bundled Redis pod.
-  affinity: {}
-  # -- Tolerations for the bundled Redis pod.
-  tolerations: []
-  # -- Topology spread constraints for the bundled Redis pod.
-  topologySpreadConstraints: []
-  # -- Pod annotations for the bundled Redis pod.
-  # Example:
-  #   cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
-  podAnnotations: {}
-  # -- PodDisruptionBudget override for the bundled Redis pod.
-  # Defaults to minAvailable: 1 when empty.
-  # Example:
-  #   maxUnavailable: 0
-  pdb: {}
+  # -- Bundled single-node Redis instance (intended for development, evaluation, and simple
+  # self-contained installs; disable and set `redis.dsn` or `redis.existingSecret` for production).
+  bundled:
+    # -- Deploy Redis as part of this chart.
+    enabled: true
 
-# -- User-provided Secret containing the Redis DSNs, one key per role:
-#
-#  - `sharedDsn`  shared caches, the generic `REDIS_DSN` of every service, and
-#                 the arq queues (`WORKER_REDIS_DSN`, `BACKEND_REDIS_DSN`)
-#  - `tailDsn`    Fusionfire live-tail registration (`FF_REDIS_TAIL_DSN`)
-#  - `tokenDsn`   auth token caches
-#  - `usageDsn`   usage, autocomplete, and rate limiting data
-#
-# The chart reads the DSNs only from a Secret, so a password never reaches a
-# ConfigMap or a plain env value. When `enabled` is false the chart creates its
-# own Secret from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
+    # -- Redis image configuration
+    image:
+      # -- Redis image repository
+      repository: redis
+      # -- Redis image tag
+      tag: "7.2"
+      # -- Redis image pull policy
+      pullPolicy: IfNotPresent
+
+    # -- Resource requests/limits.
+    # Supports the chart shorthand, for example:
+    #   cpu: "100m"
+    #   memory: "128Mi"
+    # or native requests/limits.
+    resources: {}
+
+    # -- Pod SecurityContext for the bundled Redis pod. Merged over the chart-wide
+    # `podSecurityContext` and a default of `fsGroup: 999` with `fsGroupChangePolicy:
+    # OnRootMismatch`, so the non-root Redis user can write a fresh data volume.
+    podSecurityContext: {}
+    # -- Container SecurityContext for the bundled Redis container. Merged over the chart-wide
+    # `securityContext` and the image defaults: uid and gid 999, all capabilities dropped, no
+    # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root.
+    securityContext: {}
+
+    # -- Redis liveness probe. Override or set to null to disable.
+    livenessProbe:
+      tcpSocket:
+        port: redis
+      initialDelaySeconds: 30
+      periodSeconds: 10
+      timeoutSeconds: 1
+
+    # -- Redis readiness probe. Override or set to null to disable.
+    readinessProbe:
+      tcpSocket:
+        port: redis
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      timeoutSeconds: 1
+
+    # -- Redis startup probe. Override or set to null to disable.
+    startupProbe:
+      tcpSocket:
+        port: redis
+      failureThreshold: 30
+      periodSeconds: 10
+      timeoutSeconds: 1
+
+    # -- Persistence for the bundled Redis data directory.
+    # This improves recovery across pod restarts but does not make Redis highly available.
+    persistence:
+      enabled: false
+      existingClaim: ""
+      # Empty uses the cluster default StorageClass.
+      storageClassName: ""
+      accessModes:
+        - ReadWriteOnce
+      size: 1Gi
+      annotations: {}
+
+    # -- Node selector for the bundled Redis pod.
+    nodeSelector: {}
+    # -- Affinity for the bundled Redis pod.
+    affinity: {}
+    # -- Tolerations for the bundled Redis pod.
+    tolerations: []
+    # -- Topology spread constraints for the bundled Redis pod.
+    topologySpreadConstraints: []
+    # -- Pod annotations for the bundled Redis pod.
+    # Example:
+    #   cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    podAnnotations: {}
+    # -- PodDisruptionBudget override for the bundled Redis pod.
+    # Defaults to minAvailable: 1 when empty.
+    # Example:
+    #   maxUnavailable: 0
+    pdb: {}
+
+# -- @deprecated Use `redis.bundled` instead (will be removed in 0.17.0).
+logfire-redis: {}
+
+# -- @deprecated Use `redis.existingSecret` instead (will be removed in 0.17.0).
 redisSecret:
-  # -- Set to true to use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- NOTE: The DSNs below are ignored if `redisSecret.enabled` is true.
+# -- @deprecated Use `redis.dsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `redis.dsn`)
+redisDsn:
 
-# -- Redis DSN for the shared role, and the live-tail DSN.
-# Change if using an external Redis instance.
-redisDsn: redis://logfire-redis:6379
-
-# -- Redis settings for auth token caches. Empty DSN falls back to `redisDsn`.
-# Use a prefix only when sharing one Redis instance with other data.
+# -- @deprecated Use `redis.token` instead (will be removed in 0.17.0).
 tokenRedis:
-  # -- Redis DSN for auth token caches.
   dsn: ""
-  # -- Key prefix for auth token cache keys.
   prefix: ""
 
-# -- Redis settings for usage, autocomplete, and rate limiting data. Empty DSN falls back to `redisDsn`.
-# Use a prefix only when sharing one Redis instance with other data.
+# -- @deprecated Use `redis.usage` instead (will be removed in 0.17.0).
 usageRedis:
-  # -- Redis DSN for usage, autocomplete, and rate limiting data.
   dsn: ""
-  # -- Key prefix for usage keys.
   prefix: ""
 
 # ==============================================================================

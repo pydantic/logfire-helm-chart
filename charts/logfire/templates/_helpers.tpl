@@ -1,13 +1,15 @@
 {{- define "logfire.redisPrefixFor" -}}
-{{- get (get .root.Values .valuesKey | default dict) "prefix" | default "" -}}
+{{- $role := eq .valuesKey "tokenRedis" | ternary "token" "usage" -}}
+{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
+{{- get $cfg "prefix" | default "" -}}
 {{- end -}}
 
 {{/*
-The user's Secret when `redisSecret.enabled` is true, otherwise the Secret the
-chart creates from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
+The user's Secret when `redis.existingSecret.enabled` (or legacy `redisSecret.enabled`) is true,
+otherwise the Secret the chart creates from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
 */}}
 {{- define "logfire.redisSecretName" -}}
-{{- $redisSecret := .Values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" . | fromJson -}}
 {{- if get $redisSecret "enabled" -}}
 {{- get $redisSecret "name" -}}
 {{- else -}}
@@ -16,16 +18,17 @@ chart creates from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
 {{- end -}}
 
 {{/*
-The live-tail role shares `redisDsn` with the shared role, as it does everywhere
+The live-tail role shares `redis.dsn` with the shared role, as it does everywhere
 else in the values.
 */}}
 {{- define "logfire.redisDsnValue" -}}
-{{- $values := .root.Values -}}
-{{- $valuesKey := get (dict "tokenDsn" "tokenRedis" "usageDsn" "usageRedis") .key -}}
-{{- if $valuesKey -}}
-{{- get (get $values $valuesKey | default dict) "dsn" | default $values.redisDsn -}}
+{{- $baseDsn := include "logfire.redis.dsn" .root -}}
+{{- $role := get (dict "tokenDsn" "token" "usageDsn" "usage") .key -}}
+{{- if $role -}}
+{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
+{{- get $cfg "dsn" | default $baseDsn -}}
 {{- else -}}
-{{- $values.redisDsn -}}
+{{- $baseDsn -}}
 {{- end -}}
 {{- end -}}
 
@@ -984,8 +987,9 @@ Create dex config secret name
 {{- end -}}
 
 {{- define "logfire.postgresSecretName" -}}
-{{- if .Values.postgresSecret.enabled }}
-{{- .Values.postgresSecret.name }}
+{{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
+{{- if get $pgSecret "enabled" }}
+{{- get $pgSecret "name" }}
 {{- else }}
 {{- include "logfire.fullname" . }}-pg
 {{- end }}
@@ -1001,16 +1005,16 @@ The Secret key that holds the session DSN of a database, given its runtime key:
 
 {{/*
 Renders "true" when the database of the runtime key `.key` has a session DSN.
-The chart cannot read an existing Secret, so with `postgresSecret` a flag declares the key.
+The chart cannot read an existing Secret, so with `postgres.existingSecret` (or legacy `postgresSecret`) a flag declares the key.
 */}}
 {{- define "logfire.postgresHasSessionDsn" -}}
 {{- $ctx := .ctx -}}
 {{- $key := .key -}}
-{{- $secret := $ctx.Values.postgresSecret | default dict -}}
+{{- $secret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
 {{- if get $secret "enabled" -}}
 {{- if get $secret (eq $key "postgresFFDsn" | ternary "ffSessionDsn"
     "sessionDsn") -}}true{{- end -}}
-{{- else if get $ctx.Values (include "logfire.postgresSessionDsnKey" $key) -}}true
+{{- else if include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" (include "logfire.postgresSessionDsnKey" $key)) -}}true
 {{- end -}}
 {{- end -}}
 
@@ -1297,15 +1301,21 @@ per-workload annotations have final precedence.
 */}}
 {{- define "logfire.workloadAnnotations" -}}
 {{- $values := .Values -}}
+{{- $ctx := dict "Values" $values -}}
 {{- $merged := dict -}}
-{{- $valuesKeys := dict
-    "postgres" "postgresSecret"
-    "existing" "existingSecret"
-    "gateway" "existingGatewaySecret"
-    "admin" "adminSecret"
-    "redis" "redisSecret" -}}
 {{- range .secretSources | default list }}
-  {{- $secret := get $values (get $valuesKeys .) | default dict -}}
+  {{- $secret := dict -}}
+  {{- if eq . "postgres" -}}
+    {{- $secret = include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "redis" -}}
+    {{- $secret = include "logfire.redis.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "existing" -}}
+    {{- $secret = get $values "existingSecret" | default dict -}}
+  {{- else if eq . "gateway" -}}
+    {{- $secret = get $values "existingGatewaySecret" | default dict -}}
+  {{- else if eq . "admin" -}}
+    {{- $secret = get $values "adminSecret" | default dict -}}
+  {{- end -}}
   {{- $gatewayOff := and (eq . "gateway") (not (index $values "logfire-ai-gateway" "enabled")) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}
     {{- $merged = mergeOverwrite $merged (get $secret "annotations") -}}
@@ -1363,16 +1373,19 @@ default-checksum
 {{- $key := .key | default "postgresDsn" -}}
 {{- $annotationKey := .annotationKey | default (eq $key "postgresFFDsn"
     | ternary "checksum/logfire-postgres-ff-dsn" "checksum/logfire-postgres-dsn") -}}
-{{- if $ctx.Values.postgresSecret.enabled -}}
-{{- /* Without a name there is no Secret to checksum. Stay silent so logfire.validate.postgres
-       reports the missing postgresSecret.name. */ -}}
+{{- $pgSecret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+{{- if get $pgSecret "enabled" -}}
+{{- if empty (get $pgSecret "annotations") -}}
+{{- /* Without a name there is no Secret to checksum. Stay silent so validation
+       reports the missing secret name. */ -}}
 {{- with include "logfire.postgresSecretName" $ctx | trim -}}
 {{- include "logfire.secretChecksumAnnotation" (dict "ctx" $ctx "annotationKey" $annotationKey
     "name" . "key" $key) -}}
 {{- end -}}
+{{- end -}}
 {{- else -}}
 {{- /* Each Secret key has a value of the same name. */ -}}
-{{- printf "%s: %s" $annotationKey (get $ctx.Values $key | default "" | b64enc | sha256sum) -}}
+{{- printf "%s: %s" $annotationKey (include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" $key) | b64enc | sha256sum) -}}
 {{- end -}}
 {{- end -}}
 
@@ -1383,12 +1396,12 @@ roles are read together by the workloads that consume them, and a DSN change is
 deliberate and rare, so one annotation covers the whole Secret instead of one
 per role.
 
-An upgrade from a release whose values predate `redisSecret` leaves the value
-unset, so every read here tolerates a missing key.
+An upgrade from a release whose values predate `redis.existingSecret` / `redisSecret`
+leaves the value unset, so every read here tolerates a missing key.
 */}}
 {{- define "logfire.redisSecretChecksumAnnotation" -}}
 {{- $ctx := .ctx -}}
-{{- $redisSecret := $ctx.Values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" $ctx | fromJson -}}
 {{- $external := get $redisSecret "enabled" -}}
 {{- $keys := list "sharedDsn" "tailDsn" "tokenDsn" "usageDsn" -}}
 {{- $parts := list -}}
