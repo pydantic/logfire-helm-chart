@@ -7,7 +7,14 @@ imagePullSecrets:
   - logfire-image-key
 
 sizingPreset: standard
-adminEmail: sre@example.com
+
+admin:
+  email: sre@example.com
+  # Helm can generate admin credentials for simple installs. Argo CD users should
+  # set enabled=true and manage this Secret outside this chart.
+  existingSecret:
+    enabled: false
+    # name: logfire-admin
 
 # Optional: set a StorageClass for chart-managed PVCs used by the selected
 # sizing preset. Per-workload storageClassName values still take precedence.
@@ -26,23 +33,19 @@ gateway:
   gatewayClassName: nginx
 
 # Helm writes these DSNs to a managed Secret. Argo CD users should set
-# postgresSecret.enabled=true and reference an externally managed Secret instead.
-postgresDsn: postgresql://logfire_crud:PASSWORD@postgres.example.com:5432/crud
-postgresFFDsn: postgresql://logfire_ff:PASSWORD@postgres.example.com:5432/ff
+# postgres.existingSecret.enabled=true and reference an externally managed Secret instead.
+postgres:
+  dsn: postgresql://logfire_crud:PASSWORD@postgres.example.com:5432/crud
+  ffDsn: postgresql://logfire_ff:PASSWORD@postgres.example.com:5432/ff
+  existingSecret:
+    enabled: false
+    # name: logfire-postgres-dsns
 
-postgresSecret:
-  enabled: false
-  # name: logfire-postgres-dsns
-
-# Helm can generate app/admin secrets for simple installs. Argo CD users should
-# set enabled=true and manage those Secrets outside this chart.
+# Helm can generate app secrets for simple installs. Argo CD users should
+# set enabled=true and manage this Secret outside this chart.
 existingSecret:
   enabled: false
   # name: logfire-tokens
-
-adminSecret:
-  enabled: false
-  # name: logfire-admin
 
 auth:
   passwordLogin: false
@@ -87,11 +90,14 @@ objectStore:
   env:
     AWS_DEFAULT_REGION: us-east-1
 
-logfire-redis:
-  # Use managed Redis in production; the bundled Redis is single-node.
-  enabled: false
-
-# Helm writes this DSN into a managed Secret. Argo CD users should set
-# redisSecret.enabled=true and reference an externally managed Secret with the
-# sharedDsn, tailDsn, tokenDsn and usageDsn keys instead.
-redisDsn: redis://redis.example.com:6379
+# Use managed Redis in production; the bundled Redis is single-node.
+# Helm writes `redis.dsn` into a managed Secret. Argo CD users should set
+# redis.existingSecret.enabled=true and reference an externally managed Secret
+# with the sharedDsn, tailDsn, tokenDsn and usageDsn keys instead.
+redis:
+  bundled:
+    enabled: false
+  dsn: redis://redis.example.com:6379
+  existingSecret:
+    enabled: false
+    # name: logfire-redis-dsns

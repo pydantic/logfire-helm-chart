@@ -99,10 +99,10 @@ The starter uses Gateway API. The chart also supports Ingress.
 Before installing in production, confirm that you have:
 
 * Image pull credentials configured through `imagePullSecrets`.
-* Public hostname and TLS values set through `ingress.*` or `gateway.*`, even if you expose the Service another way.
+* Public hostname and TLS values set through `public.hostname` and `public.tls`, even if you expose the Service outside `ingress.*` or `gateway.*`.
 * External PostgreSQL 16 or later, with the `crud`, `ff`, and `dex` databases created before you install. See [PostgreSQL](#postgresql).
 * Object storage using `s3://`, `gs://`, or `az://`.
-* A managed Redis endpoint configured through `redisDsn`, or through `redisSecret.name` when the DSNs live in an externally managed Secret.
+* A managed Redis endpoint configured through `redis.dsn`, or through `redis.existingSecret.name` when the DSNs live in an externally managed Secret.
 * A Dex connector for your identity provider, or password login with `smtp.*` configured.
 * HorizontalPodAutoscaler metrics available in the cluster when using a sizing preset.
 * StorageClass behavior chosen for chart-managed PVCs: use the cluster default, or set `defaultStorageClassName` in [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml).
@@ -257,7 +257,7 @@ Some managed services allow only the extensions on a list.
 For example, Azure Database for PostgreSQL requires both extensions in the `azure.extensions` server parameter.
 On such a service, allow both extensions before you install.
 
-[values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml) shows the connection values: `postgresDsn`, `postgresFFDsn`, and the Dex storage under `logfire-dex.config.storage`.
+[values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml) shows the connection values: `postgres.dsn`, `postgres.ffDsn`, and the Dex storage under `logfire-dex.config.storage`.
 
 PostgreSQL stores metadata only. Telemetry data is in object storage.
 Start with 2 vCPU and 16 GB of memory, and resize from the CPU and connection use that you see.
@@ -334,7 +334,7 @@ On Google Cloud Storage, you can turn on Autoclass to lower the cost of data tha
 
 ### Redis
 
-The bundled Redis is for evaluation. For production, set `logfire-redis.enabled: false` and connect a managed Redis or Valkey:
+The bundled Redis is for evaluation. For production, set `redis.bundled.enabled: false` and connect a managed Redis or Valkey:
 
 * Use one endpoint: a standalone instance, or a primary with replicas behind one write endpoint. Logfire does not support cluster mode.
 * Use Redis 7.2, the version that we test.
@@ -357,12 +357,12 @@ To keep the DSNs out of your values file, put them in a Secret with the `sharedD
 All four keys can hold the same DSN:
 
 ```yaml
-logfire-redis:
-  enabled: false
-
-redisSecret:
-  enabled: true
-  name: logfire-redis-dsn
+redis:
+  bundled:
+    enabled: false
+  existingSecret:
+    enabled: true
+    name: logfire-redis-dsn
 ```
 
 ### Authentication
@@ -496,25 +496,26 @@ The chart reads the installed StatefulSet with `lookup`.
 
 ### Organization creation
 
-Set `allowOrganizationCreation: false` to turn off **Allow Organization Creation** for the instance.
+Set `auth.allowOrganizationCreation: false` to turn off **Allow Organization Creation** for the instance.
 An explicit value takes precedence over the setting in Platform Admin.
 Omit the value or set it to `null` to use the saved setting again.
 
 ### Organization group mappings
 
-Use `groupOrganizationMapping` to grant Logfire organization and project roles to members of identity-provider groups.
+Use `auth.groupOrganizationMapping` to grant Logfire organization and project roles to members of identity-provider groups.
 Each `group_id` must match a group that your connector returns to Dex.
 Depending on the connector and its settings, that value is a group name or a group ID.
 
 ```yaml
-groupOrganizationMapping:
-  - group_id: engineering
-    organization_roles:
-      - organization_name: logfire-meta
-        role: member
-        project_roles:
-          - project_name: logfire-meta
-            role: write
+auth:
+  groupOrganizationMapping:
+    - group_id: engineering
+      organization_roles:
+        - organization_name: logfire-meta
+          role: member
+          project_roles:
+            - project_name: logfire-meta
+              role: write
 ```
 
 Logfire applies these mappings when a user signs in.
@@ -522,12 +523,12 @@ Mappings can change or remove access in the listed organizations and projects.
 Logfire leaves unlisted organizations, unlisted projects, and personal organization membership unchanged.
 When groups grant different roles in the same scope, Logfire grants the most permissive role.
 
-`groupOrganizationMapping` overrides mappings that you manage with the public Group Mappings API.
+`auth.groupOrganizationMapping` overrides mappings that you manage with the public Group Mappings API.
 The API then reports `api_mapping_status: overridden_by_environment` and rejects update requests with HTTP 409.
 
 ### Admin API keys
 
-`adminApiKeys` creates API keys in the `logfire-meta` organization at startup, for automation that runs before anyone signs in.
+`admin.apiKeys` creates API keys in the `logfire-meta` organization at startup, for automation that runs before anyone signs in.
 Each key reads its token from a Secret in the release namespace:
 
 ```bash
@@ -536,11 +537,12 @@ kubectl create secret generic logfire-automation -n <namespace> \
 ```
 
 ```yaml
-adminApiKeys:
-  - name: automation
-    scopes: ["instance:admin", "instance:scim"]
-    secretName: logfire-automation
-    secretKey: token
+admin:
+  apiKeys:
+    - name: automation
+      scopes: ["instance:admin", "instance:scim"]
+      secretName: logfire-automation
+      secretKey: token
 ```
 
 The token must be at least 32 random characters from letters, digits, `-`, and `_`, with no trailing newline.
@@ -600,7 +602,7 @@ Updating a Secret does not restart pods that read it through environment variabl
 The chart does not install one.
 
 Credentials outside those Secrets accept a Kubernetes `valueFrom` in place of a plain value:
-`smtp.username`, `smtp.password`, `ai.openAi.apiKey`, `ai.azureOpenAi.apiKey`, `integrations.slack.clientSecret`, `integrations.slack.signingSecret`, `webPush.privateKey`, `objectStore.sseCKeyB64`, each entry of `objectStore.env`, and each value of `otel_collector.exporter.headers` (see the end of this section).
+`smtp.username`, `smtp.password`, `ai.openAi.apiKey`, `ai.azureOpenAi.apiKey`, `integrations.slack.clientSecret`, `integrations.slack.signingSecret`, `webPush.privateKey`, `objectStore.sseCKeyB64`, each entry of `objectStore.env`, and each value of `telemetry.collector.exporter.headers` (see the end of this section).
 A plain value still works and stays out of the pod specs: the chart stores `smtp.password`, the AI API keys, `objectStore.sseCKeyB64`, and each `objectStore.env` entry whose name contains `SECRET`, `PASSWORD`, `TOKEN`, `KEY`, `CREDENTIAL`, `SAS`, or `CONNECTION` in the Secret `logfire-inline-credentials`, and the workloads read them from it.
 An `objectStore.env` value that contains `$(` stays a plain env value, so Kubernetes can expand it.
 For example:
@@ -622,20 +624,21 @@ integrations:
 ```
 
 Dex reads `$VAR` references in `logfire-dex.config` from `logfire-dex.env`, which also accepts `valueFrom`.
-The collector works the same way for `otel_collector.extraExporters`, `extraProcessors`, and `extraPipelines`, which the chart writes into a ConfigMap as given.
+The collector works the same way for `telemetry.collector.extraExporters`, `extraProcessors`, and `extraPipelines`, which the chart writes into a ConfigMap as given.
 Write `${env:VAR}` there and set `VAR` in `logfire-otel-collector.env`:
 
 ```yaml
-otel_collector:
-  extraExporters:
-    otlp_http/vendor:
-      endpoint: https://otlp.example.com
-      headers:
-        api-key: ${env:VENDOR_API_KEY}
-  extraPipelines:
-    traces/vendor:
-      receivers: [otlp]
-      exporters: [otlp_http/vendor]
+telemetry:
+  collector:
+    extraExporters:
+      otlp_http/vendor:
+        endpoint: https://otlp.example.com
+        headers:
+          api-key: ${env:VENDOR_API_KEY}
+    extraPipelines:
+      traces/vendor:
+        receivers: [otlp]
+        exporters: [otlp_http/vendor]
 logfire-otel-collector:
   env:
     VENDOR_API_KEY:
@@ -653,27 +656,29 @@ Add the reload controller's workload annotations to the Secret values.
 The chart copies them only to workloads that consume that Secret, and omits its own Helm checksum annotations there:
 
 ```yaml
-postgresSecret:
-  enabled: true
-  name: logfire-postgres
-  annotations:
-    reloader.stakater.com/auto: "true"
+postgres:
+  existingSecret:
+    enabled: true
+    name: logfire-postgres
+    annotations:
+      reloader.stakater.com/auto: "true"
 ```
 
-`existingSecret`, `adminSecret`, and `existingGatewaySecret` accept the same `annotations`.
+`existingSecret`, `redis.existingSecret`, `admin.existingSecret`, and `aiGateway.existingSecret` accept the same `annotations`.
 
 To keep a collector exporter header out of the values, give it a `valueFrom` that reads your own Secret.
 The chart then passes the value to the collector as an environment variable:
 
 ```yaml
-otel_collector:
-  exporter:
-    headers:
-      Authorization:
-        valueFrom:
-          secretKeyRef:
-            name: logfire-exporter-headers
-            key: authorization
+telemetry:
+  collector:
+    exporter:
+      headers:
+        Authorization:
+          valueFrom:
+            secretKeyRef:
+              name: logfire-exporter-headers
+              key: authorization
 logfire-otel-collector:
   annotations:
     reloader.stakater.com/auto: "true"
@@ -681,21 +686,22 @@ logfire-otel-collector:
 
 ### Connection poolers
 
-`postgresDsn` and `postgresFFDsn` can point at a connection pooler in transaction mode.
+`postgres.dsn` and `postgres.ffDsn` can point at a connection pooler in transaction mode.
 Migrations and the FusionFire maintenance scheduler need session state, such as advisory locks and `SET`.
 So for each pooled database, set a session DSN that points at a session-mode pool or directly at PostgreSQL:
 
 ```yaml
-postgresDsn: postgresql://USER:PASSWORD@pooler:6432/crud
-postgresFFDsn: postgresql://USER:PASSWORD@pooler:6432/ff
-postgresSessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/crud
-postgresFFSessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/ff
+postgres:
+  dsn: postgresql://USER:PASSWORD@pooler:6432/crud
+  ffDsn: postgresql://USER:PASSWORD@pooler:6432/ff
+  sessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/crud
+  ffSessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/ff
 ```
 
-`logfire-backend-migrations` and `logfire-backend-post-deploy-migrations` use `postgresSessionDsn`.
-`logfire-ff-migrations` and the maintenance scheduler use `postgresFFSessionDsn`.
+`logfire-backend-migrations` and `logfire-backend-post-deploy-migrations` use `postgres.sessionDsn`.
+`logfire-ff-migrations` and the maintenance scheduler use `postgres.ffSessionDsn`.
 Each one is optional and applies only to its own database.
-With `postgresSecret`, add the same keys to the Secret, and set `postgresSecret.sessionDsn: true` and `postgresSecret.ffSessionDsn: true` for the keys that it has.
+With `postgres.existingSecret`, add the `postgresSessionDsn` and `postgresFFSessionDsn` keys to the Secret, and set `postgres.existingSecret.sessionDsn: true` and `postgres.existingSecret.ffSessionDsn: true` for the keys that it has.
 Dex also needs a session-mode pool or a direct connection.
 
 Do not point a session DSN at a transaction-mode pool.
@@ -790,7 +796,7 @@ Containers default to a non-root identity, no privilege escalation, dropped capa
 Override `securityContext` or `<workload>.securityContext` when your cluster requires different settings.
 
 The bundled Redis is the exception.
-A `restricted` namespace rejects it unless you set `logfire-redis.securityContext`.
+A `restricted` namespace rejects it unless you set `redis.bundled.securityContext`.
 Setting it replaces the Redis pod, and FusionFire pods that start before the new Redis pod is ready restart until Redis is back.
 
 ### Istio service mesh
@@ -821,10 +827,11 @@ Every chart pod sets a pod-level `RuntimeDefault` seccomp profile, which the inj
 The bundled Redis keeps its pod template unchanged across upgrades, so set the profile for it yourself, along with the overrides in [Restricted Pod Security](#restricted-pod-security):
 
 ```yaml
-logfire-redis:
-  podSecurityContext:
-    seccompProfile:
-      type: RuntimeDefault
+redis:
+  bundled:
+    podSecurityContext:
+      seccompProfile:
+        type: RuntimeDefault
 ```
 
 Istio requests 100m CPU and 128Mi memory per sidecar by default.
@@ -853,6 +860,31 @@ logfire.info('Hello, {place}!', place='World')
 ```
 
 For other languages, see the [Logfire documentation](https://pydantic.dev/docs/logfire/get-started/).
+
+## Migrating from 0.15 to 0.16
+
+Chart `0.16` consolidates top-level configuration into domain blocks. Existing `0.15` values continue to work throughout `0.16.x` (with deprecation warnings printed in `NOTES.txt`), and the deprecated keys will be removed in `0.17.0`. Setting both a deprecated key and its `0.16` replacement to conflicting non-default values fails at render time.
+
+| Deprecated `0.15` key | Replacement in `0.16` |
+| --- | --- |
+| `ingress.hostnames`, `gateway.hostnames` | `public.hostname`, `public.aliases` |
+| `ingress.tls` / `gateway.tls` (when setting public scheme) | `public.tls` |
+| `ingress.maildevHostname`, `gateway.maildevHostname` | `maildev.hostname` |
+| `postgresDsn`, `postgresFFDsn`, `postgresSessionDsn`, `postgresFFSessionDsn` | `postgres.dsn`, `postgres.ffDsn`, `postgres.sessionDsn`, `postgres.ffSessionDsn` |
+| `postgresSecret` | `postgres.existingSecret` |
+| `redisDsn`, `tokenRedis`, `usageRedis` | `redis.dsn`, `redis.token`, `redis.usage` |
+| `redisSecret` | `redis.existingSecret` |
+| `logfire-redis` | `redis.bundled` |
+| `adminEmail`, `adminSecret`, `adminApiKeys` | `admin.email`, `admin.existingSecret`, `admin.apiKeys` |
+| `allowOrganizationCreation`, `groupOrganizationMapping` | `auth.allowOrganizationCreation`, `auth.groupOrganizationMapping` |
+| `logfire-ai-gateway.enabled`, `logfire-ai-gateway.proxyTimeout` | `aiGateway.enabled`, `aiGateway.proxyTimeout` |
+| `aiGatewayOauth`, `existingGatewaySecret` | `aiGateway.oauth`, `aiGateway.existingSecret` |
+| `logfire-remote-mcp.enabled` | `mcp.enabled` |
+| `otelResourceAttributes`, `otelTraceSampleRatio`, `otel_collector` | `telemetry.resourceAttributes`, `telemetry.traceSampleRatio`, `telemetry.collector` |
+| `fusionfireForceConsoleLogging`, `fusionfireMaterializedViews` | `fusionfire.forceConsoleLogging`, `fusionfire.materializedViews` |
+| `smtp.use_tls`, `smtp.validate_certs` | `smtp.useTls`, `smtp.validateCerts` |
+
+Per-workload Kubernetes overrides (`replicas`, `resources`, `autoscaling`, `pdb`, `env`, etc.) remain under each workload key (`logfire-ai-gateway`, `logfire-remote-mcp`, `logfire-otel-collector`, etc.).
 
 ## Troubleshooting and support
 
@@ -938,7 +970,7 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | dev.deployPostgres | bool | `false` | Deploy internal Postgres (NOT for production) |
 | dev.deployRustfs | bool | `false` | Deploy a local RustFS instance as S3-compatible object storage (NOT for production) |
 | devPostgres | object | `{"auth":{"postgresPassword":"postgres"},"fullnameOverride":"logfire-postgres","image":{"pullPolicy":"IfNotPresent","repository":"postgres","tag":"17"},"initdb":{"scripts":{"create_databases.sql":"CREATE DATABASE crud;\nCREATE DATABASE dex;\nCREATE DATABASE ff;\n"}},"persistence":{"enabled":true,"mountPath":"/var/lib/postgresql/data","size":"10Gi","storageClassName":""},"podSecurityContext":{},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}},"securityContext":{}}` | Dev Postgres configuration (only used when `dev.deployPostgres` is true) |
-| devPostgres.auth.postgresPassword | string | `"postgres"` | Password for the `postgres` superuser. Update `postgresDsn` and `postgresFFDsn` when you change it. An existing volume keeps the old database password. |
+| devPostgres.auth.postgresPassword | string | `"postgres"` | Password for the `postgres` superuser. Update `postgres.dsn` and `postgres.ffDsn` when you change it. An existing volume keeps the old database password. |
 | devPostgres.fullnameOverride | string | `"logfire-postgres"` | Name of the dev Postgres Service and Deployment. |
 | devPostgres.image | object | `{"pullPolicy":"IfNotPresent","repository":"postgres","tag":"17"}` | Dev Postgres image configuration. The default uses the official PostgreSQL image. |
 | devPostgres.initdb.scripts | object | `{"create_databases.sql":"CREATE DATABASE crud;\nCREATE DATABASE dex;\nCREATE DATABASE ff;\n"}` | SQL scripts run by the official Postgres entrypoint on first initialization. |
@@ -1081,7 +1113,7 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | objectStore.volumes | list | `[]` | Volumes for object store credentials, on FusionFire, the backend and the worker. The chart reserves the volume names `tmp`, `scratch-data`, `ingest-data`, and `logfire-data` for its own volumes, adds `logfire-incluster-tls` and `logfire-incluster-ca-bundle` when in-cluster TLS is enabled, and `logfire-smtp-ca-bundle` while the SMTP CA bundle is configured. |
 | otelResourceAttributes | object | `{}` | @deprecated Use `telemetry.resourceAttributes` instead (will be removed in 0.17.0). |
 | otelTraceSampleRatio | string | nil (falls back to `telemetry.traceSampleRatio`) | @deprecated Use `telemetry.traceSampleRatio` instead (will be removed in 0.17.0). |
-| otel_collector | object | `{"image":{"pullPolicy":"IfNotPresent","repository":"ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib","tag":"0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"}}` | @deprecated Use `telemetry.collector` instead (will be removed in 0.17.0). `image` stays populated with the default collector image in 0.16.x for downstream templates (such as extraObjects) that read `.Values.otel_collector.image`. |
+| otel_collector | object | `{"image":{"pullPolicy":"IfNotPresent","repository":"ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib","tag":"0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"}}` | @deprecated Use `telemetry.collector` instead (will be removed in 0.17.0). `image` stays populated with the default collector image in 0.16.x for downstream templates (such as extraObjects) that read `.Values.otel_collector.image`. Keep `image` in sync with `telemetry.collector.image` and `logfire.telemetry.collectorDefaults`. |
 | podSecurityContext | object | `{}` | Pod SecurityContext (https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-the-security-context-for-a-pod) See: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#security-context for details Fusionfire and bcache pods merge this context over their default `fsGroup: 1000` and `fsGroupChangePolicy: OnRootMismatch`, which let their uid 1000 images write chart-managed scratch volumes. `logfire-ff-ingest` defaults to `fsGroupChangePolicy: Always` instead, because its spool is a retained volume that `OnRootMismatch` can leave unrepaired. A per-service `podSecurityContext` wins over both. Every chart-owned pod except the bundled Redis also defaults to the `RuntimeDefault` seccomp profile at pod level, which covers containers the chart does not render, such as injected service mesh sidecars. |
 | postgres | object | `{"dsn":"postgresql://postgres:postgres@logfire-postgres:5432/crud","existingSecret":{"annotations":{},"enabled":false,"ffSessionDsn":false,"name":"","sessionDsn":false},"ffDsn":"postgresql://postgres:postgres@logfire-postgres:5432/ff","ffSessionDsn":"","sessionDsn":""}` | PostgreSQL database configuration. |
 | postgres.dsn | string | `"postgresql://postgres:postgres@logfire-postgres:5432/crud"` | Postgres DSN used for the `crud` database. Ignored when `postgres.existingSecret.enabled` is true. |
@@ -1107,7 +1139,7 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | public.strictHost | bool | `false` | Refuse UI requests (`/`, `/ui-api`, `/auth-api`) on unlisted `Host` headers with `421 Misdirected Request`. Internal callers (`logfire-service`, IP addresses, `localhost`, or empty `Host`) and non-UI backends (OTLP, `/v2/query`, `/mcp`, `/proxy`, `/integrations`, `/health`, `/.well-known`) still answer. Requires literal (non-wildcard) UI hostnames. |
 | public.tls | string | nil (falls back to legacy gateway.tls / ingress.tls, default false) | Public URL scheme (`true` for `https://`, `false` for `http://`). Also sets the default TLS state for `ingress` and `gateway` unless overridden by `ingress.tls` or `gateway.tls`. |
 | redis | object | `{"bundled":{"affinity":{},"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"redis","tag":"7.2"},"livenessProbe":{"initialDelaySeconds":30,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"nodeSelector":{},"pdb":{},"persistence":{"accessModes":["ReadWriteOnce"],"annotations":{},"enabled":false,"existingClaim":"","size":"1Gi","storageClassName":""},"podAnnotations":{},"podSecurityContext":{},"readinessProbe":{"initialDelaySeconds":5,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"resources":{},"securityContext":{},"startupProbe":{"failureThreshold":30,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"tolerations":[],"topologySpreadConstraints":[]},"dsn":"redis://logfire-redis:6379","existingSecret":{"annotations":{},"enabled":false,"name":""},"token":{"dsn":"","prefix":""},"usage":{"dsn":"","prefix":""}}` | Redis configuration (DSNs, external Secret, and optional bundled single-node Redis). |
-| redis.bundled | object | `{"affinity":{},"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"redis","tag":"7.2"},"livenessProbe":{"initialDelaySeconds":30,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"nodeSelector":{},"pdb":{},"persistence":{"accessModes":["ReadWriteOnce"],"annotations":{},"enabled":false,"existingClaim":"","size":"1Gi","storageClassName":""},"podAnnotations":{},"podSecurityContext":{},"readinessProbe":{"initialDelaySeconds":5,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"resources":{},"securityContext":{},"startupProbe":{"failureThreshold":30,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"tolerations":[],"topologySpreadConstraints":[]}` | Bundled single-node Redis instance (intended for development, evaluation, and simple self-contained installs; disable and set `redis.dsn` or `redis.existingSecret` for production). |
+| redis.bundled | object | `{"affinity":{},"enabled":true,"image":{"pullPolicy":"IfNotPresent","repository":"redis","tag":"7.2"},"livenessProbe":{"initialDelaySeconds":30,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"nodeSelector":{},"pdb":{},"persistence":{"accessModes":["ReadWriteOnce"],"annotations":{},"enabled":false,"existingClaim":"","size":"1Gi","storageClassName":""},"podAnnotations":{},"podSecurityContext":{},"readinessProbe":{"initialDelaySeconds":5,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"resources":{},"securityContext":{},"startupProbe":{"failureThreshold":30,"periodSeconds":10,"tcpSocket":{"port":"redis"},"timeoutSeconds":1},"tolerations":[],"topologySpreadConstraints":[]}` | Bundled single-node Redis instance (intended for development, evaluation, and simple self-contained installs; disable and set `redis.dsn` or `redis.existingSecret` for production). Keep defaults in sync with `logfire.redis.bundledDefaults` in `templates/_helpers-values.tpl`. |
 | redis.bundled.affinity | object | `{}` | Affinity for the bundled Redis pod. |
 | redis.bundled.enabled | bool | `true` | Deploy Redis as part of this chart. |
 | redis.bundled.image | object | `{"pullPolicy":"IfNotPresent","repository":"redis","tag":"7.2"}` | Redis image configuration |
@@ -1172,7 +1204,7 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | smtp.validateCerts | bool | `nil` | Verify the SMTP server certificate. If it is not set, Logfire verifies it. Setting it to false sends email, including password reset links, over a connection open to interception. Prefer `smtp.caBundle` for a relay signed by an internal CA. |
 | smtp.validate_certs | string | nil (falls back to `smtp.validateCerts`) | @deprecated Use `smtp.validateCerts` instead (will be removed in 0.17.0). |
 | telemetry | object | `{"collector":{"debug":{"enabled":false},"exporter":{"endpoint":"http://logfire-ff-ingest:8012","headers":{},"sending_queue":{"batch":{"flush_timeout":"1s","max_size":4194304,"min_size":1048576,"sizer":"bytes"}},"tls":{"insecure":true}},"extraExporters":{},"extraPipelines":{},"extraProcessors":{},"image":{"pullPolicy":"IfNotPresent","repository":"ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib","tag":"0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"},"prometheus":{"add_metric_suffixes":false,"delta_to_cumulative":true,"enable_open_metrics":true,"enabled":false,"endpoint":"0.0.0.0","max_stale":"5m","max_streams":10000,"metric_expiration":"180m","port":9090,"resource_to_telemetry_conversion":{"enabled":true},"send_timestamp":true,"translation_strategy":""},"queueStorage":{"enabled":true,"ephemeralStorageLimit":"5Gi","ephemeralStorageRequest":"512Mi","fsync":false,"maxSizeBytes":536870912,"sizeLimit":"4Gi"},"selfMetrics":{"enabled":true},"selfMetricsPort":8888,"sendingQueueBytes":67108864,"serviceAccount":{"annotations":{}}},"resourceAttributes":{},"traceSampleRatio":0.05}` | Internal telemetry configuration for Logfire workloads and the bundled OpenTelemetry Collector. Use `logfire-otel-collector` for per-workload Kubernetes overrides (replicas, resources, env, etc.). |
-| telemetry.collector | object | `{"debug":{"enabled":false},"exporter":{"endpoint":"http://logfire-ff-ingest:8012","headers":{},"sending_queue":{"batch":{"flush_timeout":"1s","max_size":4194304,"min_size":1048576,"sizer":"bytes"}},"tls":{"insecure":true}},"extraExporters":{},"extraPipelines":{},"extraProcessors":{},"image":{"pullPolicy":"IfNotPresent","repository":"ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib","tag":"0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"},"prometheus":{"add_metric_suffixes":false,"delta_to_cumulative":true,"enable_open_metrics":true,"enabled":false,"endpoint":"0.0.0.0","max_stale":"5m","max_streams":10000,"metric_expiration":"180m","port":9090,"resource_to_telemetry_conversion":{"enabled":true},"send_timestamp":true,"translation_strategy":""},"queueStorage":{"enabled":true,"ephemeralStorageLimit":"5Gi","ephemeralStorageRequest":"512Mi","fsync":false,"maxSizeBytes":536870912,"sizeLimit":"4Gi"},"selfMetrics":{"enabled":true},"selfMetricsPort":8888,"sendingQueueBytes":67108864,"serviceAccount":{"annotations":{}}}` | OpenTelemetry Collector configuration. |
+| telemetry.collector | object | `{"debug":{"enabled":false},"exporter":{"endpoint":"http://logfire-ff-ingest:8012","headers":{},"sending_queue":{"batch":{"flush_timeout":"1s","max_size":4194304,"min_size":1048576,"sizer":"bytes"}},"tls":{"insecure":true}},"extraExporters":{},"extraPipelines":{},"extraProcessors":{},"image":{"pullPolicy":"IfNotPresent","repository":"ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib","tag":"0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"},"prometheus":{"add_metric_suffixes":false,"delta_to_cumulative":true,"enable_open_metrics":true,"enabled":false,"endpoint":"0.0.0.0","max_stale":"5m","max_streams":10000,"metric_expiration":"180m","port":9090,"resource_to_telemetry_conversion":{"enabled":true},"send_timestamp":true,"translation_strategy":""},"queueStorage":{"enabled":true,"ephemeralStorageLimit":"5Gi","ephemeralStorageRequest":"512Mi","fsync":false,"maxSizeBytes":536870912,"sizeLimit":"4Gi"},"selfMetrics":{"enabled":true},"selfMetricsPort":8888,"sendingQueueBytes":67108864,"serviceAccount":{"annotations":{}}}` | OpenTelemetry Collector configuration. Keep defaults in sync with `logfire.telemetry.collectorDefaults` in `templates/_helpers-values.tpl`. |
 | telemetry.collector.debug.enabled | bool | `false` | Emit per-request summaries to collector logs. Enable for troubleshooting; disabled by default to avoid logging every incoming telemetry request. |
 | telemetry.collector.exporter | object | `{"endpoint":"http://logfire-ff-ingest:8012","headers":{},"sending_queue":{"batch":{"flush_timeout":"1s","max_size":4194304,"min_size":1048576,"sizer":"bytes"}},"tls":{"insecure":true}}` | exporter configuration for the otlp_http exporter Override these to send telemetry data to a different OTLP-compatible destination. |
 | telemetry.collector.exporter.headers | object | `{}` | Exporter headers. The chart moves each string value to the Secret `logfire-otel-collector-exporter-headers`, and the config reads it from an environment variable. These stay in the collector ConfigMap as written: a list of headers, values that are not strings, values that contain `$`, and integers too large for int64. Quote numeric credentials. To keep a value out of the chart values, give the header a Kubernetes `valueFrom`, for example `Authorization: {valueFrom: {secretKeyRef: {name: my-secret, key: authorization}}}`. |
