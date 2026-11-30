@@ -51,9 +51,65 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
   {{- end -}}
 {{- end -}}
 
+{{- $public := $values.public | default dict -}}
+{{- $publicAliases := $public.aliases | default list -}}
+{{- $publicHostname := $public.hostname | default "" -}}
+{{- $routedByK8s := or $values.ingress.enabled $values.gateway.enabled -}}
+{{- $bareDnsRegex := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" -}}
+{{- $bareDnsOrPortRegex := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]+)?$" -}}
+{{- $wildcardOrDnsRegex := "^(\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" -}}
+{{- $wildcardOrDnsOrPortRegex := "^(\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]+)?$" -}}
+
+{{- if and $publicAliases (not $publicHostname) -}}
+  {{- fail "public.aliases requires public.hostname to be set as the canonical hostname." -}}
+{{- end -}}
+
+{{- if $publicHostname -}}
+  {{- if not (kindIs "string" $public.hostname) -}}
+    {{- fail (printf "public.hostname must be a string, got %v. Quote the hostname." $public.hostname) -}}
+  {{- end -}}
+  {{- $primaryRegex := ternary $bareDnsRegex $bareDnsOrPortRegex $routedByK8s -}}
+  {{- if not (regexMatch $primaryRegex $public.hostname) -}}
+    {{- fail
+        (printf "public.hostname %q is not a valid canonical hostname. Set a bare lowercase hostname such as logfire.example.com, without a scheme, a wildcard or a path%s." $public.hostname (ternary ", and without a port when Ingress or Gateway is enabled" "" $routedByK8s)) -}}
+  {{- end -}}
+  {{- if not (empty $values.gateway.hostnames) -}}
+    {{- fail "Set hostnames under public.hostname/public.aliases or gateway.hostnames, not both." -}}
+  {{- end -}}
+  {{- $ingressHosts := $values.ingress.hostnames | default list -}}
+  {{- if and (not (empty $ingressHosts)) (not (and (eq (len $ingressHosts) 1) (eq (toString (first $ingressHosts)) "logfire.example.com"))) -}}
+    {{- fail "Set hostnames under public.hostname/public.aliases or ingress.hostnames, not both." -}}
+  {{- end -}}
+  {{- $aliasRegex := ternary $wildcardOrDnsRegex $wildcardOrDnsOrPortRegex $routedByK8s -}}
+  {{- range $index, $alias := $publicAliases -}}
+    {{- if not (kindIs "string" $alias) -}}
+      {{- fail (printf "public.aliases[%d] must be a string, got %v. Quote the hostname." $index $alias) -}}
+    {{- end -}}
+    {{- if not (regexMatch $aliasRegex $alias) -}}
+      {{- fail
+          (printf "public.aliases[%d] %q is not a valid hostname. List a bare lowercase hostname such as alt.example.com, without a scheme or a path%s." $index $alias (ternary ", and without a port when Ingress or Gateway is enabled" "" $routedByK8s)) -}}
+    {{- end -}}
+    {{- if eq $alias $public.hostname -}}
+      {{- fail (printf "public.aliases[%d] %q repeats public.hostname. List each hostname once." $index $alias) -}}
+    {{- end -}}
+    {{- if has $alias (slice $publicAliases 0 $index) -}}
+      {{- fail (printf "public.aliases[%d] %q repeats an earlier entry. List each alias once." $index $alias) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if and (not (kindIs "invalid" $public.tls)) (not $public.tls) -}}
+  {{- if and $values.ingress.enabled (not (kindIs "invalid" $values.ingress.tls)) $values.ingress.tls -}}
+    {{- fail "public.tls is false, so ingress.tls cannot be true. Set public.tls=true, or leave ingress.tls unset." -}}
+  {{- end -}}
+  {{- if and $values.gateway.enabled (not (kindIs "invalid" $values.gateway.tls)) $values.gateway.tls -}}
+    {{- fail "public.tls is false, so gateway.tls cannot be true. Set public.tls=true, or leave gateway.tls unset." -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if not (include "logfire.effective_hostnames" . | fromJson).hosts -}}
   {{- fail
-      "At least one hostname is required for Logfire. Set gateway.hostnames or ingress.hostnames so the chart can generate public URLs and CORS settings." -}}
+      "At least one hostname is required for Logfire. Set public.hostname (or legacy gateway.hostnames / ingress.hostnames) so the chart can generate public URLs and CORS settings." -}}
 {{- end -}}
 
 {{- if and $values.gateway.enabled $values.gateway.create (not $values.gateway.gatewayClassName) -}}
@@ -67,6 +123,32 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
 {{- if and $values.ingress.enabled $values.gateway.enabled -}}
   {{- fail
       "Both ingress.enabled and gateway.enabled are true. Enable only one of Ingress or Gateway API to avoid routing conflicts. Set ingress.enabled=false to use Gateway API, or gateway.enabled=false to use Ingress." -}}
+{{- end -}}
+
+{{- /* An HTTPRoute lists at most 16 hostnames. The Gateway that the chart creates has a listener per hostname,
+and a Gateway is invalid when two listeners have one port and hostname. */ -}}
+{{- if $values.gateway.enabled -}}
+  {{- $uiHosts := (include "logfire.effective_hostnames" . | fromJson).hosts -}}
+  {{- $uiList := ternary "public.hostname/public.aliases" (ternary "gateway.hostnames" "ingress.hostnames" (not (empty $values.gateway.hostnames))) (not (empty $publicHostname)) -}}
+  {{- if gt (len $uiHosts) 16 -}}
+    {{- fail (printf "%s lists %d hostnames, but an HTTPRoute lists at most 16." $uiList (len $uiHosts)) -}}
+  {{- end -}}
+  {{- range $index, $host := $uiHosts -}}
+    {{- if and $values.gateway.create (has $host (slice $uiHosts 0 $index)) -}}
+      {{- fail (printf "%s[%d] %q repeats an earlier entry. The Gateway that the chart creates has one listener per hostname, so list each hostname once." $uiList $index $host) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* MailDev hostname conflicts. */ -}}
+{{- $maildevCfg := $values.maildev | default dict -}}
+{{- if $maildevCfg.hostname -}}
+  {{- if and $values.ingress.enabled $values.ingress.maildevHostname (ne $maildevCfg.hostname $values.ingress.maildevHostname) -}}
+    {{- fail "Set the MailDev hostname under maildev.hostname or ingress.maildevHostname, not both." -}}
+  {{- end -}}
+  {{- if and $values.gateway.enabled $values.gateway.maildevHostname (ne $maildevCfg.hostname $values.gateway.maildevHostname) -}}
+    {{- fail "Set the MailDev hostname under maildev.hostname or gateway.maildevHostname, not both." -}}
+  {{- end -}}
 {{- end -}}
 
 {{- if not $values.dev.deployPostgres -}}

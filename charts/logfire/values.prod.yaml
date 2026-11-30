@@ -13,6 +13,10 @@ adminEmail: sre@example.com
 # sizing preset. Per-workload storageClassName values still take precedence.
 # defaultStorageClassName: fast-storage
 
+public:
+  hostname: logfire.example.com
+  tls: true
+
 ingress:
   # Gateway API is enabled below; leave the default Ingress disabled.
   enabled: false
@@ -20,9 +24,6 @@ ingress:
 gateway:
   enabled: true
   gatewayClassName: nginx
-  tls: true
-  hostnames:
-    - logfire.example.com
 
 # Helm writes these DSNs to a managed Secret. Argo CD users should set
 # postgresSecret.enabled=true and reference an externally managed Secret instead.

@@ -7,12 +7,13 @@ imagePullSecrets:
 
 adminEmail: hello@example.dev
 
+public:
+  # Used for URL generation/CORS; port-forward `logfire-service` to match this.
+  hostname: localhost:8080
+  tls: false
+
 ingress:
   enabled: false
-  tls: false
-  # Used for URL generation/CORS; port-forward `logfire-service` to match this.
-  hostnames:
-    - localhost:8080
   ingressClassName: ""
   annotations: {}
 

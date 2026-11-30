@@ -74,6 +74,8 @@ spec:
   selector:
     {{- include "logfire.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: logfire-maildev
+{{- $maildevHost := include "logfire.maildev_hostname" . | trim -}}
+{{- $ingressTls := include "logfire.ingress_tls" . | eq "true" -}}
 {{- if .Values.ingress.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -92,7 +94,7 @@ spec:
   ingressClassName: {{ . }}
   {{- end }}
   rules:
-    - host: {{ .Values.ingress.maildevHostname }}
+    - host: {{ with $maildevHost }}{{ . | quote }}{{ end }}
       http:
         paths:
           - path: /
@@ -102,16 +104,15 @@ spec:
                 name: logfire-maildev
                 port:
                   number: 1080
-  {{- if .Values.ingress.tls }}
+  {{- if $ingressTls }}
   tls:
     - secretName: logfire-maildev-cert
       hosts:
-        - {{ .Values.ingress.maildevHostname }}
+        - {{ with $maildevHost }}{{ . | quote }}{{ end }}
   {{- end }}
 {{- end }}
 {{- if .Values.gateway.enabled }}
 ---
-{{- $gatewayName := .Values.gateway.name | default "logfire-gateway" -}}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -128,16 +129,10 @@ metadata:
   {{- end }}
 spec:
   parentRefs:
-    - name: {{ $gatewayName }}
-      {{- if and (not .Values.gateway.create) .Values.gateway.namespace }}
-      namespace: {{ .Values.gateway.namespace }}
-      {{- end }}
-      {{- with .Values.gateway.sectionName }}
-      sectionName: {{ . }}
-      {{- end }}
-  {{- with .Values.gateway.maildevHostname }}
+    {{- include "logfire.gateway_parent_refs" (dict "ctx" . "hosts" (list $maildevHost)) | trim | nindent 4 }}
+  {{- with $maildevHost }}
   hostnames:
-    - {{ . }}
+    - {{ . | quote }}
   {{- end }}
   rules:
     - matches:

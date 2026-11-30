@@ -1,8 +1,7 @@
 {{- if and .Values.gateway.enabled .Values.gateway.create -}}
-{{- $result := include "logfire.effective_hostnames" . | fromJson -}}
-{{- $hosts := $result.hosts -}}
+{{- $hosts := (include "logfire.gateway_listener_hostnames" . | fromJson).hosts -}}
 {{- $hasHosts := gt (len $hosts) 0 -}}
-{{- $tls := include "logfire.effective_tls" . | eq "true" -}}
+{{- $tls := include "logfire.gateway_tls" . | eq "true" -}}
 {{- $tlsSecret := .Values.ingress.secretName | default "logfire-frontend-cert" -}}
 {{- if .Values.gateway.tlsSecretName -}}
 {{- $tlsSecret = .Values.gateway.tlsSecretName -}}
