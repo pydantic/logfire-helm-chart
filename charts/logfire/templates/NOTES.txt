@@ -7,18 +7,18 @@ To learn more about the release, try:
   $ helm status {{ .Release.Name }}
   $ helm get all {{ .Release.Name }}
 
-{{- if .Values.ingress.enabled }}
+{{- if or .Values.ingress.enabled .Values.gateway.enabled }}
 You can access Logfire at: {{ include "logfire.url" . }}
 {{- else }}
-Logfire is not exposed through an ingress. To access the application, you can:
+Logfire is not exposed through an Ingress or Gateway. To access the application, you can:
 
 1. Port-forward the frontend service:
    kubectl port-forward svc/logfire-service 8080:8080 -n {{ .Release.Namespace }}
 Then access:
   - http://localhost:8080
-{{- end }}
 
-Or set up your own Ingress / tunneling to these services.
+Or set up your own Ingress / Gateway / tunneling to these services.
+{{- end }}
 
 {{- if .Values.dev.deployPostgres }}
 A PostgreSQL database has been deployed as part of this installation.

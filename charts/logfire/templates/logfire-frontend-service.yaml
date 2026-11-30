@@ -117,10 +117,6 @@ spec:
             - name: PUBLIC_GATEWAY_HOST
               value: {{ (urlParse (include "logfire.gatewayOauthResourceUrl" . | trim)).host | quote }}
             {{- end }}
-            {{ if eq (.Values.ingress.tls | default false) false }}
-            - name: E2E
-              value: "true"
-            {{ end }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end}}
