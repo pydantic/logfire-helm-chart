@@ -193,18 +193,24 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- fail (printf "MailDev hostname %q is also a UI or ingest-only hostname. Use a hostname of its own." $maildevHost) -}}
 {{- end -}}
 
+{{- include "logfire.validateValuesConsolidation" . -}}
+
 {{- if not $values.dev.deployPostgres -}}
-  {{- if $values.postgresSecret.enabled -}}
-    {{- if not $values.postgresSecret.name -}}
+  {{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
+  {{- $pgDsn := include "logfire.postgres.dsn" . -}}
+  {{- $pgFFDsn := include "logfire.postgres.ffDsn" . -}}
+  {{- if get $pgSecret "enabled" -}}
+    {{- if not (get $pgSecret "name") -}}
+      {{- $keyName := ternary "postgres.existingSecret.name" "postgresSecret.name" (dig "existingSecret" "enabled" false ($values.postgres | default dict)) -}}
       {{- fail
-          "postgresSecret.name is required when postgresSecret.enabled is true. Provide the name of your Kubernetes Secret containing 'postgresDsn' and 'postgresFFDsn' keys." -}}
+          (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing 'postgresDsn' and 'postgresFFDsn' keys." $keyName (replace ".name" ".enabled" $keyName)) -}}
     {{- end -}}
-  {{- else if not $values.postgresDsn -}}
+  {{- else if not $pgDsn -}}
     {{- fail
-        "postgresDsn is required when not using dev.deployPostgres or postgresSecret. Provide a PostgreSQL DSN for the crud database." -}}
-  {{- else if not $values.postgresFFDsn -}}
+        "postgres.dsn / postgresDsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the crud database." -}}
+  {{- else if not $pgFFDsn -}}
     {{- fail
-        "postgresFFDsn is required when not using dev.deployPostgres or postgresSecret. Provide a PostgreSQL DSN for the ff database." -}}
+        "postgres.ffDsn / postgresFFDsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the ff database." -}}
   {{- end -}}
   {{- $dexStorage := dig "config" "storage" dict (index $values "logfire-dex" | default dict) -}}
   {{- if and (eq (dig "type" "" $dexStorage) "postgres")
@@ -283,34 +289,40 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- end -}}
   {{- fail $msg -}}
 {{- end -}}
-{{- $gatewaySecret := get $values "existingGatewaySecret" | default dict -}}
-{{- if and (index $values "logfire-ai-gateway" "enabled") (get $gatewaySecret "enabled")
+{{- $gatewaySecret := include "logfire.aiGateway.existingSecret" . | fromJson -}}
+{{- if and (include "logfire.aiGateway.enabled" .) (get $gatewaySecret "enabled")
     (not (get $gatewaySecret "name")) -}}
+  {{- $gwKeyName := ternary "aiGateway.existingSecret.name" "existingGatewaySecret.name" (dig "existingSecret" "enabled" false ($values.aiGateway | default dict)) -}}
   {{- fail
-      "existingGatewaySecret.name is required when existingGatewaySecret.enabled is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." -}}
+      (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." $gwKeyName (replace ".name" ".enabled" $gwKeyName)) -}}
 {{- end -}}
-{{- if and $values.adminSecret.enabled (not $values.adminSecret.name) -}}
+{{- $adminSecret := include "logfire.admin.existingSecret" . | fromJson -}}
+{{- if and (get $adminSecret "enabled") (not (get $adminSecret "name")) -}}
+  {{- $adminKeyName := ternary "admin.existingSecret.name" "adminSecret.name" (dig "existingSecret" "enabled" false ($values.admin | default dict)) -}}
   {{- fail
-      "adminSecret.name is required when adminSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." -}}
+      (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." $adminKeyName (replace ".name" ".enabled" $adminKeyName)) -}}
 {{- end -}}
 
-{{- if not $values.adminEmail -}}
-  {{- fail "adminEmail is required. Provide an email address for the initial admin user." -}}
+{{- $adminEmail := include "logfire.admin.email" . -}}
+{{- if not $adminEmail -}}
+  {{- fail "admin.email / adminEmail is required. Provide an email address for the initial admin user." -}}
 {{- end -}}
-{{- if not (regexMatch "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" $values.adminEmail) -}}
-  {{- fail (printf "adminEmail '%s' does not appear to be a valid email address."
-      $values.adminEmail) -}}
+{{- if not (regexMatch "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" $adminEmail) -}}
+  {{- fail (printf "admin.email / adminEmail '%s' does not appear to be a valid email address."
+      $adminEmail) -}}
 {{- end -}}
-{{- range $index, $apiKey := $values.adminApiKeys -}}
+{{- $adminApiKeysRes := include "logfire.admin.apiKeys" . | fromJson -}}
+{{- $adminApiKeysPath := get $adminApiKeysRes "key" -}}
+{{- range $index, $apiKey := get $adminApiKeysRes "items" -}}
   {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9 ._-]*$" (toString (default "" $apiKey.name))) -}}
     {{- fail
-        (printf "adminApiKeys[%d].name is required and may contain only letters, digits, spaces, dots, underscores, and dashes."
-        $index) -}}
+        (printf "%s[%d].name is required and may contain only letters, digits, spaces, dots, underscores, and dashes."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
   {{- if or (not $apiKey.secretName) (not $apiKey.secretKey) -}}
     {{- fail
-        (printf "adminApiKeys[%d] needs secretName and secretKey. Provide the Kubernetes Secret and the key that hold the token."
-        $index) -}}
+        (printf "%s[%d] needs secretName and secretKey. Provide the Kubernetes Secret and the key that hold the token."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
   {{- $badScopes := or (not (kindIs "slice" $apiKey.scopes)) (not $apiKey.scopes) -}}
   {{- range kindIs "slice" $apiKey.scopes | ternary $apiKey.scopes (list) -}}
@@ -320,20 +332,21 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- end -}}
   {{- if $badScopes -}}
     {{- fail
-        (printf "adminApiKeys[%d].scopes must list at least one scope, and each scope looks like instance:admin."
-        $index) -}}
+        (printf "%s[%d].scopes must list at least one scope, and each scope looks like instance:admin."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
 {{- end -}}
 
-{{- $redisSecret := $values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" . | fromJson -}}
 {{- if and (get $redisSecret "enabled") (not (get $redisSecret "name")) -}}
+  {{- $rKeyName := ternary "redis.existingSecret.name" "redisSecret.name" (dig "existingSecret" "enabled" false ($values.redis | default dict)) -}}
   {{- fail
-      "redisSecret.name is required when redisSecret.enabled is true. Set it to a Secret that holds the sharedDsn, tailDsn, tokenDsn and usageDsn keys." -}}
+      (printf "%s is required when %s is true. Set it to a Secret that holds the sharedDsn, tailDsn, tokenDsn and usageDsn keys." $rKeyName (replace ".name" ".enabled" $rKeyName)) -}}
 {{- end -}}
-{{- if and (not (get $redisSecret "enabled")) (not (dig "enabled" true
-    (index $values "logfire-redis" | default dict))) (not $values.redisDsn) -}}
+{{- $redisDsn := include "logfire.redis.dsn" . -}}
+{{- if and (not (get $redisSecret "enabled")) (not (include "logfire.redis.bundledEnabled" .)) (not $redisDsn) -}}
   {{- fail
-      "redisDsn is required when logfire-redis.enabled is false and redisSecret is not in use. Provide a Redis DSN for your external Redis instance, or set redisSecret.name to a Secret that holds the Redis DSNs." -}}
+      "redis.dsn / redisDsn is required when redis.bundled.enabled is false and redis.existingSecret is not in use. Provide a Redis DSN for your external Redis instance, or set redis.existingSecret.name to a Secret that holds the Redis DSNs." -}}
 {{- end -}}
 
 {{- /* The platform does not send email as pydantic.dev from a self-hosted install, and the task
@@ -355,10 +368,13 @@ before any workload rolls out. With dev.deployMaildev the workloads get a placeh
     (dig "existingSecret" "name" "" $smtpCaBundle) -}}
   {{- fail "smtp.caBundle: specify only one of existingConfigMap.name or existingSecret.name" -}}
 {{- end -}}
-{{- if and (include "logfire.smtp.caBundle.source" .) (eq (toString (get $smtp "validate_certs"))
+{{- $vcRes := include "logfire.smtp.validateCerts" . | fromJson -}}
+{{- $vcVal := index $vcRes "value" -}}
+{{- $vcKey := get $vcRes "key" -}}
+{{- if and (include "logfire.smtp.caBundle.source" .) (not (kindIs "invalid" $vcVal)) (eq (toString $vcVal)
     "false") -}}
   {{- fail
-      "smtp.caBundle is set but smtp.validate_certs is false, so the bundle would never be used. Remove smtp.validate_certs to verify the SMTP server against the bundle." -}}
+      (printf "smtp.caBundle is set but %s is false, so the bundle would never be used. Remove %s to verify the SMTP server against the bundle." $vcKey $vcKey) -}}
 {{- end -}}
 {{- $trustedCaBundle := $values.trustedCaBundle | default dict -}}
 {{- if and (dig "existingConfigMap" "name" "" $trustedCaBundle)

@@ -5,7 +5,8 @@
 imagePullSecrets:
   - logfire-image-key
 
-adminEmail: hello@example.dev
+admin:
+  email: hello@example.dev
 
 public:
   # Used for URL generation/CORS; port-forward `logfire-service` to match this.

@@ -26,10 +26,10 @@
 {{- if dig "enabled" false (index .Values "logfire-source-maps" | default dict) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-source-maps") }}
 {{- end }}
-{{- if dig "enabled" true (index .Values "logfire-remote-mcp" | default dict) }}
+{{- if (include "logfire.mcp.enabled" .) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-remote-mcp") }}
 {{- end -}}
-{{- if (index .Values "logfire-ai-gateway" "enabled") }}
+{{- if (include "logfire.aiGateway.enabled" .) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-ai-gateway") }}
 {{- end -}}
 

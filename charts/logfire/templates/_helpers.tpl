@@ -1,13 +1,15 @@
 {{- define "logfire.redisPrefixFor" -}}
-{{- get (get .root.Values .valuesKey | default dict) "prefix" | default "" -}}
+{{- $role := eq .valuesKey "tokenRedis" | ternary "token" "usage" -}}
+{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
+{{- get $cfg "prefix" | default "" -}}
 {{- end -}}
 
 {{/*
-The user's Secret when `redisSecret.enabled` is true, otherwise the Secret the
-chart creates from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
+The user's Secret when `redis.existingSecret.enabled` (or legacy `redisSecret.enabled`) is true,
+otherwise the Secret the chart creates from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
 */}}
 {{- define "logfire.redisSecretName" -}}
-{{- $redisSecret := .Values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" . | fromJson -}}
 {{- if get $redisSecret "enabled" -}}
 {{- get $redisSecret "name" -}}
 {{- else -}}
@@ -16,16 +18,17 @@ chart creates from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
 {{- end -}}
 
 {{/*
-The live-tail role shares `redisDsn` with the shared role, as it does everywhere
+The live-tail role shares `redis.dsn` with the shared role, as it does everywhere
 else in the values.
 */}}
 {{- define "logfire.redisDsnValue" -}}
-{{- $values := .root.Values -}}
-{{- $valuesKey := get (dict "tokenDsn" "tokenRedis" "usageDsn" "usageRedis") .key -}}
-{{- if $valuesKey -}}
-{{- get (get $values $valuesKey | default dict) "dsn" | default $values.redisDsn -}}
+{{- $baseDsn := include "logfire.redis.dsn" .root -}}
+{{- $role := get (dict "tokenDsn" "token" "usageDsn" "usage") .key -}}
+{{- if $role -}}
+{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
+{{- get $cfg "dsn" | default $baseDsn -}}
 {{- else -}}
-{{- $values.redisDsn -}}
+{{- $baseDsn -}}
 {{- end -}}
 {{- end -}}
 
@@ -533,9 +536,10 @@ backend, the intake OAuth metadata, the SDK's token check and the health check. 
 
 {{/* Public AI gateway resource URL (RFC 8707 audience). */}}
 {{- define "logfire.gatewayOauthResourceUrl" -}}
-{{- if .Values.aiGatewayOauth.resourceUrl -}}
-{{- .Values.aiGatewayOauth.resourceUrl -}}
-{{- else if (index .Values "logfire-ai-gateway" "enabled") -}}
+{{- $gwOauth := include "logfire.aiGateway.oauth" . | fromJson -}}
+{{- if get $gwOauth "resourceUrl" -}}
+{{- get $gwOauth "resourceUrl" -}}
+{{- else if (include "logfire.aiGateway.enabled" .) -}}
 {{- printf "%s/proxy" (include "logfire.url" . | trim) -}}
 {{- end -}}
 {{- end -}}
@@ -591,7 +595,10 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
 {{- $moved := dict -}}
 {{- $secret := dict -}}
 {{- $valueFrom := dict -}}
-{{- $exporter := (.Values.otel_collector | default dict).exporter | default dict -}}
+{{- $collectorRes := include "logfire.telemetry.collector" . | fromJson -}}
+{{- $collector := get $collectorRes "config" | default dict -}}
+{{- $collectorKey := get $collectorRes "key" -}}
+{{- $exporter := get $collector "exporter" | default dict -}}
 {{- $headers := dict -}}
 {{- if kindIs "map" $exporter }}{{ $headers = $exporter.headers }}{{ end -}}
 {{- if kindIs "map" $headers -}}
@@ -603,21 +610,21 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
     {{- $literal := and (kindIs "string" $value) $value (not (contains "$" $value)) (not (regexMatch "^[-+]?([0-9]{19,}|0[xX][0-9a-fA-F]{16,}|0[oO][0-7]{21,}|0[bB][01]{63,})$" (replace "_" "" $value))) -}}
     {{- $reference := and (kindIs "map" $value) (hasKey $value "valueFrom") -}}
     {{- if and $reference (or (ne (len $value) 1) (not (kindIs "map" $value.valueFrom)) (ne (len $value.valueFrom) 1)) -}}
-      {{- fail (printf "otel_collector.exporter.headers %q: set only valueFrom, with exactly one source such as secretKeyRef." $name) -}}
+      {{- fail (printf "%s.exporter.headers %q: set only valueFrom, with exactly one source such as secretKeyRef." $collectorKey $name) -}}
     {{- end -}}
     {{- if $reference -}}
       {{- $source := $value.valueFrom.secretKeyRef | default $value.valueFrom.configMapKeyRef -}}
       {{- if not (and (kindIs "map" $source) $source.name $source.key) -}}
-        {{- fail (printf "otel_collector.exporter.headers %q: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key." $name) -}}
+        {{- fail (printf "%s.exporter.headers %q: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key." $collectorKey $name) -}}
       {{- end -}}
     {{- end -}}
     {{- if or $literal $reference -}}
       {{- $env := printf "LOGFIRE_EXPORTER_HEADER_%s_%s" (regexReplaceAll "[^A-Z0-9]" (upper $name) "_" | trunc 64) (sha256sum $name | trunc 8) -}}
       {{- if has $env $userEnv -}}
-        {{- fail (printf "logfire-otel-collector.env sets %s, which the chart sets for otel_collector.exporter.headers %q. Remove it from logfire-otel-collector.env." $env $name) -}}
+        {{- fail (printf "logfire-otel-collector.env sets %s, which the chart sets for %s.exporter.headers %q. Remove it from logfire-otel-collector.env." $env $collectorKey $name) -}}
       {{- end -}}
       {{- if has $env (values $moved) -}}
-        {{- fail (printf "otel_collector.exporter.headers %q maps to the same environment variable as another header. Rename one of them." $name) -}}
+        {{- fail (printf "%s.exporter.headers %q maps to the same environment variable as another header. Rename one of them." $collectorKey $name) -}}
       {{- end -}}
       {{- $_ := set $moved $name $env -}}
       {{- if $literal }}{{ $_ := set $secret $env $value }}{{ else }}{{ $_ := set $valueFrom $env $value.valueFrom }}{{ end -}}
@@ -682,7 +689,7 @@ fall back to default.
 {{- with .codeWorkDir }}
   {{- $_ := set $attrs "logfire.code.work_dir" . -}}
 {{- end }}
-{{- $attrs = mergeOverwrite $attrs ((get .root.Values "otelResourceAttributes") | default dict) -}}
+{{- $attrs = mergeOverwrite $attrs (include "logfire.telemetry.resourceAttributes" .root | fromJson) -}}
 {{- include "logfire.renderOtelResourceAttributes" $attrs -}}
 {{- end -}}
 
@@ -984,8 +991,9 @@ Create dex config secret name
 {{- end -}}
 
 {{- define "logfire.postgresSecretName" -}}
-{{- if .Values.postgresSecret.enabled }}
-{{- .Values.postgresSecret.name }}
+{{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
+{{- if get $pgSecret "enabled" }}
+{{- get $pgSecret "name" }}
 {{- else }}
 {{- include "logfire.fullname" . }}-pg
 {{- end }}
@@ -1001,16 +1009,16 @@ The Secret key that holds the session DSN of a database, given its runtime key:
 
 {{/*
 Renders "true" when the database of the runtime key `.key` has a session DSN.
-The chart cannot read an existing Secret, so with `postgresSecret` a flag declares the key.
+The chart cannot read an existing Secret, so with `postgres.existingSecret` (or legacy `postgresSecret`) a flag declares the key.
 */}}
 {{- define "logfire.postgresHasSessionDsn" -}}
 {{- $ctx := .ctx -}}
 {{- $key := .key -}}
-{{- $secret := $ctx.Values.postgresSecret | default dict -}}
+{{- $secret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
 {{- if get $secret "enabled" -}}
 {{- if get $secret (eq $key "postgresFFDsn" | ternary "ffSessionDsn"
     "sessionDsn") -}}true{{- end -}}
-{{- else if get $ctx.Values (include "logfire.postgresSessionDsnKey" $key) -}}true
+{{- else if include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" (include "logfire.postgresSessionDsnKey" $key)) -}}true
 {{- end -}}
 {{- end -}}
 
@@ -1192,8 +1200,10 @@ platform falls back to its own local directory otherwise.
 {{- end -}}
 
 {{- define "isPrometheusExporterEnabled" -}}
-{{- with (.Values.otel_collector | default dict).prometheus -}}
-  {{- dig "enabled" false . | eq true -}}
+{{- $collector := (include "logfire.telemetry.collector" . | fromJson).config | default dict -}}
+{{- $prom := index $collector "prometheus" -}}
+{{- if kindIs "map" $prom -}}
+  {{- dig "enabled" false $prom | eq true -}}
 {{- else -}}
   false
 {{- end -}}
@@ -1297,16 +1307,22 @@ per-workload annotations have final precedence.
 */}}
 {{- define "logfire.workloadAnnotations" -}}
 {{- $values := .Values -}}
+{{- $ctx := dict "Values" $values -}}
 {{- $merged := dict -}}
-{{- $valuesKeys := dict
-    "postgres" "postgresSecret"
-    "existing" "existingSecret"
-    "gateway" "existingGatewaySecret"
-    "admin" "adminSecret"
-    "redis" "redisSecret" -}}
 {{- range .secretSources | default list }}
-  {{- $secret := get $values (get $valuesKeys .) | default dict -}}
-  {{- $gatewayOff := and (eq . "gateway") (not (index $values "logfire-ai-gateway" "enabled")) -}}
+  {{- $secret := dict -}}
+  {{- if eq . "postgres" -}}
+    {{- $secret = include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "redis" -}}
+    {{- $secret = include "logfire.redis.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "existing" -}}
+    {{- $secret = get $values "existingSecret" | default dict -}}
+  {{- else if eq . "gateway" -}}
+    {{- $secret = include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "admin" -}}
+    {{- $secret = include "logfire.admin.existingSecret" $ctx | fromJson -}}
+  {{- end -}}
+  {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGateway.enabled" $ctx)) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}
     {{- $merged = mergeOverwrite $merged (get $secret "annotations") -}}
   {{- end -}}
@@ -1363,16 +1379,19 @@ default-checksum
 {{- $key := .key | default "postgresDsn" -}}
 {{- $annotationKey := .annotationKey | default (eq $key "postgresFFDsn"
     | ternary "checksum/logfire-postgres-ff-dsn" "checksum/logfire-postgres-dsn") -}}
-{{- if $ctx.Values.postgresSecret.enabled -}}
-{{- /* Without a name there is no Secret to checksum. Stay silent so logfire.validate.postgres
-       reports the missing postgresSecret.name. */ -}}
+{{- $pgSecret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+{{- if get $pgSecret "enabled" -}}
+{{- if empty (get $pgSecret "annotations") -}}
+{{- /* Without a name there is no Secret to checksum. Stay silent so validation
+       reports the missing secret name. */ -}}
 {{- with include "logfire.postgresSecretName" $ctx | trim -}}
 {{- include "logfire.secretChecksumAnnotation" (dict "ctx" $ctx "annotationKey" $annotationKey
     "name" . "key" $key) -}}
 {{- end -}}
+{{- end -}}
 {{- else -}}
 {{- /* Each Secret key has a value of the same name. */ -}}
-{{- printf "%s: %s" $annotationKey (get $ctx.Values $key | default "" | b64enc | sha256sum) -}}
+{{- printf "%s: %s" $annotationKey (include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" $key) | b64enc | sha256sum) -}}
 {{- end -}}
 {{- end -}}
 
@@ -1383,12 +1402,12 @@ roles are read together by the workloads that consume them, and a DSN change is
 deliberate and rare, so one annotation covers the whole Secret instead of one
 per role.
 
-An upgrade from a release whose values predate `redisSecret` leaves the value
-unset, so every read here tolerates a missing key.
+An upgrade from a release whose values predate `redis.existingSecret` / `redisSecret`
+leaves the value unset, so every read here tolerates a missing key.
 */}}
 {{- define "logfire.redisSecretChecksumAnnotation" -}}
 {{- $ctx := .ctx -}}
-{{- $redisSecret := $ctx.Values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" $ctx | fromJson -}}
 {{- $external := get $redisSecret "enabled" -}}
 {{- $keys := list "sharedDsn" "tailDsn" "tokenDsn" "usageDsn" -}}
 {{- $parts := list -}}
@@ -1399,8 +1418,8 @@ unset, so every read here tolerates a missing key.
 {{- end -}}
 {{- printf "checksum/logfire-redis-dsns: %s" (join "|" $parts | b64enc | sha256sum) -}}
 {{- else if not (get $redisSecret "annotations") -}}
-{{- /* Without a name there is no Secret to checksum. Stay silent so logfire.validate.redis
-       reports the missing redisSecret.name. */ -}}
+{{- /* Without a name there is no Secret to checksum. Stay silent so validation
+       reports the missing redis.existingSecret.name / redisSecret.name. */ -}}
 {{- with include "logfire.redisSecretName" $ctx | trim -}}
 {{- $name := . -}}
 {{- range $key := $keys -}}
@@ -1428,11 +1447,12 @@ unset, so every read here tolerates a missing key.
 
 {{- define "logfire.gatewaySecretChecksumAnnotations" -}}
 {{- $ctx := .ctx -}}
+{{- $gwSecret := include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
 {{- $lines := list -}}
 {{- range $secretName, $key := dict "gateway-encryption" "key" "gateway-internal-secret"
     "internalSecret" -}}
   {{- $name := include "logfire.externalSecretName" (dict
-      "external" $ctx.Values.existingGatewaySecret "secretName" $secretName) | trim -}}
+      "external" $gwSecret "secretName" $secretName) | trim -}}
   {{- $lines = append $lines (include "logfire.secretChecksumAnnotation"
       (dict "ctx" $ctx "annotationKey" (printf "checksum/%s" $secretName) "name" $name
       "key" $key)) -}}
@@ -1672,7 +1692,7 @@ where the backend reports push unavailable and the settings panel says so.
 {{- define "logfire.webPushEnv" -}}
 {{- if .Values.webPush.enabled -}}
 - name: WEB_PUSH_VAPID_SUBJECT
-  value: {{ .Values.webPush.subject | default (printf "mailto:%s" .Values.adminEmail) | quote }}
+  value: {{ .Values.webPush.subject | default (printf "mailto:%s" (include "logfire.admin.email" .)) | quote }}
 - name: WEB_PUSH_VAPID_PRIVATE_KEY
 {{- with include "logfire.credentialValueFrom" (dict "value" .Values.webPush.privateKey
     "path" "webPush.privateKey") }}
@@ -1766,7 +1786,7 @@ true
 
 {{/* The SMTP CA bundle reaches the client through `logfire.trustedCa.env`. */}}
 {{- define "logfire.smtp.tlsEnv" -}}
-{{- $validateCerts := (.Values.smtp | default dict).validate_certs -}}
+{{- $validateCerts := index (include "logfire.smtp.validateCerts" . | fromJson) "value" -}}
 {{- if and (not .Values.dev.deployMaildev) (not (kindIs "invalid" $validateCerts)) }}
 - name: SMTP_VALIDATE_CERTS
   value: {{ $validateCerts | toString | quote }}

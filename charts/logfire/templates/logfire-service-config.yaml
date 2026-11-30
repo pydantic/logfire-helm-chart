@@ -4,10 +4,9 @@
 {{- $queryApiValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" "logfire-ff-query-api") | fromJson -}}
 {{- $queryApiAutoscaling := get $queryApiValues "autoscaling" | default dict -}}
 {{- $queryApiMaxCount := coalesce (get $queryApiAutoscaling "maxReplicas") (get $queryApiValues "replicas") 1 -}}
-{{- $aiGatewayValues := index .Values "logfire-ai-gateway" | default dict -}}
-{{- $aiGatewayProxyTimeout := get $aiGatewayValues "proxyTimeout" | default "600s" -}}
-{{- $remoteMcpValues := index .Values "logfire-remote-mcp" | default dict -}}
-{{- $remoteMcpEnabled := dig "enabled" true $remoteMcpValues -}}
+{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . -}}
+{{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" . -}}
+{{- $remoteMcpEnabled := include "logfire.mcp.enabled" . -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}
 {{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
@@ -56,7 +55,7 @@ stringData:
       option http-keep-alive
       no option httpclose
       timeout http-keep-alive {{ .Values.keepAliveTimeout }}
-      timeout client {{ ternary $aiGatewayProxyTimeout "120s" (get $aiGatewayValues "enabled") }}
+      timeout client {{ ternary $aiGatewayProxyTimeout "120s" (not (empty $aiGatewayEnabled)) }}
       # URLs can contain credentials, so the log has no query string and no long path segment. A
       # capability token is at least 36 characters, except for the 10-character short link code.
       # `%HPO` applies the HAProxy log escaping. A comma in the pattern splits the converter arguments.
@@ -92,7 +91,7 @@ stringData:
       acl path_backend path -i /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/ /.well-known/oauth-protected-resource/v1
       acl path_backend path_beg /integrations/
       acl path_backend path /.well-known/passkey-endpoints /.well-known/oauth-client/logfire-cli
-      {{- if (get $aiGatewayValues "enabled") }}
+      {{- if $aiGatewayEnabled }}
       acl path_ai_gateway path /proxy
       acl path_ai_gateway path_beg /proxy/
       acl path_ai_gateway path /.well-known/oauth-protected-resource/proxy
@@ -124,7 +123,7 @@ stringData:
       acl hv_hidden_ui path,url_dec -m reg (^|/)\.\.?(/|$)
       acl hv_hidden_ui path -m sub %00
       http-request set-var(txn.hv_ui) bool(true) if path_dex or hv_hidden_ui
-      http-request set-var(txn.hv_ui) bool(true) if !path_ingest !path_query_v2 !path_backend{{ if (get $aiGatewayValues "enabled") }} !path_ai_gateway{{ end }}{{ if $remoteMcpEnabled }} !path_remote_mcp{{ end }} !{ path /health }
+      http-request set-var(txn.hv_ui) bool(true) if !path_ingest !path_query_v2 !path_backend{{ if $aiGatewayEnabled }} !path_ai_gateway{{ end }}{{ if $remoteMcpEnabled }} !path_remote_mcp{{ end }} !{ path /health }
       acl hv_ui var(txn.hv_ui) -m bool
       http-request return status 421 content-type text/plain hdr Cache-Control no-store string "Misdirected Request: this host does not serve the Logfire UI.\n" if !hv_host_ok hv_ui
       {{- end }}
@@ -165,7 +164,7 @@ stringData:
       use_backend logfire-ingest if path_ingest
       use_backend logfire-ff-query-api if path_query_v2
       use_backend logfire-dex if path_dex
-      {{- if (get $aiGatewayValues "enabled") }}
+      {{- if $aiGatewayEnabled }}
       use_backend logfire-ai-gateway if path_ai_gateway
       {{- end }}
       {{- if $remoteMcpEnabled }}
@@ -223,7 +222,7 @@ stringData:
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-dex") }}
       {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-dex" "serviceName" "logfire-dex" "cleartextPort" 5556 "options" "check port 5558 resolvers kubernetes" "checkSsl" false) | nindent 6 }}
 
-    {{- if (get $aiGatewayValues "enabled") }}
+    {{- if $aiGatewayEnabled }}
     backend logfire-ai-gateway
       balance roundrobin
       # Health checks
