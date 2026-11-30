@@ -135,6 +135,17 @@ public:
   aliases: []
   #   - alt.example.com
 
+  # -- Ingest-only hostnames: hosts that receive telemetry and serve no UI
+  # (e.g. `ingest.example.com`). Routed only for OTLP paths, intake OAuth
+  # metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info`, and
+  # `/health`; every other path returns `404`. Allowed in browser `connect-src`,
+  # excluded from CORS origins, Dex redirect URIs, and nginx server names.
+  # The first entry becomes the default intake OAuth resource
+  # (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the
+  # browser telemetry target.
+  intake: []
+  #   - ingest.example.com
+
   # -- Public URL scheme (`true` for `https://`, `false` for `http://`).
   # Also sets the default TLS state for `ingress` and `gateway` unless
   # overridden by `ingress.tls` or `gateway.tls`.
@@ -236,7 +247,7 @@ gateway:
   # named `<name>`, `<name>-1`, `<name>-2`, ..., where `<name>` is `https` with TLS, `http` without, or
   # each `gateway.listeners[].name`. Empty attaches the route to the whole Gateway, `<name>` attaches it to
   # the listener of each of its hostnames, and the name of one listener, such as `https-1`, attaches it to
-  # that listener only. Any other name fails the render.
+  # that listener only, unless `public.intake` is set, which needs empty or `<name>`. Any other name fails the render.
   sectionName: ""
 
   # -- Gateway addresses (optional, only used when create is true).
@@ -274,7 +285,8 @@ gateway:
   # -- Legacy hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true).
   # Prefer `maildev.hostname` for new installs.
   # If neither is set, no hostname filter is applied to the maildev HTTPRoute. A Gateway that the
-  # chart creates gets a listener for it, after the UI listeners, unless a UI hostname is the same.
+  # chart creates gets a listener for it, after the UI and ingest listeners, unless another hostname
+  # is the same.
   maildevHostname: ""
 
 
@@ -926,9 +938,9 @@ aiGatewayOauth:
   issuer: ""
 
 # -- OTLP intake OAuth metadata configuration.
-# When `resourceUrl` is empty, the chart derives the self-hosted resource URL
-# from the primary Logfire URL:
-#   resourceUrl = <logfire.url>/v1
+# When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the first
+# `public.intake` entry, or else from the primary Logfire URL:
+#   resourceUrl = <first public.intake hostname or logfire.url>/v1
 intakeOauth:
   # -- Public OTLP intake resource URL (RFC 8707 audience).
   resourceUrl: ""

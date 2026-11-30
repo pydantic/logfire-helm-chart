@@ -74,9 +74,12 @@ spec:
   selector:
     {{- include "logfire.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: logfire-maildev
+{{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $maildevHost := include "logfire.maildev_hostname" . | trim -}}
 {{- $ingressTls := include "logfire.ingress_tls" . | eq "true" -}}
-{{- if .Values.ingress.enabled }}
+{{- /* An Ingress rule or HTTPRoute without a hostname serves every host, including an ingest-only one, so
+with ingest-only hostnames maildev is routed only on its own hostname. */ -}}
+{{- if and .Values.ingress.enabled (or (not $intakeHosts) $maildevHost) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -111,7 +114,7 @@ spec:
         - {{ with $maildevHost }}{{ . | quote }}{{ end }}
   {{- end }}
 {{- end }}
-{{- if .Values.gateway.enabled }}
+{{- if and .Values.gateway.enabled (or (not $intakeHosts) $maildevHost) }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

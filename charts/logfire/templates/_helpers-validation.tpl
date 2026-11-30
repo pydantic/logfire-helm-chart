@@ -140,7 +140,34 @@ and a Gateway is invalid when two listeners have one port and hostname. */ -}}
   {{- end -}}
 {{- end -}}
 
-{{- /* MailDev hostname conflicts. */ -}}
+{{- /* An ingest-only hostname is written into HAProxy ACLs, so it must be a lowercase RFC 1123 name. A
+repeated hostname gives the Gateway two listeners with one hostname, and the Gateway is invalid. The frontend
+hostnames are the URL hostnames and the hostnames that an enabled Ingress renders. */ -}}
+{{- $frontendHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
+{{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{- if and $values.gateway.enabled (gt (len $intakeHosts) 16) -}}
+  {{- fail (printf "public.intake lists %d hostnames, but an HTTPRoute lists at most 16." (len $intakeHosts)) -}}
+{{- end -}}
+{{- range $index, $host := $intakeHosts -}}
+  {{- if not (kindIs "string" $host) -}}
+    {{- fail
+        (printf "public.intake[%d] must be a string, got %v. Quote the hostname." $index $host) -}}
+  {{- end -}}
+  {{- if not (regexMatch $bareDnsRegex (toString $host)) -}}
+    {{- fail
+        (printf "public.intake[%d] %q is not a valid hostname. List a bare lowercase hostname, such as ingest.example.com, without a scheme, a port, a wildcard or a path." $index $host) -}}
+  {{- end -}}
+  {{- if has $host (slice $intakeHosts 0 $index) -}}
+    {{- fail
+        (printf "public.intake[%d] %q repeats an earlier entry. List each ingest-only hostname once." $index $host) -}}
+  {{- end -}}
+  {{- if has $host $frontendHosts -}}
+    {{- fail
+        (printf "public.intake[%d] %q is also a UI hostname. An ingest-only hostname serves no UI, so remove it from public.hostname/public.aliases (or gateway.hostnames/ingress.hostnames), or from public.intake." $index $host) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* MailDev hostname conflicts and overlap guard. */ -}}
 {{- $maildevCfg := $values.maildev | default dict -}}
 {{- if $maildevCfg.hostname -}}
   {{- if and $values.ingress.enabled $values.ingress.maildevHostname (ne $maildevCfg.hostname $values.ingress.maildevHostname) -}}
@@ -149,6 +176,10 @@ and a Gateway is invalid when two listeners have one port and hostname. */ -}}
   {{- if and $values.gateway.enabled $values.gateway.maildevHostname (ne $maildevCfg.hostname $values.gateway.maildevHostname) -}}
     {{- fail "Set the MailDev hostname under maildev.hostname or gateway.maildevHostname, not both." -}}
   {{- end -}}
+{{- end -}}
+{{- $maildevHost := lower (include "logfire.maildev_hostname" . | trim) -}}
+{{- if and $intakeHosts $values.dev.deployMaildev $routedByK8s $maildevHost (or (has $maildevHost $frontendHosts) (has $maildevHost $intakeHosts)) -}}
+  {{- fail (printf "MailDev hostname %q is also a UI or ingest-only hostname. Use a hostname of its own." $maildevHost) -}}
 {{- end -}}
 
 {{- if not $values.dev.deployPostgres -}}

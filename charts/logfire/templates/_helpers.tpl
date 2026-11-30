@@ -412,11 +412,11 @@ or `ingress.maildevHostname` for the enabled exposure resource.
 
 {{/*
 The hostnames of the listeners that the Gateway created by the chart has, as {"hosts": [...]}: the UI hostnames,
-then the maildev hostname with `dev.deployMaildev`, unless another hostname is the same, because two listeners
-with one port and hostname conflict. The listener of the hostname at index `i` is named `<base>`, `<base>-<i>`.
+the ingest-only hostnames, then the maildev hostname with `dev.deployMaildev`, unless another hostname is the
+same, because two listeners with one port and hostname conflict. The listener of the hostname at index `i` is named `<base>`, `<base>-<i>`.
 */}}
 {{- define "logfire.gateway_listener_hostnames" -}}
-{{- $hosts := (include "logfire.effective_hostnames" . | fromJson).hosts -}}
+{{- $hosts := concat (include "logfire.effective_hostnames" . | fromJson).hosts (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $maildev := include "logfire.maildev_hostname" . | trim -}}
 {{- if and .Values.dev.deployMaildev $maildev (not (has $maildev $hosts)) -}}
   {{- $hosts = append $hosts $maildev -}}
@@ -431,7 +431,8 @@ The parentRefs of an HTTPRoute, as YAML list items.
 - `gateway.create: true` and a sectionName: the chart creates one listener per hostname, `<base>`, `<base>-1`, ...,
   where the base is `https` or `http`, or each `gateway.listeners[].name`. A sectionName that is a base gets a
   parentRef to the listener of each hostname of the route. The name of one listener, such as `<base>-1`, is used
-  as given. Any other name fails.
+  as given, unless `public.intake` is set, because the route of the ingest-only hostnames could not attach to
+  the listener of a UI hostname. Any other name fails.
 Input: dict "ctx" <root> "hosts" <the hostnames of the route>.
 */}}
 {{- define "logfire.gateway_parent_refs" -}}
@@ -459,6 +460,8 @@ Input: dict "ctx" <root> "hosts" <the hostnames of the route>.
       {{- end -}}
       {{- $sections = append $sections (ternary $gateway.sectionName (printf "%s-%d" $gateway.sectionName $index) (eq $index 0)) -}}
     {{- end -}}
+  {{- else if and (has $gateway.sectionName $names) (include "logfire.intake_hostnames" .ctx | fromJson).hosts -}}
+    {{- fail (printf "gateway.sectionName %q names one listener, but with public.intake the UI route and the ingest-only route attach to different listeners. Use one of: %s, or leave it empty." $gateway.sectionName (join ", " $bases)) -}}
   {{- else if not (has $gateway.sectionName $names) -}}
     {{- fail (printf "gateway.sectionName %q is not a listener of the Gateway that the chart creates. Use one of: %s, or leave it empty." $gateway.sectionName (join ", " $bases)) -}}
   {{- end -}}
@@ -474,9 +477,58 @@ Input: dict "ctx" <root> "hosts" <the hostnames of the route>.
 {{- end }}
 {{- end -}}
 
+{{/* The paths that an ingest-only hostname serves: the ones that `logfire-service` sends to the ingest
+backend, the intake OAuth metadata, the SDK's token check and the health check. Space separated. */}}
+{{- define "logfire.intake_paths" -}}
+/v1/traces /v1/metrics /v1/logs /v1/firehose/logs /v1development/profiles /.well-known/oauth-protected-resource/v1 /v1/info /health
+{{- end -}}
+
+{{/* The ingest-only hostnames, as {"hosts": [...]}, empty when `public` or `public.intake` is null. */}}
+{{- define "logfire.intake_hostnames" -}}
+{{- dict "hosts" ((.Values.public | default dict).intake | default list) | toJson -}}
+{{- end -}}
+
+{{/* Every hostname that serves the UI, lowercase and deduplicated, as {"hosts": [...]}. */}}
+{{- define "logfire.frontend_hostnames" -}}
+{{- $hosts := list -}}
+{{- range (include "logfire.effective_hostnames" . | fromJson).hosts -}}
+  {{- $h := lower (toString .) -}}
+  {{- if not (has $h $hosts) -}}
+    {{- $hosts = append $hosts $h -}}
+  {{- end -}}
+{{- end -}}
+{{- if .Values.ingress.enabled -}}
+  {{- range (include "logfire.ingress_hostnames" . | fromJson).hosts -}}
+    {{- $h := lower (toString .) -}}
+    {{- if not (has $h $hosts) -}}
+      {{- $hosts = append $hosts $h -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- dict "hosts" $hosts | toJson -}}
+{{- end -}}
+
+{{/* Where SDKs and browsers send telemetry: the first ingest-only hostname, else the Logfire URL. */}}
+{{- define "logfire.intake_base_url" -}}
+{{- with (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{ include "logfire.effective_tls" $ | eq "true" | ternary "https" "http" }}://{{ first . }}
+{{- else -}}
+{{ include "logfire.url" . | trim }}
+{{- end -}}
+{{- end -}}
+
+{{/* A regex for HAProxy that matches any hostname in the list. Input: a list of hostnames. */}}
+{{- define "logfire.host_regex" -}}
+{{- $quoted := list -}}
+{{- range . -}}
+  {{- $quoted = append $quoted (regexQuoteMeta (lower (toString .))) -}}
+{{- end -}}
+({{ join "|" $quoted }})
+{{- end -}}
+
 {{/* Public OTLP intake resource URL (RFC 8707 audience). */}}
 {{- define "logfire.intakeOauthResourceUrl" -}}
-{{- .Values.intakeOauth.resourceUrl | default (printf "%s/v1" (include "logfire.url" . | trim)) -}}
+{{- .Values.intakeOauth.resourceUrl | default (printf "%s/v1" (include "logfire.intake_base_url" . | trim)) -}}
 {{- end -}}
 
 {{/* Public AI gateway resource URL (RFC 8707 audience). */}}

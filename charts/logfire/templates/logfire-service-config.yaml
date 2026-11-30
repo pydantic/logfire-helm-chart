@@ -8,6 +8,7 @@
 {{- $aiGatewayProxyTimeout := get $aiGatewayValues "proxyTimeout" | default "600s" -}}
 {{- $remoteMcpValues := index .Values "logfire-remote-mcp" | default dict -}}
 {{- $remoteMcpEnabled := dig "enabled" true $remoteMcpValues -}}
+{{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -64,6 +65,16 @@ stringData:
       # Always derive X-Forwarded-Host from the request Host so clients cannot spoof it.
       http-request set-header X-Forwarded-Host %[req.hdr(Host)]
       http-request set-header X-Real-IP %[src]
+      {{- if $intakeHosts }}
+      http-request set-var-fmt(txn.host) "%[req.hdr(Host),lower]"
+
+      # Intake guard. A request for an ingest-only hostname gets 404 unless its raw path is exactly an
+      # intake path, because ingress controllers differ in how they match and normalize paths. The host
+      # is compared without case, a trailing dot, or a port.
+      acl intake_request var(txn.host) -m reg ^{{ include "logfire.host_regex" $intakeHosts }}\.?(:.*)?$
+      acl intake_path path -m str {{ include "logfire.intake_paths" . }}
+      http-request return status 404 content-type text/plain hdr Cache-Control no-store string "Not Found: this host serves only telemetry intake.\n" if intake_request !intake_path
+      {{- end }}
 
       # Backend paths.
       acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
