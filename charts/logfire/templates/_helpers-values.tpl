@@ -30,8 +30,9 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- define "logfire.postgres.dsn" -}}
 {{- $pg := .Values.postgres | default dict -}}
 {{- $def := include "logfire.postgres.defaultDsn" . -}}
-{{- $new := get $pg "dsn" | default "" | toString -}}
-{{- if ne $new $def -}}
+{{- $hasNew := and (hasKey $pg "dsn") (not (kindIs "invalid" (index $pg "dsn"))) -}}
+{{- $new := ternary (index $pg "dsn" | toString) $def $hasNew -}}
+{{- if and $hasNew (ne $new $def) -}}
 {{- $new -}}
 {{- else if not (kindIs "invalid" .Values.postgresDsn) -}}
 {{- .Values.postgresDsn | toString -}}
@@ -43,8 +44,9 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- define "logfire.postgres.ffDsn" -}}
 {{- $pg := .Values.postgres | default dict -}}
 {{- $def := include "logfire.postgres.defaultFFDsn" . -}}
-{{- $new := get $pg "ffDsn" | default "" | toString -}}
-{{- if ne $new $def -}}
+{{- $hasNew := and (hasKey $pg "ffDsn") (not (kindIs "invalid" (index $pg "ffDsn"))) -}}
+{{- $new := ternary (index $pg "ffDsn" | toString) $def $hasNew -}}
+{{- if and $hasNew (ne $new $def) -}}
 {{- $new -}}
 {{- else if not (kindIs "invalid" .Values.postgresFFDsn) -}}
 {{- .Values.postgresFFDsn | toString -}}
@@ -113,8 +115,9 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- define "logfire.redis.dsn" -}}
 {{- $r := .Values.redis | default dict -}}
 {{- $def := include "logfire.redis.defaultDsn" . -}}
-{{- $new := get $r "dsn" | default "" | toString -}}
-{{- if ne $new $def -}}
+{{- $hasNew := and (hasKey $r "dsn") (not (kindIs "invalid" (index $r "dsn"))) -}}
+{{- $new := ternary (index $r "dsn" | toString) $def $hasNew -}}
+{{- if and $hasNew (ne $new $def) -}}
 {{- $new -}}
 {{- else if not (kindIs "invalid" .Values.redisDsn) -}}
 {{- .Values.redisDsn | toString -}}
@@ -158,8 +161,9 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- define "logfire.admin.email" -}}
 {{- $admin := .Values.admin | default dict -}}
 {{- $def := include "logfire.admin.defaultEmail" . -}}
-{{- $new := get $admin "email" | default "" | toString -}}
-{{- if ne $new $def -}}
+{{- $hasNew := and (hasKey $admin "email") (not (kindIs "invalid" (index $admin "email"))) -}}
+{{- $new := ternary (index $admin "email" | toString) $def $hasNew -}}
+{{- if and $hasNew (ne $new $def) -}}
 {{- $new -}}
 {{- else if not (kindIs "invalid" .Values.adminEmail) -}}
 {{- .Values.adminEmail | toString -}}
@@ -238,9 +242,10 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $gw := .Values.aiGateway | default dict -}}
 {{- $legacy := index .Values "logfire-ai-gateway" | default dict -}}
 {{- $def := include "logfire.aiGateway.defaultProxyTimeout" . -}}
-{{- $new := get $gw "proxyTimeout" | default $def | toString -}}
+{{- $hasNew := and (hasKey $gw "proxyTimeout") (not (kindIs "invalid" (index $gw "proxyTimeout"))) -}}
+{{- $new := ternary (index $gw "proxyTimeout" | toString) $def $hasNew -}}
 {{- $old := index $legacy "proxyTimeout" -}}
-{{- if ne $new $def -}}
+{{- if and $hasNew (ne $new $def) -}}
 {{- $new -}}
 {{- else if not (kindIs "invalid" $old) -}}
 {{- $old | toString -}}
@@ -375,7 +380,7 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $defaults := include "logfire.telemetry.collectorDefaults" . | fromJson -}}
 {{- $new := get $t "collector" | default dict | deepCopy -}}
 {{- $old := .Values.otel_collector | default dict | deepCopy -}}
-{{- $merged := deepCopy $new -}}
+{{- $merged := mergeOverwrite (deepCopy $defaults) (deepCopy $new) -}}
 {{- $usedLegacy := false -}}
 {{- range $k, $oldVal := $old -}}
   {{- $defVal := index $defaults $k -}}
@@ -385,8 +390,9 @@ non-default 0.16 value for the same setting fails clearly at render.
     {{- $newIsDefault := or (not (hasKey $new $k)) (and (hasKey $defaults $k) (eq (toJson $newVal) (toJson $defVal))) -}}
     {{- if $newIsDefault -}}
       {{- $usedLegacy = true -}}
-      {{- if and (kindIs "map" $oldVal) (kindIs "map" $newVal) -}}
-        {{- $_ := set $merged $k (mergeOverwrite (deepCopy $newVal) (deepCopy $oldVal)) -}}
+      {{- $baseVal := index $merged $k -}}
+      {{- if and (kindIs "map" $oldVal) (kindIs "map" $baseVal) -}}
+        {{- $_ := set $merged $k (mergeOverwrite (deepCopy $baseVal) (deepCopy $oldVal)) -}}
       {{- else -}}
         {{- $_ := set $merged $k $oldVal -}}
       {{- end -}}
@@ -459,14 +465,16 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $pg := $values.postgres | default dict -}}
 {{- $pgDefDsn := include "logfire.postgres.defaultDsn" . -}}
 {{- $pgDefFF := include "logfire.postgres.defaultFFDsn" . -}}
-{{- $pgNewDsn := get $pg "dsn" | default "" | toString -}}
-{{- $pgNewFF := get $pg "ffDsn" | default "" | toString -}}
+{{- $pgHasNewDsn := and (hasKey $pg "dsn") (not (kindIs "invalid" (index $pg "dsn"))) -}}
+{{- $pgHasNewFF := and (hasKey $pg "ffDsn") (not (kindIs "invalid" (index $pg "ffDsn"))) -}}
+{{- $pgNewDsn := ternary (index $pg "dsn" | toString) $pgDefDsn $pgHasNewDsn -}}
+{{- $pgNewFF := ternary (index $pg "ffDsn" | toString) $pgDefFF $pgHasNewFF -}}
 {{- $pgNewSess := get $pg "sessionDsn" | default "" | toString -}}
 {{- $pgNewFFSess := get $pg "ffSessionDsn" | default "" | toString -}}
-{{- if and (not (kindIs "invalid" $values.postgresDsn)) (ne ($values.postgresDsn | toString) $pgDefDsn) (ne $pgNewDsn $pgDefDsn) (ne ($values.postgresDsn | toString) $pgNewDsn) -}}
+{{- if and $pgHasNewDsn (not (kindIs "invalid" $values.postgresDsn)) (ne ($values.postgresDsn | toString) $pgDefDsn) (ne $pgNewDsn $pgDefDsn) (ne ($values.postgresDsn | toString) $pgNewDsn) -}}
   {{- fail "Set postgres.dsn or legacy postgresDsn, not both." -}}
 {{- end -}}
-{{- if and (not (kindIs "invalid" $values.postgresFFDsn)) (ne ($values.postgresFFDsn | toString) $pgDefFF) (ne $pgNewFF $pgDefFF) (ne ($values.postgresFFDsn | toString) $pgNewFF) -}}
+{{- if and $pgHasNewFF (not (kindIs "invalid" $values.postgresFFDsn)) (ne ($values.postgresFFDsn | toString) $pgDefFF) (ne $pgNewFF $pgDefFF) (ne ($values.postgresFFDsn | toString) $pgNewFF) -}}
   {{- fail "Set postgres.ffDsn or legacy postgresFFDsn, not both." -}}
 {{- end -}}
 {{- if and (not (kindIs "invalid" $values.postgresSessionDsn)) (ne ($values.postgresSessionDsn | toString) "") (ne $pgNewSess "") (ne ($values.postgresSessionDsn | toString) $pgNewSess) -}}
@@ -486,8 +494,9 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- /* Redis conflicts */ -}}
 {{- $r := $values.redis | default dict -}}
 {{- $rDefDsn := include "logfire.redis.defaultDsn" . -}}
-{{- $rNewDsn := get $r "dsn" | default "" | toString -}}
-{{- if and (not (kindIs "invalid" $values.redisDsn)) (ne ($values.redisDsn | toString) $rDefDsn) (ne $rNewDsn $rDefDsn) (ne ($values.redisDsn | toString) $rNewDsn) -}}
+{{- $rHasNewDsn := and (hasKey $r "dsn") (not (kindIs "invalid" (index $r "dsn"))) -}}
+{{- $rNewDsn := ternary (index $r "dsn" | toString) $rDefDsn $rHasNewDsn -}}
+{{- if and $rHasNewDsn (not (kindIs "invalid" $values.redisDsn)) (ne ($values.redisDsn | toString) $rDefDsn) (ne $rNewDsn $rDefDsn) (ne ($values.redisDsn | toString) $rNewDsn) -}}
   {{- fail "Set redis.dsn or legacy redisDsn, not both." -}}
 {{- end -}}
 {{- $rSecNew := get $r "existingSecret" | default dict -}}
@@ -511,8 +520,9 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- /* Admin conflicts */ -}}
 {{- $admin := $values.admin | default dict -}}
 {{- $adminDefEmail := include "logfire.admin.defaultEmail" . -}}
-{{- $adminNewEmail := get $admin "email" | default "" | toString -}}
-{{- if and (not (kindIs "invalid" $values.adminEmail)) (ne ($values.adminEmail | toString) $adminDefEmail) (ne $adminNewEmail $adminDefEmail) (ne ($values.adminEmail | toString) $adminNewEmail) -}}
+{{- $adminHasNewEmail := and (hasKey $admin "email") (not (kindIs "invalid" (index $admin "email"))) -}}
+{{- $adminNewEmail := ternary (index $admin "email" | toString) $adminDefEmail $adminHasNewEmail -}}
+{{- if and $adminHasNewEmail (not (kindIs "invalid" $values.adminEmail)) (ne ($values.adminEmail | toString) $adminDefEmail) (ne $adminNewEmail $adminDefEmail) (ne ($values.adminEmail | toString) $adminNewEmail) -}}
   {{- fail "Set admin.email or legacy adminEmail, not both." -}}
 {{- end -}}
 {{- $adminSecNew := get $admin "existingSecret" | default dict -}}
@@ -545,9 +555,10 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $gw := $values.aiGateway | default dict -}}
 {{- $gwLegacy := index $values "logfire-ai-gateway" | default dict -}}
 {{- $gwDefTimeout := include "logfire.aiGateway.defaultProxyTimeout" . -}}
-{{- $gwNewTimeout := get $gw "proxyTimeout" | default $gwDefTimeout | toString -}}
+{{- $gwHasNewTimeout := and (hasKey $gw "proxyTimeout") (not (kindIs "invalid" (index $gw "proxyTimeout"))) -}}
+{{- $gwNewTimeout := ternary (index $gw "proxyTimeout" | toString) $gwDefTimeout $gwHasNewTimeout -}}
 {{- $gwOldTimeout := index $gwLegacy "proxyTimeout" -}}
-{{- if and (not (kindIs "invalid" $gwOldTimeout)) (ne ($gwOldTimeout | toString) $gwDefTimeout) (ne $gwNewTimeout $gwDefTimeout) (ne ($gwOldTimeout | toString) $gwNewTimeout) -}}
+{{- if and $gwHasNewTimeout (not (kindIs "invalid" $gwOldTimeout)) (ne ($gwOldTimeout | toString) $gwDefTimeout) (ne $gwNewTimeout $gwDefTimeout) (ne ($gwOldTimeout | toString) $gwNewTimeout) -}}
   {{- fail "Set aiGateway.proxyTimeout or legacy logfire-ai-gateway.proxyTimeout, not both." -}}
 {{- end -}}
 {{- $gwOauthNew := get $gw "oauth" | default dict -}}

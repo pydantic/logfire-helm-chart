@@ -599,3 +599,48 @@ tests:
           pattern: '`fusionfireForceConsoleLogging` -> use `fusionfire\.forceConsoleLogging`'
       - matchRegexRaw:
           pattern: '`smtp\.use_tls` -> use `smtp\.useTls`'
+
+  - it: supports --reuse-values upgrades when new 0.16 top-level blocks are absent
+    set:
+      postgres: null
+      redis: null
+      admin: null
+      aiGateway: null
+      mcp: null
+      telemetry: null
+      fusionfire: null
+      postgresDsn: postgresql://legacy:pw@pg/crud
+      postgresFFDsn: postgresql://legacy:pw@pg/ff
+      redisDsn: rediss://legacy.redis:6379
+      adminEmail: legacy@acme.com
+      logfire-ai-gateway:
+        enabled: true
+        proxyTimeout: 450s
+      logfire-remote-mcp:
+        enabled: true
+      otel_collector:
+        selfMetricsPort: 8888
+      fusionfireForceConsoleLogging: false
+    templates:
+      - templates/logfire-validate-config.yaml
+      - templates/logfire-backend.yaml
+      - templates/logfire-otel-collector-cfg.yaml
+      - templates/logfire-service-config.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_BASE_URL
+            value: http://logfire-ai-gateway:8788
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: 'timeout server 450s'
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'endpoint: http://logfire-ff-ingest:8012'
+        template: templates/logfire-otel-collector-cfg.yaml
