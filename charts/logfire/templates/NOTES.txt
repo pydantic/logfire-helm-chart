@@ -43,3 +43,11 @@ fails TLS verification. See the In-cluster HTTPS docs.
 {{- end }}
 
 For more information and documentation, visit: https://logfire.pydantic.dev/docs/
+{{- $deprecated := (include "logfire.deprecatedKeys" . | fromJson).items }}
+{{- if $deprecated }}
+
+DEPRECATION WARNINGS (deprecated in 0.16.0, scheduled for removal in 0.17.0):
+{{- range $deprecated }}
+  - {{ . }}
+{{- end }}
+{{- end }}

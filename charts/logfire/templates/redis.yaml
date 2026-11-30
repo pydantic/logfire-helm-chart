@@ -1,6 +1,7 @@
 {{- $serviceName := "logfire-redis" }}
 {{- $redisValues := include "logfire.redis.bundledValues" . | fromJson }}
-{{- $redisValuesMap := mergeOverwrite (dict) .Values (dict $serviceName $redisValues) }}
+{{- $redisValuesMap := merge (dict) .Values }}
+{{- $_ := set $redisValuesMap $serviceName $redisValues }}
 {{- $redisCtx := dict "Values" $redisValuesMap "Chart" .Chart "Release" .Release "Capabilities" .Capabilities }}
 {{- if $redisValues.enabled }}
 {{- $persistence := get $redisValues "persistence" | default dict }}

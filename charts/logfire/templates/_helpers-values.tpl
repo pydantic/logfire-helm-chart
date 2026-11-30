@@ -617,3 +617,153 @@ non-default 0.16 value for the same setting fails clearly at render.
   {{- fail "Set smtp.validateCerts or legacy smtp.validate_certs, not both." -}}
 {{- end -}}
 {{- end -}}
+
+{{/* ==================== Deprecation notices (NOTES.txt) ==================== */}}
+
+{{- define "logfire.deprecatedKeys" -}}
+{{- $v := .Values -}}
+{{- $items := list -}}
+
+{{- /* Public hostnames & exposure (deprecated in 0.16.0) */ -}}
+{{- $pub := $v.public | default dict -}}
+{{- $pubTls := index $pub "tls" -}}
+{{- $ing := $v.ingress | default dict -}}
+{{- $gwExp := $v.gateway | default dict -}}
+{{- $ingHosts := get $ing "hostnames" | default list -}}
+{{- if and (not (empty $ingHosts)) (not (and (eq (len $ingHosts) 1) (eq (index $ingHosts 0) "logfire.example.com"))) -}}
+  {{- $items = append $items "`ingress.hostnames` -> use `public.hostname` and `public.aliases`" -}}
+{{- end -}}
+{{- if not (empty (get $gwExp "hostnames" | default list)) -}}
+  {{- $items = append $items "`gateway.hostnames` -> use `public.hostname` and `public.aliases`" -}}
+{{- end -}}
+{{- if and (kindIs "invalid" $pubTls) (not (kindIs "invalid" (index $ing "tls"))) -}}
+  {{- $items = append $items "`ingress.tls` (without `public.tls`) -> set `public.tls` for the public URL scheme" -}}
+{{- end -}}
+{{- if and (kindIs "invalid" $pubTls) (not (kindIs "invalid" (index $gwExp "tls"))) -}}
+  {{- $items = append $items "`gateway.tls` (without `public.tls`) -> set `public.tls` for the public URL scheme" -}}
+{{- end -}}
+{{- if get $ing "maildevHostname" -}}
+  {{- $items = append $items "`ingress.maildevHostname` -> use `maildev.hostname`" -}}
+{{- end -}}
+{{- if get $gwExp "maildevHostname" -}}
+  {{- $items = append $items "`gateway.maildevHostname` -> use `maildev.hostname`" -}}
+{{- end -}}
+
+{{- /* Postgres */ -}}
+{{- if not (kindIs "invalid" $v.postgresDsn) -}}
+  {{- $items = append $items "`postgresDsn` -> use `postgres.dsn`" -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $v.postgresFFDsn) -}}
+  {{- $items = append $items "`postgresFFDsn` -> use `postgres.ffDsn`" -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $v.postgresSessionDsn)) (ne ($v.postgresSessionDsn | toString) "") -}}
+  {{- $items = append $items "`postgresSessionDsn` -> use `postgres.sessionDsn`" -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $v.postgresFFSessionDsn)) (ne ($v.postgresFFSessionDsn | toString) "") -}}
+  {{- $items = append $items "`postgresFFSessionDsn` -> use `postgres.ffSessionDsn`" -}}
+{{- end -}}
+{{- $pgSecOld := $v.postgresSecret | default dict -}}
+{{- if or (get $pgSecOld "enabled") (get $pgSecOld "name") (not (empty (get $pgSecOld "annotations"))) (get $pgSecOld "sessionDsn") (get $pgSecOld "ffSessionDsn") -}}
+  {{- $items = append $items "`postgresSecret` -> use `postgres.existingSecret`" -}}
+{{- end -}}
+
+{{- /* Redis */ -}}
+{{- if not (kindIs "invalid" $v.redisDsn) -}}
+  {{- $items = append $items "`redisDsn` -> use `redis.dsn`" -}}
+{{- end -}}
+{{- $tokOld := $v.tokenRedis | default dict -}}
+{{- if or (get $tokOld "dsn") (get $tokOld "prefix") -}}
+  {{- $items = append $items "`tokenRedis` -> use `redis.token`" -}}
+{{- end -}}
+{{- $useOld := $v.usageRedis | default dict -}}
+{{- if or (get $useOld "dsn") (get $useOld "prefix") -}}
+  {{- $items = append $items "`usageRedis` -> use `redis.usage`" -}}
+{{- end -}}
+{{- $rSecOld := $v.redisSecret | default dict -}}
+{{- if or (get $rSecOld "enabled") (get $rSecOld "name") (not (empty (get $rSecOld "annotations"))) -}}
+  {{- $items = append $items "`redisSecret` -> use `redis.existingSecret`" -}}
+{{- end -}}
+{{- if not (empty (index $v "logfire-redis" | default dict)) -}}
+  {{- $items = append $items "`logfire-redis` -> use `redis.bundled`" -}}
+{{- end -}}
+
+{{- /* Admin */ -}}
+{{- if not (kindIs "invalid" $v.adminEmail) -}}
+  {{- $items = append $items "`adminEmail` -> use `admin.email`" -}}
+{{- end -}}
+{{- $adminSecOld := $v.adminSecret | default dict -}}
+{{- if or (get $adminSecOld "enabled") (get $adminSecOld "name") (not (empty (get $adminSecOld "annotations"))) -}}
+  {{- $items = append $items "`adminSecret` -> use `admin.existingSecret`" -}}
+{{- end -}}
+{{- if not (empty ($v.adminApiKeys | default list)) -}}
+  {{- $items = append $items "`adminApiKeys` -> use `admin.apiKeys`" -}}
+{{- end -}}
+
+{{- /* Auth */ -}}
+{{- if not (kindIs "invalid" $v.allowOrganizationCreation) -}}
+  {{- $items = append $items "`allowOrganizationCreation` -> use `auth.allowOrganizationCreation`" -}}
+{{- end -}}
+{{- if not (empty ($v.groupOrganizationMapping | default list)) -}}
+  {{- $items = append $items "`groupOrganizationMapping` -> use `auth.groupOrganizationMapping`" -}}
+{{- end -}}
+
+{{- /* AI Gateway & Remote MCP */ -}}
+{{- $gwLegacy := index $v "logfire-ai-gateway" | default dict -}}
+{{- if not (kindIs "invalid" (index $gwLegacy "enabled")) -}}
+  {{- $items = append $items "`logfire-ai-gateway.enabled` -> use `aiGateway.enabled`" -}}
+{{- end -}}
+{{- if not (kindIs "invalid" (index $gwLegacy "proxyTimeout")) -}}
+  {{- $items = append $items "`logfire-ai-gateway.proxyTimeout` -> use `aiGateway.proxyTimeout`" -}}
+{{- end -}}
+{{- $gwOauthOld := $v.aiGatewayOauth | default dict -}}
+{{- if or (get $gwOauthOld "resourceUrl") (get $gwOauthOld "issuer") -}}
+  {{- $items = append $items "`aiGatewayOauth` -> use `aiGateway.oauth`" -}}
+{{- end -}}
+{{- $gwSecOld := $v.existingGatewaySecret | default dict -}}
+{{- if or (get $gwSecOld "enabled") (get $gwSecOld "name") (not (empty (get $gwSecOld "annotations"))) -}}
+  {{- $items = append $items "`existingGatewaySecret` -> use `aiGateway.existingSecret`" -}}
+{{- end -}}
+{{- $mcpLegacy := index $v "logfire-remote-mcp" | default dict -}}
+{{- if not (kindIs "invalid" (index $mcpLegacy "enabled")) -}}
+  {{- $items = append $items "`logfire-remote-mcp.enabled` -> use `mcp.enabled`" -}}
+{{- end -}}
+
+{{- /* Telemetry */ -}}
+{{- if not (empty ((get $v "otelResourceAttributes") | default dict)) -}}
+  {{- $items = append $items "`otelResourceAttributes` -> use `telemetry.resourceAttributes`" -}}
+{{- end -}}
+{{- if not (kindIs "invalid" $v.otelTraceSampleRatio) -}}
+  {{- $items = append $items "`otelTraceSampleRatio` -> use `telemetry.traceSampleRatio`" -}}
+{{- end -}}
+{{- $colDefaults := include "logfire.telemetry.collectorDefaults" . | fromJson -}}
+{{- $colOld := $v.otel_collector | default dict -}}
+{{- $colDeprecated := false -}}
+{{- range $k, $oldVal := $colOld -}}
+  {{- $defVal := index $colDefaults $k -}}
+  {{- if not (and (hasKey $colDefaults $k) (eq (toJson $oldVal) (toJson $defVal))) -}}
+    {{- $colDeprecated = true -}}
+  {{- end -}}
+{{- end -}}
+{{- if $colDeprecated -}}
+  {{- $items = append $items "`otel_collector` -> use `telemetry.collector`" -}}
+{{- end -}}
+
+{{- /* Fusionfire */ -}}
+{{- if not (kindIs "invalid" $v.fusionfireForceConsoleLogging) -}}
+  {{- $items = append $items "`fusionfireForceConsoleLogging` -> use `fusionfire.forceConsoleLogging`" -}}
+{{- end -}}
+{{- if not (empty ($v.fusionfireMaterializedViews | default dict)) -}}
+  {{- $items = append $items "`fusionfireMaterializedViews` -> use `fusionfire.materializedViews`" -}}
+{{- end -}}
+
+{{- /* SMTP */ -}}
+{{- $smtp := $v.smtp | default dict -}}
+{{- if not (kindIs "invalid" (index $smtp "use_tls")) -}}
+  {{- $items = append $items "`smtp.use_tls` -> use `smtp.useTls`" -}}
+{{- end -}}
+{{- if not (kindIs "invalid" (index $smtp "validate_certs")) -}}
+  {{- $items = append $items "`smtp.validate_certs` -> use `smtp.validateCerts`" -}}
+{{- end -}}
+
+{{- dict "items" $items | toJson -}}
+{{- end -}}
