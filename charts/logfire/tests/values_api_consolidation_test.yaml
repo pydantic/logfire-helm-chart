@@ -376,6 +376,7 @@ tests:
             enabled: true
             port: 9091
     templates:
+      - templates/logfire-validate-config.yaml
       - templates/logfire-otel-collector.yaml
       - templates/logfire-otel-collector-cfg.yaml
       - templates/logfire-worker.yaml
@@ -644,3 +645,124 @@ tests:
           path: data["otel-collector-config.yaml"]
           pattern: 'endpoint: http://logfire-ff-ingest:8012'
         template: templates/logfire-otel-collector-cfg.yaml
+
+  # ==================== Independent review regression tests ====================
+  - it: lets redis.bundled settings override carried-over 0.15 logfire-redis defaults
+    set:
+      redis:
+        bundled:
+          image:
+            tag: "7.4"
+          persistence:
+            enabled: true
+            size: 5Gi
+          livenessProbe: null
+      logfire-redis:
+        enabled: true
+        image:
+          repository: redis
+          tag: "7.2"
+          pullPolicy: IfNotPresent
+        persistence:
+          enabled: false
+          existingClaim: ""
+          storageClassName: ""
+          accessModes:
+            - ReadWriteOnce
+          size: 1Gi
+          annotations: {}
+    templates:
+      - templates/redis.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: redis:7.4
+        documentSelector:
+          path: kind
+          value: Deployment
+      - isNull:
+          path: spec.template.spec.containers[0].livenessProbe
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.resources.requests.storage
+          value: 5Gi
+        documentSelector:
+          path: kind
+          value: PersistentVolumeClaim
+
+  - it: rejects conflicting redis.bundled and legacy logfire-redis settings
+    set:
+      redis:
+        bundled:
+          image:
+            tag: "7.4"
+      logfire-redis:
+        image:
+          tag: "7.0"
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'Set redis\.bundled\.image or legacy logfire-redis\.image, not both'
+
+  - it: defaults bundled redis enabled to true when redis block is absent and legacy logfire-redis omits enabled
+    set:
+      redis: null
+      redisDsn: redis://logfire-redis:6379
+      logfire-redis:
+        resources:
+          cpu: "100m"
+          memory: "128Mi"
+    templates:
+      - templates/redis.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: "100m"
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: respects null-deleted nested blocks under telemetry.collector without resurrecting defaults
+    set:
+      telemetry:
+        collector:
+          exporter:
+            sending_queue:
+              batch: null
+          prometheus:
+            enabled: true
+            max_streams: 1000000
+            resource_to_telemetry_conversion: null
+    templates:
+      - templates/logfire-otel-collector-cfg.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'flush_timeout:'
+      - notMatchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'resource_to_telemetry_conversion:'
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'max_streams: 1000000\b'
+
+  - it: emits zero deprecation warnings for values.dev.yaml and values.prod.yaml
+    values:
+      - ../values.dev.yaml
+    templates:
+      - templates/NOTES.txt
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'DEPRECATION WARNINGS'
+
+  - it: emits zero deprecation warnings for values.prod.yaml
+    values:
+      - ../values.prod.yaml
+    templates:
+      - templates/NOTES.txt
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'DEPRECATION WARNINGS'

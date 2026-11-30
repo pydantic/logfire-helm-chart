@@ -1418,8 +1418,8 @@ leaves the value unset, so every read here tolerates a missing key.
 {{- end -}}
 {{- printf "checksum/logfire-redis-dsns: %s" (join "|" $parts | b64enc | sha256sum) -}}
 {{- else if not (get $redisSecret "annotations") -}}
-{{- /* Without a name there is no Secret to checksum. Stay silent so logfire.validate.redis
-       reports the missing redisSecret.name. */ -}}
+{{- /* Without a name there is no Secret to checksum. Stay silent so validation
+       reports the missing redis.existingSecret.name / redisSecret.name. */ -}}
 {{- with include "logfire.redisSecretName" $ctx | trim -}}
 {{- $name := . -}}
 {{- range $key := $keys -}}

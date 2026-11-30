@@ -85,8 +85,8 @@ spec:
       name: otlp-http
     {{- if include "isPrometheusExporterEnabled" . | eq "true" }}
     - protocol: TCP
-      port: {{ get $promValues "port" | default 9090 }}
-      targetPort: {{ get $promValues "port" | default 9090 }}
+      port: {{ get $promValues "port" | default 9090 | int }}
+      targetPort: {{ get $promValues "port" | default 9090 | int }}
       name: prometheus-http
     {{- end }}
 ---
@@ -169,12 +169,12 @@ spec:
           ports:
             - containerPort: 4317
             - containerPort: 4318
-            - containerPort: {{ get $otelCollector "selfMetricsPort" | default 8888 }}
+            - containerPort: {{ get $otelCollector "selfMetricsPort" | default 8888 | int }}
               name: self-metrics
             - containerPort: 13133
               name: health
             {{- if include "isPrometheusExporterEnabled" . | eq "true" }}
-            - containerPort: {{ get $promValues "port" | default 9090 }}
+            - containerPort: {{ get $promValues "port" | default 9090 | int }}
             {{- end }}
           {{- $otelSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "otel_collector" "serviceName" "logfire-otel-collector" "readOnlyRootFilesystem" true) | fromJson }}
           {{- include "logfire.securityContext" $otelSecurityContext | nindent 10 }}

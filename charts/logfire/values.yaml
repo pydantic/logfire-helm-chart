@@ -1988,6 +1988,7 @@ redis:
 
   # -- Bundled single-node Redis instance (intended for development, evaluation, and simple
   # self-contained installs; disable and set `redis.dsn` or `redis.existingSecret` for production).
+  # Keep defaults in sync with `logfire.redis.bundledDefaults` in `templates/_helpers-values.tpl`.
   bundled:
     # -- Deploy Redis as part of this chart.
     enabled: true
@@ -2135,6 +2136,7 @@ telemetry:
   # ingest and bcache workloads.
   traceSampleRatio: 0.05
   # -- OpenTelemetry Collector configuration.
+  # Keep defaults in sync with `logfire.telemetry.collectorDefaults` in `templates/_helpers-values.tpl`.
   collector:
     serviceAccount:
       # -- Annotations for the collector's ServiceAccount, for example a Workload Identity binding.
@@ -2253,6 +2255,7 @@ otelTraceSampleRatio:
 # -- @deprecated Use `telemetry.collector` instead (will be removed in 0.17.0).
 # `image` stays populated with the default collector image in 0.16.x for downstream templates
 # (such as extraObjects) that read `.Values.otel_collector.image`.
+# Keep `image` in sync with `telemetry.collector.image` and `logfire.telemetry.collectorDefaults`.
 otel_collector:
   image:
     repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
@@ -2354,7 +2357,7 @@ devPostgres:
     tag: "17"
     pullPolicy: IfNotPresent
   auth:
-    # -- Password for the `postgres` superuser. Update `postgresDsn` and `postgresFFDsn` when you change it.
+    # -- Password for the `postgres` superuser. Update `postgres.dsn` and `postgres.ffDsn` when you change it.
     # An existing volume keeps the old database password.
     postgresPassword: "postgres"
   initdb:

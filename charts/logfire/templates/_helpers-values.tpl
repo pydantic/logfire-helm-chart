@@ -138,20 +138,84 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- dict "dsn" $dsn "prefix" $prefix | toJson -}}
 {{- end -}}
 
+{{- define "logfire.redis.bundledDefaults" -}}
+{{- dict
+  "enabled" true
+  "image" (dict
+    "repository" "redis"
+    "tag" "7.2"
+    "pullPolicy" "IfNotPresent"
+  )
+  "resources" (dict)
+  "podSecurityContext" (dict)
+  "securityContext" (dict)
+  "livenessProbe" (dict
+    "tcpSocket" (dict "port" "redis")
+    "initialDelaySeconds" 30
+    "periodSeconds" 10
+    "timeoutSeconds" 1
+  )
+  "readinessProbe" (dict
+    "tcpSocket" (dict "port" "redis")
+    "initialDelaySeconds" 5
+    "periodSeconds" 10
+    "timeoutSeconds" 1
+  )
+  "startupProbe" (dict
+    "tcpSocket" (dict "port" "redis")
+    "failureThreshold" 30
+    "periodSeconds" 10
+    "timeoutSeconds" 1
+  )
+  "persistence" (dict
+    "enabled" false
+    "existingClaim" ""
+    "storageClassName" ""
+    "accessModes" (list "ReadWriteOnce")
+    "size" "1Gi"
+    "annotations" (dict)
+  )
+  "nodeSelector" (dict)
+  "affinity" (dict)
+  "tolerations" (list)
+  "topologySpreadConstraints" (list)
+  "podAnnotations" (dict)
+  "pdb" (dict)
+  | toJson -}}
+{{- end -}}
+
 {{- define "logfire.redis.bundledValues" -}}
 {{- $r := .Values.redis | default dict -}}
+{{- $defaults := include "logfire.redis.bundledDefaults" . | fromJson -}}
+{{- $hasNew := and (hasKey .Values "redis") (kindIs "map" .Values.redis) (hasKey .Values.redis "bundled") (kindIs "map" .Values.redis.bundled) -}}
 {{- $bundled := get $r "bundled" | default dict | deepCopy -}}
 {{- $legacy := index .Values "logfire-redis" | default dict | deepCopy -}}
-{{- /* Preserve redis.bundled.enabled: false over a carried-over 0.15 default logfire-redis.enabled: true. */ -}}
-{{- if and (hasKey $bundled "enabled") (not (get $bundled "enabled")) (hasKey $legacy "enabled") (get $legacy "enabled") -}}
-  {{- $_ := unset $legacy "enabled" -}}
+{{- $merged := ternary (deepCopy $bundled) (deepCopy $defaults) $hasNew -}}
+{{- if not (hasKey $merged "enabled") -}}
+  {{- $_ := set $merged "enabled" true -}}
 {{- end -}}
-{{- mergeOverwrite $bundled $legacy | toJson -}}
+{{- range $k, $oldVal := $legacy -}}
+  {{- $defVal := index $defaults $k -}}
+  {{- $oldIsDefault := and (hasKey $defaults $k) (eq (toJson $oldVal) (toJson $defVal)) -}}
+  {{- if not $oldIsDefault -}}
+    {{- $newVal := index $bundled $k -}}
+    {{- $newIsDefault := or (not $hasNew) (not (hasKey $bundled $k)) (and (hasKey $defaults $k) (eq (toJson $newVal) (toJson $defVal))) -}}
+    {{- if $newIsDefault -}}
+      {{- $baseVal := index $merged $k -}}
+      {{- if and (kindIs "map" $oldVal) (kindIs "map" $baseVal) -}}
+        {{- $_ := set $merged $k (mergeOverwrite (deepCopy $baseVal) (deepCopy $oldVal)) -}}
+      {{- else -}}
+        {{- $_ := set $merged $k $oldVal -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $merged | toJson -}}
 {{- end -}}
 
 {{- define "logfire.redis.bundledEnabled" -}}
 {{- $vals := include "logfire.redis.bundledValues" . | fromJson -}}
-{{- if get $vals "enabled" -}}true{{- end -}}
+{{- if dig "enabled" true $vals -}}true{{- end -}}
 {{- end -}}
 
 {{/* ==================== Admin ==================== */}}
@@ -378,16 +442,18 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- define "logfire.telemetry.collector" -}}
 {{- $t := .Values.telemetry | default dict -}}
 {{- $defaults := include "logfire.telemetry.collectorDefaults" . | fromJson -}}
+{{- $hasNew := and (hasKey .Values "telemetry") (kindIs "map" .Values.telemetry) (hasKey .Values.telemetry "collector") (kindIs "map" .Values.telemetry.collector) -}}
 {{- $new := get $t "collector" | default dict | deepCopy -}}
 {{- $old := .Values.otel_collector | default dict | deepCopy -}}
-{{- $merged := mergeOverwrite (deepCopy $defaults) (deepCopy $new) -}}
+{{- /* Start from $new when telemetry.collector is present so Helm null-deletions stay deleted; backfill $defaults only when telemetry.collector is absent (--reuse-values from 0.15). */ -}}
+{{- $merged := ternary (deepCopy $new) (deepCopy $defaults) $hasNew -}}
 {{- $usedLegacy := false -}}
 {{- range $k, $oldVal := $old -}}
   {{- $defVal := index $defaults $k -}}
   {{- $oldIsDefault := and (hasKey $defaults $k) (eq (toJson $oldVal) (toJson $defVal)) -}}
   {{- if not $oldIsDefault -}}
     {{- $newVal := index $new $k -}}
-    {{- $newIsDefault := or (not (hasKey $new $k)) (and (hasKey $defaults $k) (eq (toJson $newVal) (toJson $defVal))) -}}
+    {{- $newIsDefault := or (not $hasNew) (not (hasKey $new $k)) (and (hasKey $defaults $k) (eq (toJson $newVal) (toJson $defVal))) -}}
     {{- if $newIsDefault -}}
       {{- $usedLegacy = true -}}
       {{- $baseVal := index $merged $k -}}
@@ -457,6 +523,11 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- end -}}
 
 {{/* ==================== Conflict validation ==================== */}}
+{{/*
+Note: boolean switches with non-null defaults (`redis.bundled.enabled`, `aiGateway.enabled`,
+`mcp.enabled`, `fusionfire.forceConsoleLogging`, `smtp.useTls`) intentionally omit strict
+conflict errors because `--reuse-values` from 0.15 carries forward their old defaults.
+*/}}
 
 {{- define "logfire.validateValuesConsolidation" -}}
 {{- $values := .Values -}}
@@ -514,6 +585,22 @@ non-default 0.16 value for the same setting fails clearly at render.
   {{- end -}}
   {{- if and (get $newRole "prefix") (get $oldRole "prefix") (ne (get $newRole "prefix") (get $oldRole "prefix")) -}}
     {{- fail (printf "Set redis.%s.prefix or legacy %s.prefix, not both." $role $legacyKey) -}}
+  {{- end -}}
+{{- end -}}
+{{- $rBundledDefaults := include "logfire.redis.bundledDefaults" . | fromJson -}}
+{{- $rBundledNew := get $r "bundled" | default dict -}}
+{{- $rBundledOld := index $values "logfire-redis" | default dict -}}
+{{- range $k, $oldVal := $rBundledOld -}}
+  {{- if ne $k "enabled" -}}
+    {{- $defVal := index $rBundledDefaults $k -}}
+    {{- $oldIsDefault := and (hasKey $rBundledDefaults $k) (eq (toJson $oldVal) (toJson $defVal)) -}}
+    {{- if not $oldIsDefault -}}
+      {{- $newVal := index $rBundledNew $k -}}
+      {{- $newIsDefault := or (not (hasKey $rBundledNew $k)) (and (hasKey $rBundledDefaults $k) (eq (toJson $newVal) (toJson $defVal))) -}}
+      {{- if and (not $newIsDefault) (ne (toJson $oldVal) (toJson $newVal)) -}}
+        {{- fail (printf "Set redis.bundled.%s or legacy logfire-redis.%s, not both." $k $k) -}}
+      {{- end -}}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 
@@ -641,7 +728,7 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $ing := $v.ingress | default dict -}}
 {{- $gwExp := $v.gateway | default dict -}}
 {{- $ingHosts := get $ing "hostnames" | default list -}}
-{{- if and (not (empty $ingHosts)) (not (and (eq (len $ingHosts) 1) (eq (index $ingHosts 0) "logfire.example.com"))) -}}
+{{- if and (not (empty $ingHosts)) (not (and (eq (len $ingHosts) 1) (eq (toString (index $ingHosts 0)) "logfire.example.com"))) -}}
   {{- $items = append $items "`ingress.hostnames` -> use `public.hostname` and `public.aliases`" -}}
 {{- end -}}
 {{- if not (empty (get $gwExp "hostnames" | default list)) -}}

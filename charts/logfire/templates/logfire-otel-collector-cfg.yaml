@@ -200,7 +200,7 @@ data:
       # Streams past the cap are dropped, so raise it for high-cardinality scrapes.
       delta_to_cumulative:
         max_stale: {{ $promValues.max_stale | default "5m" }}
-        max_streams: {{ $promValues.max_streams | default 10000 }}
+        max_streams: {{ $promValues.max_streams | default 10000 | int64 }}
       {{- end }}
       k8s_attributes:
         filter:
