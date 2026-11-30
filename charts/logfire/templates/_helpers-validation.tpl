@@ -289,34 +289,40 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- end -}}
   {{- fail $msg -}}
 {{- end -}}
-{{- $gatewaySecret := get $values "existingGatewaySecret" | default dict -}}
-{{- if and (index $values "logfire-ai-gateway" "enabled") (get $gatewaySecret "enabled")
+{{- $gatewaySecret := include "logfire.aiGateway.existingSecret" . | fromJson -}}
+{{- if and (include "logfire.aiGateway.enabled" .) (get $gatewaySecret "enabled")
     (not (get $gatewaySecret "name")) -}}
+  {{- $gwKeyName := ternary "aiGateway.existingSecret.name" "existingGatewaySecret.name" (dig "existingSecret" "enabled" false ($values.aiGateway | default dict)) -}}
   {{- fail
-      "existingGatewaySecret.name is required when existingGatewaySecret.enabled is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." -}}
+      (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." $gwKeyName (replace ".name" ".enabled" $gwKeyName)) -}}
 {{- end -}}
-{{- if and $values.adminSecret.enabled (not $values.adminSecret.name) -}}
+{{- $adminSecret := include "logfire.admin.existingSecret" . | fromJson -}}
+{{- if and (get $adminSecret "enabled") (not (get $adminSecret "name")) -}}
+  {{- $adminKeyName := ternary "admin.existingSecret.name" "adminSecret.name" (dig "existingSecret" "enabled" false ($values.admin | default dict)) -}}
   {{- fail
-      "adminSecret.name is required when adminSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." -}}
+      (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." $adminKeyName (replace ".name" ".enabled" $adminKeyName)) -}}
 {{- end -}}
 
-{{- if not $values.adminEmail -}}
-  {{- fail "adminEmail is required. Provide an email address for the initial admin user." -}}
+{{- $adminEmail := include "logfire.admin.email" . -}}
+{{- if not $adminEmail -}}
+  {{- fail "admin.email / adminEmail is required. Provide an email address for the initial admin user." -}}
 {{- end -}}
-{{- if not (regexMatch "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" $values.adminEmail) -}}
-  {{- fail (printf "adminEmail '%s' does not appear to be a valid email address."
-      $values.adminEmail) -}}
+{{- if not (regexMatch "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" $adminEmail) -}}
+  {{- fail (printf "admin.email / adminEmail '%s' does not appear to be a valid email address."
+      $adminEmail) -}}
 {{- end -}}
-{{- range $index, $apiKey := $values.adminApiKeys -}}
+{{- $adminApiKeysRes := include "logfire.admin.apiKeys" . | fromJson -}}
+{{- $adminApiKeysPath := get $adminApiKeysRes "key" -}}
+{{- range $index, $apiKey := get $adminApiKeysRes "items" -}}
   {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9 ._-]*$" (toString (default "" $apiKey.name))) -}}
     {{- fail
-        (printf "adminApiKeys[%d].name is required and may contain only letters, digits, spaces, dots, underscores, and dashes."
-        $index) -}}
+        (printf "%s[%d].name is required and may contain only letters, digits, spaces, dots, underscores, and dashes."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
   {{- if or (not $apiKey.secretName) (not $apiKey.secretKey) -}}
     {{- fail
-        (printf "adminApiKeys[%d] needs secretName and secretKey. Provide the Kubernetes Secret and the key that hold the token."
-        $index) -}}
+        (printf "%s[%d] needs secretName and secretKey. Provide the Kubernetes Secret and the key that hold the token."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
   {{- $badScopes := or (not (kindIs "slice" $apiKey.scopes)) (not $apiKey.scopes) -}}
   {{- range kindIs "slice" $apiKey.scopes | ternary $apiKey.scopes (list) -}}
@@ -326,8 +332,8 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- end -}}
   {{- if $badScopes -}}
     {{- fail
-        (printf "adminApiKeys[%d].scopes must list at least one scope, and each scope looks like instance:admin."
-        $index) -}}
+        (printf "%s[%d].scopes must list at least one scope, and each scope looks like instance:admin."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
 {{- end -}}
 

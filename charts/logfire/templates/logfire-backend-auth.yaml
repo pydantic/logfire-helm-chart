@@ -140,7 +140,7 @@ spec:
             - name: INTAKE_OAUTH_RESOURCE_URL
               value: {{ . | quote }}
             {{- end }}
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if (include "logfire.aiGateway.enabled" .) }}
             - name: GATEWAY_OAUTH_RESOURCE_URL
               value: {{ include "logfire.gatewayOauthResourceUrl" . | trim | quote }}
             {{- end }}

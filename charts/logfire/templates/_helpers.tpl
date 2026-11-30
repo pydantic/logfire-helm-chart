@@ -536,9 +536,10 @@ backend, the intake OAuth metadata, the SDK's token check and the health check. 
 
 {{/* Public AI gateway resource URL (RFC 8707 audience). */}}
 {{- define "logfire.gatewayOauthResourceUrl" -}}
-{{- if .Values.aiGatewayOauth.resourceUrl -}}
-{{- .Values.aiGatewayOauth.resourceUrl -}}
-{{- else if (index .Values "logfire-ai-gateway" "enabled") -}}
+{{- $gwOauth := include "logfire.aiGateway.oauth" . | fromJson -}}
+{{- if get $gwOauth "resourceUrl" -}}
+{{- get $gwOauth "resourceUrl" -}}
+{{- else if (include "logfire.aiGateway.enabled" .) -}}
 {{- printf "%s/proxy" (include "logfire.url" . | trim) -}}
 {{- end -}}
 {{- end -}}
@@ -1312,11 +1313,11 @@ per-workload annotations have final precedence.
   {{- else if eq . "existing" -}}
     {{- $secret = get $values "existingSecret" | default dict -}}
   {{- else if eq . "gateway" -}}
-    {{- $secret = get $values "existingGatewaySecret" | default dict -}}
+    {{- $secret = include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
   {{- else if eq . "admin" -}}
-    {{- $secret = get $values "adminSecret" | default dict -}}
+    {{- $secret = include "logfire.admin.existingSecret" $ctx | fromJson -}}
   {{- end -}}
-  {{- $gatewayOff := and (eq . "gateway") (not (index $values "logfire-ai-gateway" "enabled")) -}}
+  {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGateway.enabled" $ctx)) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}
     {{- $merged = mergeOverwrite $merged (get $secret "annotations") -}}
   {{- end -}}
@@ -1441,11 +1442,12 @@ leaves the value unset, so every read here tolerates a missing key.
 
 {{- define "logfire.gatewaySecretChecksumAnnotations" -}}
 {{- $ctx := .ctx -}}
+{{- $gwSecret := include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
 {{- $lines := list -}}
 {{- range $secretName, $key := dict "gateway-encryption" "key" "gateway-internal-secret"
     "internalSecret" -}}
   {{- $name := include "logfire.externalSecretName" (dict
-      "external" $ctx.Values.existingGatewaySecret "secretName" $secretName) | trim -}}
+      "external" $gwSecret "secretName" $secretName) | trim -}}
   {{- $lines = append $lines (include "logfire.secretChecksumAnnotation"
       (dict "ctx" $ctx "annotationKey" (printf "checksum/%s" $secretName) "name" $name
       "key" $key)) -}}
@@ -1685,7 +1687,7 @@ where the backend reports push unavailable and the settings panel says so.
 {{- define "logfire.webPushEnv" -}}
 {{- if .Values.webPush.enabled -}}
 - name: WEB_PUSH_VAPID_SUBJECT
-  value: {{ .Values.webPush.subject | default (printf "mailto:%s" .Values.adminEmail) | quote }}
+  value: {{ .Values.webPush.subject | default (printf "mailto:%s" (include "logfire.admin.email" .)) | quote }}
 - name: WEB_PUSH_VAPID_PRIVATE_KEY
 {{- with include "logfire.credentialValueFrom" (dict "value" .Values.webPush.privateKey
     "path" "webPush.privateKey") }}

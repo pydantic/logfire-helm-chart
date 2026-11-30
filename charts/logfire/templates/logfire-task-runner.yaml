@@ -20,9 +20,10 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if (index .Values "logfire-ai-gateway" "enabled") }}
-        {{- $gwEx := get .Values "existingGatewaySecret" | default dict }}
-        {{- if or (not (get $gwEx "enabled")) (empty (get $gwEx "annotations")) }}
+        {{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . }}
+        {{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
+        {{- if $aiGatewayEnabled }}
+        {{- if or (not (get $gwSecret "enabled")) (empty (get $gwSecret "annotations")) }}
         {{- include "logfire.gatewaySecretChecksumAnnotations" (dict "ctx" .) | nindent 8 }}
         {{- end }}
         {{- end }}
@@ -105,14 +106,14 @@ spec:
             {{- end }}
             - name: FRONTEND_HOST
               value: {{ include "logfire.url" . | quote }}
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if $aiGatewayEnabled }}
             - name: GATEWAY_BASE_URL
               value: "{{ include "logfire.scheme" . }}://logfire-ai-gateway:{{ include "logfire.port" (dict "port" 8788 "root" .) }}"
             - name: GATEWAY_INTERNAL_SECRET
               valueFrom:
                 secretKeyRef:
                   key: internalSecret
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingGatewaySecret "secretName" "gateway-internal-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $gwSecret "secretName" "gateway-internal-secret") }}
             {{- end }}
             {{ if .Values.dev.deployMaildev }}
             - name: SMTP_SERVER

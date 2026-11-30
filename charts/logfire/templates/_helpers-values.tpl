@@ -29,37 +29,51 @@ non-default 0.16 value for the same setting fails clearly at render.
 
 {{- define "logfire.postgres.dsn" -}}
 {{- $pg := .Values.postgres | default dict -}}
-{{- if not (kindIs "invalid" .Values.postgresDsn) -}}
+{{- $def := include "logfire.postgres.defaultDsn" . -}}
+{{- $new := get $pg "dsn" | default "" | toString -}}
+{{- if ne $new $def -}}
+{{- $new -}}
+{{- else if not (kindIs "invalid" .Values.postgresDsn) -}}
 {{- .Values.postgresDsn | toString -}}
 {{- else -}}
-{{- get $pg "dsn" | default "" | toString -}}
+{{- $new -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "logfire.postgres.ffDsn" -}}
 {{- $pg := .Values.postgres | default dict -}}
-{{- if not (kindIs "invalid" .Values.postgresFFDsn) -}}
+{{- $def := include "logfire.postgres.defaultFFDsn" . -}}
+{{- $new := get $pg "ffDsn" | default "" | toString -}}
+{{- if ne $new $def -}}
+{{- $new -}}
+{{- else if not (kindIs "invalid" .Values.postgresFFDsn) -}}
 {{- .Values.postgresFFDsn | toString -}}
 {{- else -}}
-{{- get $pg "ffDsn" | default "" | toString -}}
+{{- $new -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "logfire.postgres.sessionDsn" -}}
 {{- $pg := .Values.postgres | default dict -}}
-{{- if not (kindIs "invalid" .Values.postgresSessionDsn) -}}
+{{- $new := get $pg "sessionDsn" | default "" | toString -}}
+{{- if $new -}}
+{{- $new -}}
+{{- else if not (kindIs "invalid" .Values.postgresSessionDsn) -}}
 {{- .Values.postgresSessionDsn | toString -}}
 {{- else -}}
-{{- get $pg "sessionDsn" | default "" | toString -}}
+{{- $new -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "logfire.postgres.ffSessionDsn" -}}
 {{- $pg := .Values.postgres | default dict -}}
-{{- if not (kindIs "invalid" .Values.postgresFFSessionDsn) -}}
+{{- $new := get $pg "ffSessionDsn" | default "" | toString -}}
+{{- if $new -}}
+{{- $new -}}
+{{- else if not (kindIs "invalid" .Values.postgresFFSessionDsn) -}}
 {{- .Values.postgresFFSessionDsn | toString -}}
 {{- else -}}
-{{- get $pg "ffSessionDsn" | default "" | toString -}}
+{{- $new -}}
 {{- end -}}
 {{- end -}}
 
@@ -98,10 +112,14 @@ non-default 0.16 value for the same setting fails clearly at render.
 
 {{- define "logfire.redis.dsn" -}}
 {{- $r := .Values.redis | default dict -}}
-{{- if not (kindIs "invalid" .Values.redisDsn) -}}
+{{- $def := include "logfire.redis.defaultDsn" . -}}
+{{- $new := get $r "dsn" | default "" | toString -}}
+{{- if ne $new $def -}}
+{{- $new -}}
+{{- else if not (kindIs "invalid" .Values.redisDsn) -}}
 {{- .Values.redisDsn | toString -}}
 {{- else -}}
-{{- get $r "dsn" | default "" | toString -}}
+{{- $new -}}
 {{- end -}}
 {{- end -}}
 
@@ -121,6 +139,10 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $r := .Values.redis | default dict -}}
 {{- $bundled := get $r "bundled" | default dict | deepCopy -}}
 {{- $legacy := index .Values "logfire-redis" | default dict | deepCopy -}}
+{{- /* Preserve redis.bundled.enabled: false over a carried-over 0.15 default logfire-redis.enabled: true. */ -}}
+{{- if and (hasKey $bundled "enabled") (not (get $bundled "enabled")) (hasKey $legacy "enabled") (get $legacy "enabled") -}}
+  {{- $_ := unset $legacy "enabled" -}}
+{{- end -}}
 {{- mergeOverwrite $bundled $legacy | toJson -}}
 {{- end -}}
 
@@ -129,7 +151,141 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- if get $vals "enabled" -}}true{{- end -}}
 {{- end -}}
 
-{{/* ==================== Conflict validation (Postgres & Redis) ==================== */}}
+{{/* ==================== Admin ==================== */}}
+
+{{- define "logfire.admin.defaultEmail" -}}hello@example.dev{{- end -}}
+
+{{- define "logfire.admin.email" -}}
+{{- $admin := .Values.admin | default dict -}}
+{{- $def := include "logfire.admin.defaultEmail" . -}}
+{{- $new := get $admin "email" | default "" | toString -}}
+{{- if ne $new $def -}}
+{{- $new -}}
+{{- else if not (kindIs "invalid" .Values.adminEmail) -}}
+{{- .Values.adminEmail | toString -}}
+{{- else -}}
+{{- $new -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.admin.existingSecret" -}}
+{{- $admin := .Values.admin | default dict -}}
+{{- $new := get $admin "existingSecret" | default dict -}}
+{{- $old := .Values.adminSecret | default dict -}}
+{{- $newSet := or (get $new "enabled") (get $new "name") (not (empty (get $new "annotations"))) -}}
+{{- $oldSet := or (get $old "enabled") (get $old "name") (not (empty (get $old "annotations"))) -}}
+{{- if $newSet -}}
+{{- $new | toJson -}}
+{{- else if $oldSet -}}
+{{- $old | toJson -}}
+{{- else -}}
+{{- $new | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.admin.apiKeys" -}}
+{{- $admin := .Values.admin | default dict -}}
+{{- $new := get $admin "apiKeys" | default list -}}
+{{- $old := .Values.adminApiKeys | default list -}}
+{{- if not (empty $new) -}}
+{{- dict "items" $new "key" "admin.apiKeys" | toJson -}}
+{{- else if not (empty $old) -}}
+{{- dict "items" $old "key" "adminApiKeys" | toJson -}}
+{{- else -}}
+{{- dict "items" (list) "key" "admin.apiKeys" | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/* ==================== Auth ==================== */}}
+
+{{- define "logfire.auth.allowOrganizationCreation" -}}
+{{- $auth := .Values.auth | default dict -}}
+{{- $new := index $auth "allowOrganizationCreation" -}}
+{{- $old := .Values.allowOrganizationCreation -}}
+{{- if not (kindIs "invalid" $new) -}}
+{{- dict "value" $new "key" "auth.allowOrganizationCreation" | toJson -}}
+{{- else -}}
+{{- dict "value" $old "key" "allowOrganizationCreation" | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.auth.groupOrganizationMapping" -}}
+{{- $auth := .Values.auth | default dict -}}
+{{- $new := get $auth "groupOrganizationMapping" | default list -}}
+{{- $old := .Values.groupOrganizationMapping | default list -}}
+{{- if not (empty $new) -}}
+{{- dict "items" $new "key" "auth.groupOrganizationMapping" | toJson -}}
+{{- else if not (empty $old) -}}
+{{- dict "items" $old "key" "groupOrganizationMapping" | toJson -}}
+{{- else -}}
+{{- dict "items" (list) "key" "auth.groupOrganizationMapping" | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/* ==================== AI Gateway ==================== */}}
+
+{{- define "logfire.aiGateway.defaultProxyTimeout" -}}600s{{- end -}}
+
+{{- define "logfire.aiGateway.enabled" -}}
+{{- $gw := .Values.aiGateway | default dict -}}
+{{- $legacy := index .Values "logfire-ai-gateway" | default dict -}}
+{{- $new := dig "enabled" false $gw -}}
+{{- $old := index $legacy "enabled" -}}
+{{- if or $new (and (not (kindIs "invalid" $old)) $old) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.aiGateway.proxyTimeout" -}}
+{{- $gw := .Values.aiGateway | default dict -}}
+{{- $legacy := index .Values "logfire-ai-gateway" | default dict -}}
+{{- $def := include "logfire.aiGateway.defaultProxyTimeout" . -}}
+{{- $new := get $gw "proxyTimeout" | default $def | toString -}}
+{{- $old := index $legacy "proxyTimeout" -}}
+{{- if ne $new $def -}}
+{{- $new -}}
+{{- else if not (kindIs "invalid" $old) -}}
+{{- $old | toString -}}
+{{- else -}}
+{{- $new -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.aiGateway.oauth" -}}
+{{- $gw := .Values.aiGateway | default dict -}}
+{{- $new := get $gw "oauth" | default dict -}}
+{{- $old := .Values.aiGatewayOauth | default dict -}}
+{{- $resourceUrl := get $new "resourceUrl" | default (get $old "resourceUrl" | default "") -}}
+{{- $issuer := get $new "issuer" | default (get $old "issuer" | default "") -}}
+{{- dict "resourceUrl" $resourceUrl "issuer" $issuer | toJson -}}
+{{- end -}}
+
+{{- define "logfire.aiGateway.existingSecret" -}}
+{{- $gw := .Values.aiGateway | default dict -}}
+{{- $new := get $gw "existingSecret" | default dict -}}
+{{- $old := .Values.existingGatewaySecret | default dict -}}
+{{- $newSet := or (get $new "enabled") (get $new "name") (not (empty (get $new "annotations"))) -}}
+{{- $oldSet := or (get $old "enabled") (get $old "name") (not (empty (get $old "annotations"))) -}}
+{{- if $newSet -}}
+{{- $new | toJson -}}
+{{- else if $oldSet -}}
+{{- $old | toJson -}}
+{{- else -}}
+{{- $new | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/* ==================== Remote MCP ==================== */}}
+
+{{- define "logfire.mcp.enabled" -}}
+{{- $mcp := .Values.mcp | default dict -}}
+{{- $legacy := index .Values "logfire-remote-mcp" | default dict -}}
+{{- $new := dig "enabled" true $mcp -}}
+{{- $old := index $legacy "enabled" -}}
+{{- if not $new -}}
+{{- else if and (not (kindIs "invalid" $old)) (not $old) -}}
+{{- else -}}true{{- end -}}
+{{- end -}}
+
+{{/* ==================== Conflict validation ==================== */}}
 
 {{- define "logfire.validateValuesConsolidation" -}}
 {{- $values := .Values -}}
@@ -142,10 +298,10 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $pgNewFF := get $pg "ffDsn" | default "" | toString -}}
 {{- $pgNewSess := get $pg "sessionDsn" | default "" | toString -}}
 {{- $pgNewFFSess := get $pg "ffSessionDsn" | default "" | toString -}}
-{{- if and (not (kindIs "invalid" $values.postgresDsn)) (ne $pgNewDsn $pgDefDsn) (ne ($values.postgresDsn | toString) $pgNewDsn) -}}
+{{- if and (not (kindIs "invalid" $values.postgresDsn)) (ne ($values.postgresDsn | toString) $pgDefDsn) (ne $pgNewDsn $pgDefDsn) (ne ($values.postgresDsn | toString) $pgNewDsn) -}}
   {{- fail "Set postgres.dsn or legacy postgresDsn, not both." -}}
 {{- end -}}
-{{- if and (not (kindIs "invalid" $values.postgresFFDsn)) (ne $pgNewFF $pgDefFF) (ne ($values.postgresFFDsn | toString) $pgNewFF) -}}
+{{- if and (not (kindIs "invalid" $values.postgresFFDsn)) (ne ($values.postgresFFDsn | toString) $pgDefFF) (ne $pgNewFF $pgDefFF) (ne ($values.postgresFFDsn | toString) $pgNewFF) -}}
   {{- fail "Set postgres.ffDsn or legacy postgresFFDsn, not both." -}}
 {{- end -}}
 {{- if and (not (kindIs "invalid" $values.postgresSessionDsn)) (ne ($values.postgresSessionDsn | toString) "") (ne $pgNewSess "") (ne ($values.postgresSessionDsn | toString) $pgNewSess) -}}
@@ -166,7 +322,7 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- $r := $values.redis | default dict -}}
 {{- $rDefDsn := include "logfire.redis.defaultDsn" . -}}
 {{- $rNewDsn := get $r "dsn" | default "" | toString -}}
-{{- if and (not (kindIs "invalid" $values.redisDsn)) (ne $rNewDsn $rDefDsn) (ne ($values.redisDsn | toString) $rNewDsn) -}}
+{{- if and (not (kindIs "invalid" $values.redisDsn)) (ne ($values.redisDsn | toString) $rDefDsn) (ne $rNewDsn $rDefDsn) (ne ($values.redisDsn | toString) $rNewDsn) -}}
   {{- fail "Set redis.dsn or legacy redisDsn, not both." -}}
 {{- end -}}
 {{- $rSecNew := get $r "existingSecret" | default dict -}}
@@ -186,9 +342,61 @@ non-default 0.16 value for the same setting fails clearly at render.
     {{- fail (printf "Set redis.%s.prefix or legacy %s.prefix, not both." $role $legacyKey) -}}
   {{- end -}}
 {{- end -}}
-{{- $rBundled := get $r "bundled" | default dict -}}
-{{- $rLegacy := index $values "logfire-redis" | default dict -}}
-{{- if and (hasKey $rLegacy "enabled") (not (kindIs "invalid" (get $rLegacy "enabled"))) (hasKey $rBundled "enabled") (ne (get $rBundled "enabled") true) (ne (get $rLegacy "enabled") (get $rBundled "enabled")) -}}
-  {{- fail "Set redis.bundled.enabled or legacy logfire-redis.enabled, not both." -}}
+
+{{- /* Admin conflicts */ -}}
+{{- $admin := $values.admin | default dict -}}
+{{- $adminDefEmail := include "logfire.admin.defaultEmail" . -}}
+{{- $adminNewEmail := get $admin "email" | default "" | toString -}}
+{{- if and (not (kindIs "invalid" $values.adminEmail)) (ne ($values.adminEmail | toString) $adminDefEmail) (ne $adminNewEmail $adminDefEmail) (ne ($values.adminEmail | toString) $adminNewEmail) -}}
+  {{- fail "Set admin.email or legacy adminEmail, not both." -}}
+{{- end -}}
+{{- $adminSecNew := get $admin "existingSecret" | default dict -}}
+{{- $adminSecOld := $values.adminSecret | default dict -}}
+{{- $adminSecNewSet := or (get $adminSecNew "enabled") (get $adminSecNew "name") (not (empty (get $adminSecNew "annotations"))) -}}
+{{- $adminSecOldSet := or (get $adminSecOld "enabled") (get $adminSecOld "name") (not (empty (get $adminSecOld "annotations"))) -}}
+{{- if and $adminSecNewSet $adminSecOldSet -}}
+  {{- fail "Set admin.existingSecret or legacy adminSecret, not both." -}}
+{{- end -}}
+{{- $adminKeysNew := get $admin "apiKeys" | default list -}}
+{{- $adminKeysOld := $values.adminApiKeys | default list -}}
+{{- if and (not (empty $adminKeysNew)) (not (empty $adminKeysOld)) (ne ($adminKeysNew | toJson) ($adminKeysOld | toJson)) -}}
+  {{- fail "Set admin.apiKeys or legacy adminApiKeys, not both." -}}
+{{- end -}}
+
+{{- /* Auth conflicts */ -}}
+{{- $auth := $values.auth | default dict -}}
+{{- $allowNew := index $auth "allowOrganizationCreation" -}}
+{{- $allowOld := $values.allowOrganizationCreation -}}
+{{- if and (not (kindIs "invalid" $allowNew)) (not (kindIs "invalid" $allowOld)) (ne ($allowNew | toJson) ($allowOld | toJson)) -}}
+  {{- fail "Set auth.allowOrganizationCreation or legacy allowOrganizationCreation, not both." -}}
+{{- end -}}
+{{- $grpNew := get $auth "groupOrganizationMapping" | default list -}}
+{{- $grpOld := $values.groupOrganizationMapping | default list -}}
+{{- if and (not (empty $grpNew)) (not (empty $grpOld)) (ne ($grpNew | toJson) ($grpOld | toJson)) -}}
+  {{- fail "Set auth.groupOrganizationMapping or legacy groupOrganizationMapping, not both." -}}
+{{- end -}}
+
+{{- /* AI Gateway conflicts */ -}}
+{{- $gw := $values.aiGateway | default dict -}}
+{{- $gwLegacy := index $values "logfire-ai-gateway" | default dict -}}
+{{- $gwDefTimeout := include "logfire.aiGateway.defaultProxyTimeout" . -}}
+{{- $gwNewTimeout := get $gw "proxyTimeout" | default $gwDefTimeout | toString -}}
+{{- $gwOldTimeout := index $gwLegacy "proxyTimeout" -}}
+{{- if and (not (kindIs "invalid" $gwOldTimeout)) (ne ($gwOldTimeout | toString) $gwDefTimeout) (ne $gwNewTimeout $gwDefTimeout) (ne ($gwOldTimeout | toString) $gwNewTimeout) -}}
+  {{- fail "Set aiGateway.proxyTimeout or legacy logfire-ai-gateway.proxyTimeout, not both." -}}
+{{- end -}}
+{{- $gwOauthNew := get $gw "oauth" | default dict -}}
+{{- $gwOauthOld := $values.aiGatewayOauth | default dict -}}
+{{- range $field := list "resourceUrl" "issuer" -}}
+  {{- if and (get $gwOauthNew $field) (get $gwOauthOld $field) (ne (get $gwOauthNew $field) (get $gwOauthOld $field)) -}}
+    {{- fail (printf "Set aiGateway.oauth.%s or legacy aiGatewayOauth.%s, not both." $field $field) -}}
+  {{- end -}}
+{{- end -}}
+{{- $gwSecNew := get $gw "existingSecret" | default dict -}}
+{{- $gwSecOld := $values.existingGatewaySecret | default dict -}}
+{{- $gwSecNewSet := or (get $gwSecNew "enabled") (get $gwSecNew "name") (not (empty (get $gwSecNew "annotations"))) -}}
+{{- $gwSecOldSet := or (get $gwSecOld "enabled") (get $gwSecOld "name") (not (empty (get $gwSecOld "annotations"))) -}}
+{{- if and $gwSecNewSet $gwSecOldSet -}}
+  {{- fail "Set aiGateway.existingSecret or legacy existingGatewaySecret, not both." -}}
 {{- end -}}
 {{- end -}}

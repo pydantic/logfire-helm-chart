@@ -23,10 +23,38 @@ topologySpreadConstraints: []
 # -- Kubernetes cluster domain for service discovery.
 clusterDomain: cluster.local
 
-# -- Starter admin email address
-adminEmail: hello@example.dev
+# -- Initial admin account, credentials Secret, and bootstrap API keys.
+admin:
+  # -- Starter admin email address
+  email: hello@example.dev
+  # -- Existing Secret with the following keys:
+  #  - logfire-admin-password
+  #  - logfire-admin-totp-secret
+  #  - logfire-admin-totp-recovery-codes (string containing a JSON list)
+  existingSecret:
+    # -- Use an existing Secret (recommended for Argo CD users).
+    enabled: false
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+  # -- API keys that the backend creates in the `logfire-meta` organization at startup, for
+  # automation that runs before anyone signs in. Each key reads its token from a Secret in the
+  # release namespace. See [Admin API keys](#admin-api-keys) for scopes, token rules, and rotation.
+  apiKeys: []
+  #  - name: automation
+  #    scopes: ["instance:admin", "instance:scim"]
+  #    secretName: logfire-automation
+  #    secretKey: token
 
-# -- (bool) Override Allow Organization Creation. Leave unset to use the setting in Platform Admin.
+# -- @deprecated Use `admin.email` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `admin.email`)
+adminEmail:
+
+# -- @deprecated Use `auth.allowOrganizationCreation` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `auth.allowOrganizationCreation`)
 allowOrganizationCreation: null
 
 # -- Client-safe API key used by the frontend to evaluate external managed variables through OFREP.
@@ -61,21 +89,10 @@ migrations:
 # the client sees a 502/520 when it reuses it.
 keepAliveTimeout: 120s
 
-# -- Grant Logfire organization and project roles to members of identity-provider groups when they sign in
+# -- @deprecated Use `auth.groupOrganizationMapping` instead (will be removed in 0.17.0).
 groupOrganizationMapping: []
-#  - group_id: "example-group-id"
-#    organization_roles:
-#      - organization_name: "org-1"
-#        role: "admin"
-#      - organization_name: "org-2"
-#        role: "member"
-#      - organization_name: "org-3"
-#        role: "guest"
-#        project_roles:
-#          - project_name: "admin-project"
-#            role: "admin"
 
-# Sign-in settings. The chart sets each one on `logfire-backend`. A variable of the same name in
+# Sign-in and organization access settings. The chart sets each one on `logfire-backend`. A variable of the same name in
 # `logfire-backend.env` takes precedence.
 auth:
   # -- Let users sign in with an email address and a password. Set to false when users sign in only through
@@ -92,6 +109,21 @@ auth:
   # -- Let a person with a verified email address that has no account create one without a password.
   # It needs email delivery through `smtp.*` or `dev.deployMaildev`.
   passwordlessEmailSignup: false
+  # -- (bool) Override Allow Organization Creation. Leave unset to use the setting in Platform Admin.
+  allowOrganizationCreation: null
+  # -- Grant Logfire organization and project roles to members of identity-provider groups when they sign in
+  groupOrganizationMapping: []
+  #  - group_id: "example-group-id"
+  #    organization_roles:
+  #      - organization_name: "org-1"
+  #        role: "admin"
+  #      - organization_name: "org-2"
+  #        role: "member"
+  #      - organization_name: "org-3"
+  #        role: "guest"
+  #        project_roles:
+  #          - project_name: "admin-project"
+  #            role: "admin"
 
 # -- Workload sizing preset. Leave empty to skip preset sizing, or set to `large`, `standard`, `small`, or `tiny` to apply built-in customer sizing defaults.
 sizingPreset: ""
@@ -916,13 +948,43 @@ logfire-ff-maintenance-scheduler:
 #   # -- Additional environment variables
 #   env: []
 
-# -- Autoscaling & resources for the `logfire-ai-gateway` pod
-# @default -- disabled
-logfire-ai-gateway:
+# -- AI Gateway feature configuration. Use `logfire-ai-gateway` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
+aiGateway:
   # -- Enable the AI gateway service
   enabled: false
   # -- HAProxy inactivity timeout for public `/proxy` requests to the AI gateway.
   proxyTimeout: 600s
+  # -- AI gateway OAuth metadata configuration.
+  # If left empty, the chart derives self-hosted defaults from the primary Logfire URL:
+  #   resourceUrl = <logfire.url>/proxy
+  #   issuer      = <logfire.url>
+  oauth:
+    # -- Public AI gateway resource URL (RFC 8707 audience).
+    resourceUrl: ""
+    # -- OAuth authorization server issuer URL used by the AI gateway.
+    issuer: ""
+  # -- Existing Secret for the AI Gateway with the following keys:
+  #  - key (gateway encryption key)
+  #  - internalSecret (gateway internal secret)
+  existingSecret:
+    # -- Use an existing Secret (recommended for Argo CD users).
+    enabled: false
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+
+# -- Autoscaling & resources for the `logfire-ai-gateway` pod
+# @default -- disabled
+logfire-ai-gateway:
+  # -- @deprecated Use `aiGateway.enabled` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `aiGateway.enabled`)
+  enabled:
+  # -- @deprecated Use `aiGateway.proxyTimeout` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `aiGateway.proxyTimeout`)
+  proxyTimeout:
 #   # -- Workload labels
 #   labels: {}
 #   # -- Workload annotations
@@ -962,14 +1024,9 @@ logfire-ai-gateway:
 #     maxUnavailable: 1
 #     minAvailable: 1
 
-# -- AI gateway OAuth metadata configuration.
-# If left empty, the chart derives self-hosted defaults from the primary Logfire URL:
-#   resourceUrl = <logfire.url>/proxy
-#   issuer      = <logfire.url>
+# -- @deprecated Use `aiGateway.oauth` instead (will be removed in 0.17.0).
 aiGatewayOauth:
-  # -- Public AI gateway resource URL (RFC 8707 audience).
   resourceUrl: ""
-  # -- OAuth authorization server issuer URL used by the AI gateway.
   issuer: ""
 
 # -- OTLP intake OAuth metadata configuration.
@@ -981,12 +1038,18 @@ intakeOauth:
   resourceUrl: ""
 
 
-# -- Autoscaling & resources for the `logfire-remote-mcp` pod
-logfire-remote-mcp:
+# -- Remote MCP feature configuration. Use `logfire-remote-mcp` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
+mcp:
   # -- Enable the remote MCP service. When disabled, the deployment is not
   # rendered and the `/mcp` and `/.well-known/oauth-protected-resource/mcp`
   # haproxy routes are removed.
   enabled: true
+
+# -- Autoscaling & resources for the `logfire-remote-mcp` pod
+logfire-remote-mcp:
+  # -- @deprecated Use `mcp.enabled` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `mcp.enabled`)
+  enabled:
 # logfire-remote-mcp:
 #   # -- Workload labels
 #   labels: {}
@@ -2191,41 +2254,20 @@ existingSecret:
   #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- Existing Secret for the AI Gateway with the following keys:
-#  - key (gateway encryption key)
-#  - internalSecret (gateway internal secret)
+# -- @deprecated Use `aiGateway.existingSecret` instead (will be removed in 0.17.0).
 existingGatewaySecret:
-  # -- Use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- Existing Secret with the following keys:
-#  - logfire-admin-password
-#  - logfire-admin-totp-secret
-#  - logfire-admin-totp-recovery-codes (string containing a JSON list)
+# -- @deprecated Use `admin.existingSecret` instead (will be removed in 0.17.0).
 adminSecret:
-  # -- Use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- API keys that the backend creates in the `logfire-meta` organization at startup, for
-# automation that runs before anyone signs in. Each key reads its token from a Secret in the
-# release namespace. See [Admin API keys](#admin-api-keys) for scopes, token rules, and rotation.
+# -- @deprecated Use `admin.apiKeys` instead (will be removed in 0.17.0).
 adminApiKeys: []
-#  - name: automation
-#    scopes: ["instance:admin", "instance:scim"]
-#    secretName: logfire-automation
-#    secretKey: token
 
 
 # ==============================================================================
