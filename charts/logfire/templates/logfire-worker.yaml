@@ -20,8 +20,8 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
@@ -157,7 +157,7 @@ spec:
             - name: SMTP_PASSWORD
 {{ include "logfire.credentialEnvValue" (dict "ctx" . "key" "smtp.password" "value" .Values.smtp.password) | indent 14 }}
             - name: SMTP_USE_TLS
-              value: {{ .Values.smtp.use_tls | quote }}
+              value: {{ include "logfire.smtp.useTls" . | quote }}
             {{ end }}
             {{- include "logfire.emailSenderEnv" . | nindent 12 }}
             {{- include "logfire.smtp.tlsEnv" . | nindent 12 }}

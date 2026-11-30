@@ -1,16 +1,24 @@
 {{- $serviceName := "logfire-backend" }}
 {{- $extraEnv := include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
-{{- $allowOrganizationCreation := .Values.allowOrganizationCreation }}
+{{- $allowOrgRes := include "logfire.auth.allowOrganizationCreation" . | fromJson }}
+{{- $allowOrganizationCreation := index $allowOrgRes "value" }}
+{{- $allowOrgKey := get $allowOrgRes "key" }}
 {{- if not (kindIs "invalid" $allowOrganizationCreation) }}
   {{- if not (kindIs "bool" $allowOrganizationCreation) }}
-    {{- fail "allowOrganizationCreation must be a boolean or null" }}
+    {{- fail (printf "%s must be a boolean or null" $allowOrgKey) }}
   {{- end }}
   {{- range fromYamlArray $extraEnv }}
     {{- if eq .name "ALLOW_ORGANIZATION_CREATION" }}
-      {{- fail "Set allowOrganizationCreation or ALLOW_ORGANIZATION_CREATION in logfire-backend.env, but not both" }}
+      {{- fail (printf "Set %s or ALLOW_ORGANIZATION_CREATION in logfire-backend.env, but not both" $allowOrgKey) }}
     {{- end }}
   {{- end }}
 {{- end }}
+{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . }}
+{{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
+{{- $adminSecret := include "logfire.admin.existingSecret" . | fromJson }}
+{{- $adminApiKeysItems := (include "logfire.admin.apiKeys" . | fromJson).items }}
+{{- $groupMapRes := include "logfire.auth.groupOrganizationMapping" . | fromJson }}
+{{- $groupMapKey := get $groupMapRes "key" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $oauthEnabled := or (include "logfire.effective_tls" . | eq "true") (eq (include "logfire.primary_hostname" .) "localhost") }}
 {{- $gatewayStaticOauthEnabled := and
@@ -26,7 +34,7 @@
     "redirect_uris" (list (printf "%s/mcp/oauth/callback" (include "logfire.url" .)))
     "allowed_scopes" (list "project:read" "project:write" "project:write_token" "project:read_dashboard" "project:write_dashboard" "project:read_alert" "project:write_alert" "project:read_variables" "project:write_variables" "organization:create_project" "organization:read_channel" "organization:write_channel")
   ) }}
-  {{- if and $gatewayStaticOauthEnabled (index .Values "logfire-ai-gateway" "enabled") }}
+  {{- if and $gatewayStaticOauthEnabled $aiGatewayEnabled }}
     {{- $oauthClients = append $oauthClients (dict
       "client_id" (printf "%s/clients/logfire-gateway.json" (include "logfire.url" .))
       "client_name" "Logfire Gateway CLI"
@@ -39,7 +47,7 @@
   {{- end }}
 {{- end }}
 {{- $adminApiKeys := list }}
-{{- range $index, $apiKey := .Values.adminApiKeys }}
+{{- range $index, $apiKey := $adminApiKeysItems }}
   {{- $adminApiKeys = append $adminApiKeys (dict
     "name" (toString $apiKey.name)
     "token" (printf "$(ADMIN_API_KEY_%d)" $index)
@@ -63,19 +71,19 @@
   {{- end }}
 {{- end }}
 {{- $groupMappings := list }}
-{{- range $idx, $group := .Values.groupOrganizationMapping | default list }}
+{{- range $idx, $group := get $groupMapRes "items" | default list }}
   {{- if not $group.group_id }}
-    {{- fail (printf "groupOrganizationMapping[%d]: 'group_id' is required" $idx) }}
+    {{- fail (printf "%s[%d]: 'group_id' is required" $groupMapKey $idx) }}
   {{- end }}
   {{- if not $group.organization_roles }}
-    {{- fail (printf "groupOrganizationMapping[%d]: 'organization_roles' is required for group_id '%s'" $idx $group.group_id) }}
+    {{- fail (printf "%s[%d]: 'organization_roles' is required for group_id '%s'" $groupMapKey $idx $group.group_id) }}
   {{- end }}
   {{- if not (kindIs "slice" $group.organization_roles) }}
-    {{- fail (printf "groupOrganizationMapping[%d]: 'organization_roles' must be a list for group_id '%s'" $idx $group.group_id) }}
+    {{- fail (printf "%s[%d]: 'organization_roles' must be a list for group_id '%s'" $groupMapKey $idx $group.group_id) }}
   {{- end }}
   {{- $orgRoles := list }}
   {{- range $orgIdx, $org := $group.organization_roles }}
-    {{- $at := printf "groupOrganizationMapping[%d].organization_roles[%d]" $idx $orgIdx }}
+    {{- $at := printf "%s[%d].organization_roles[%d]" $groupMapKey $idx $orgIdx }}
     {{- if not $org.organization_name }}
       {{- fail (printf "%s: 'organization_name' is required" $at) }}
     {{- end }}
@@ -160,14 +168,13 @@ spec:
         {{- . | nindent 8 }}
         {{- end }}
         {{- end }}
-        {{- if (index .Values "logfire-ai-gateway" "enabled") }}
-        {{- $gwEx := get .Values "existingGatewaySecret" | default dict }}
-        {{- if or (not (get $gwEx "enabled")) (empty (get $gwEx "annotations")) }}
+        {{- if $aiGatewayEnabled }}
+        {{- if or (not (get $gwSecret "enabled")) (empty (get $gwSecret "annotations")) }}
         {{- include "logfire.gatewaySecretChecksumAnnotations" (dict "ctx" .) | nindent 8 }}
         {{- end }}
         {{- end }}
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
@@ -178,8 +185,8 @@ spec:
         {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "ai." "objectStore.")) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
-        {{- if or (not .Values.adminSecret.enabled) (empty .Values.adminSecret.annotations) }}
-        {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "external" .Values.adminSecret "secrets" (list "logfire-admin-password" "logfire-admin-totp-secret" "logfire-admin-totp-recovery-codes")) | nindent 8 }}
+        {{- if or (not (get $adminSecret "enabled")) (empty (get $adminSecret "annotations")) }}
+        {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "external" $adminSecret "secrets" (list "logfire-admin-password" "logfire-admin-totp-secret" "logfire-admin-totp-recovery-codes")) | nindent 8 }}
         {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
       labels:
@@ -293,7 +300,7 @@ spec:
               value: "{{ include "logfire.scheme" . }}://logfire-ff-crud-api"
             - name: FUSIONFIRE_CRUD_PORT
               value: "{{ include "logfire.port" (dict "port" 8011 "root" .) }}"
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if $aiGatewayEnabled }}
             - name: GATEWAY_BASE_URL
               value: "{{ include "logfire.scheme" . }}://logfire-ai-gateway:{{ include "logfire.port" (dict "port" 8788 "root" .) }}"
             - name: GATEWAY_OAUTH_RESOURCE_URL
@@ -303,17 +310,17 @@ spec:
             - name: INTAKE_OAUTH_RESOURCE_URL
               value: {{ . | quote }}
             {{- end }}
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if $aiGatewayEnabled }}
             - name: GATEWAY_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
                   key: key
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingGatewaySecret "secretName" "gateway-encryption") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $gwSecret "secretName" "gateway-encryption") }}
             - name: GATEWAY_INTERNAL_SECRET
               valueFrom:
                 secretKeyRef:
                   key: internalSecret
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingGatewaySecret "secretName" "gateway-internal-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $gwSecret "secretName" "gateway-internal-secret") }}
             {{- end }}
             - name: MIN_DATE_USAGE_CHART  # TODO: make this optional?
               value: "2025-01-01"
@@ -361,19 +368,19 @@ spec:
             - name: ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.adminSecret "secretName" "logfire-admin-password") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $adminSecret "secretName" "logfire-admin-password") }}
                   key: logfire-admin-password
             - name: ADMIN_TOTP_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.adminSecret "secretName" "logfire-admin-totp-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $adminSecret "secretName" "logfire-admin-totp-secret") }}
                   key: logfire-admin-totp-secret
             - name: ADMIN_TOTP_RECOVERY_CODES
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.adminSecret "secretName" "logfire-admin-totp-recovery-codes") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $adminSecret "secretName" "logfire-admin-totp-recovery-codes") }}
                   key: logfire-admin-totp-recovery-codes
-            {{- range $index, $apiKey := .Values.adminApiKeys }}
+            {{- range $index, $apiKey := $adminApiKeysItems }}
             - name: ADMIN_API_KEY_{{ $index }}
               valueFrom:
                 secretKeyRef:
@@ -396,7 +403,7 @@ spec:
               # This will make it possible to log-in sans-credentials by visiting a URL like:
               # http://localhost:8080/logfire-meta/logfire-meta#token=U8TO1taNdD7YwgBMcfeQVU7RB6Hgtrwd
               # You'll need to get the right host and get the secret from k8s
-              value: '[{"admin_user_email": "{{ .Values.adminEmail }}", "admin_user_password": "$(ADMIN_PASSWORD)", "admin_user_totp_secret": "$(ADMIN_TOTP_SECRET)", "admin_user_totp_recovery_codes": $(ADMIN_TOTP_RECOVERY_CODES), "organization_name": "logfire-meta", "projects": [{"project_name": "logfire-meta", "write_token": "$(META_WRITE_TOKEN)", "permanent_frontend_token": "$(META_FRONTEND_TOKEN)", "frontend_application_token": "$(META_FRONTEND_APPLICATION_TOKEN)"{{- if $adminApiKeys }}, "api_keys": {{ $adminApiKeys | toJson }}{{- end }}}]{{- if $oauthClients }}, "oauth_clients": {{ $oauthClients | toJson }}{{- end }}}]'
+              value: '[{"admin_user_email": "{{ include "logfire.admin.email" . }}", "admin_user_password": "$(ADMIN_PASSWORD)", "admin_user_totp_secret": "$(ADMIN_TOTP_SECRET)", "admin_user_totp_recovery_codes": $(ADMIN_TOTP_RECOVERY_CODES), "organization_name": "logfire-meta", "projects": [{"project_name": "logfire-meta", "write_token": "$(META_WRITE_TOKEN)", "permanent_frontend_token": "$(META_FRONTEND_TOKEN)", "frontend_application_token": "$(META_FRONTEND_APPLICATION_TOKEN)"{{- if $adminApiKeys }}, "api_keys": {{ $adminApiKeys | toJson }}{{- end }}}]{{- if $oauthClients }}, "oauth_clients": {{ $oauthClients | toJson }}{{- end }}}]'
             {{- include "logfire.pythonObjectStoreEnv" . | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             {{- if kindIs "bool" $allowOrganizationCreation }}

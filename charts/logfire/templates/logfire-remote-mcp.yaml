@@ -1,4 +1,4 @@
-{{- if dig "enabled" true (index .Values "logfire-remote-mcp" | default dict) }}
+{{- if (include "logfire.mcp.enabled" .) }}
 {{- $serviceName := "logfire-remote-mcp" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $servicePort := 8005 }}
@@ -43,8 +43,8 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}

@@ -45,8 +45,8 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
@@ -140,7 +140,7 @@ spec:
             - name: INTAKE_OAUTH_RESOURCE_URL
               value: {{ . | quote }}
             {{- end }}
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if (include "logfire.aiGateway.enabled" .) }}
             - name: GATEWAY_OAUTH_RESOURCE_URL
               value: {{ include "logfire.gatewayOauthResourceUrl" . | trim | quote }}
             {{- end }}
