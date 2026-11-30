@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.0-rc.2](https://img.shields.io/badge/Version-0.16.0--rc.2-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.0-rc.4](https://img.shields.io/badge/Version-0.16.0--rc.4-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -140,41 +140,94 @@ If you use a connector, make sure that it works and that its redirect URI matche
 
 ### Hostnames and exposure
 
-Set at least one public hostname so the chart can generate correct public URLs and CORS settings.
+Configure public addressing under `public` — one canonical hostname, optional UI aliases, optional ingest-only hostnames, and the public URL scheme (`public.tls`). The chart uses `public` for app URLs, OAuth, Dex, CORS, CSP, HAProxy, and whichever exposure mechanism is enabled (`ingress`, `gateway`, or an external proxy/tunnel when both are disabled).
 
-For Gateway API, which `values.prod.yaml` uses:
+For Gateway API (with `ingress.enabled: false`):
 
 ```yaml
+public:
+  hostname: logfire.example.com
+  tls: true
+
+ingress:
+  enabled: false
+
 gateway:
   enabled: true
   gatewayClassName: nginx
-  tls: true
-  hostnames:
-    - logfire.example.com
 ```
-
-The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
 
 For an Ingress:
 
 ```yaml
+public:
+  hostname: logfire.example.com
+  tls: true
+
 ingress:
   enabled: true
-  tls: true
-  hostnames:
-    - logfire.example.com
   ingressClassName: nginx
 ```
 
-If you expose `logfire-service` with infrastructure outside this chart, keep `ingress.enabled: false` and still set the public hostname and TLS behavior:
+If you expose `logfire-service` with infrastructure outside this chart (for example a Cloudflare Tunnel or external load balancer), disable both `ingress` and `gateway` and set `public`:
 
 ```yaml
+public:
+  hostname: logfire.example.com
+  tls: true
+
 ingress:
   enabled: false
-  tls: true
-  hostnames:
-    - logfire.example.com
+
+gateway:
+  enabled: false
 ```
+
+If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`). Existing installs using `ingress.hostnames` / `ingress.tls` or `gateway.hostnames` / `gateway.tls` continue to upgrade unchanged while `public.hostname` and `public.tls` are left unset.
+
+#### Gateway listeners and `sectionName`
+
+The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
+
+The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.deployMaildev` and `maildev.hostname` (or legacy `gateway.maildevHostname`), the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
+
+Leave `gateway.sectionName` empty to attach the HTTPRoute to the whole Gateway. Set it to `<name>` to attach each route to the listeners of its own hostnames, or to the name of one listener (such as `<name>-1`, when `public.intake` is empty) to attach to that listener only. Any other name fails the render. For an existing Gateway (`gateway.create: false`), `gateway.sectionName` is used as given.
+
+#### Aliases, CORS, redirects, and `X-Forwarded-Host`
+
+List additional UI hostnames under `public.aliases`. The UI calls the host it was opened on (`window.location.host`), so aliases work same-origin across domains. Sign-in with an identity provider, emails, OAuth issuer URLs, MCP OAuth, CLI OAuth, and passkeys always use the canonical `public.hostname`.
+
+Every listed UI hostname (`public.hostname` and `public.aliases`) is an allowed CORS origin. `logfire-service` grants CORS only to an exact `<scheme>://<hostname>` match, adds `Vary: Origin`, and answers preflights with `Access-Control-Allow-Credentials: true` and the methods and headers the UI sends cross-origin. Origins with another port or a look-alike suffix (such as `https://logfire.example.com.evil.example`) are never granted CORS.
+
+When an internal service responds with a redirect pointing at its own in-cluster DNS name, `logfire-service` rewrites `Location` to its relative path and query so the browser stays on the public host (skipping paths starting with `//`, `/\`, or a control character).
+
+`logfire-service` always derives `X-Forwarded-Host` from the `Host` header it received, discarding any client-supplied value.
+
+#### Ingest-only hostnames (`public.intake`)
+
+To receive telemetry on a hostname that serves no UI, list it in `public.intake`:
+
+```yaml
+public:
+  hostname: logfire.example.com
+  intake:
+    - ingest.example.com
+  tls: true
+```
+
+An ingest-only hostname gets its own `HTTPRoute` (or Ingress rules) for the OTLP paths, the intake OAuth metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info`, and `/health`. Every other path — including `/`, `/ui-api`, `/auth-api`, `/mcp`, and the public API (`/v1/variables/...`) — answers `404`. `logfire-service` enforces the same 404 guard on `Host` (ignoring case, trailing dot, and port) so differences in ingress path matching cannot expose UI routes.
+
+- Ingest-only hostnames are allowed in the browser's `connect-src` CSP, and are excluded from CORS origins, Dex redirect URIs, and nginx `server_name`.
+- The first entry is the default intake OAuth resource (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the browser telemetry (`rumExport`) target, so browsers must be able to reach it.
+- On an Ingress, `/.well-known/oauth-protected-resource/v1` uses `pathType: ImplementationSpecific` to stay compatible with ingress-nginx versions that reject a dot in `Exact` paths ([kubernetes/ingress-nginx#13798](https://github.com/kubernetes/ingress-nginx/pull/13798)); all other intake paths use `Exact`.
+- With `dev.deployMaildev` and `public.intake`, the MailDev route renders only when `maildev.hostname` (or legacy `ingress.maildevHostname` / `gateway.maildevHostname`) is set to its own hostname.
+- Render fails if an entry is not a bare lowercase DNS name, repeats an earlier entry, overlaps with a UI hostname, or exceeds 16 entries on a Gateway.
+
+#### Strict host enforcement (`public.strictHost`)
+
+Set `public.strictHost: true` to make `logfire-service` answer `421 Misdirected Request` for UI paths (`/`, `/ui-api`, `/auth-api`, plus encoded or dot-segment equivalents and their CORS preflights) unless `Host` matches a listed UI hostname (case-insensitive) or an internal caller (`logfire-service`, an IP address, `localhost`, or empty `Host`).
+
+Non-UI backends (OTLP, `/v2/query`, `/mcp`, `/proxy`, `/integrations`, `/health`, and backend `/.well-known` documents) continue to answer on any host. Wildcard UI hostnames cannot match a literal `Host` header, so render fails if `public.strictHost: true` is combined with a wildcard hostname.
 
 Logfire Live View needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.
 A successful handshake returns `101 Switching Protocols`.
@@ -906,16 +959,16 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | gateway.gatewayAnnotations | object | `{}` | Gateway annotations (only used when create is true) |
 | gateway.gatewayClassName | string | `""` | GatewayClass name to use (required when create is true). Common values: istio, cilium, nginx, envoy-gateway, gke-l7-rilb, gke-l7-global-external-managed |
 | gateway.gatewayLabels | object | `{}` | Gateway labels (only used when create is true) |
-| gateway.hostnames | list | `[]` | Hostname(s) for the Gateway listener and HTTPRoute. If not set, falls back to ingress.hostnames for backward compatibility. These hostnames also override the app's URL/CORS hostnames whenever set. |
+| gateway.hostnames | list | `[]` | Legacy hostname(s) for the Gateway listener and HTTPRoute. Prefer `public.hostname` and `public.aliases` for new installs. When `public.hostname` is empty, overrides `ingress.hostnames` whenever set. |
 | gateway.labels | object | `{}` | HTTPRoute labels (in addition to standard labels) |
 | gateway.listeners | list | `[]` | Gateway listeners configuration. If not specified, a default HTTP/HTTPS listener will be auto-generated based on tls setting. |
-| gateway.maildevHostname | string | `""` | Hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true). If not set, no hostname filter is applied to the maildev HTTPRoute. |
+| gateway.maildevHostname | string | `""` | Legacy hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true). Prefer `maildev.hostname` for new installs. If neither is set, no hostname filter is applied to the maildev HTTPRoute. A Gateway that the chart creates gets a listener for it, after the UI and ingest listeners, unless another hostname is the same. |
 | gateway.matches | list | `[]` | Path matches for the HTTPRoute rules. Defaults to a single prefix match on "/" if not specified. |
 | gateway.name | string | `""` | Name of the Gateway. Used for both created Gateway and HTTPRoute parentRef. If not set, defaults to "logfire-gateway". |
 | gateway.namespace | string | `""` | Namespace of an existing Gateway (only used when create is false). Leave empty to use the same namespace as the HTTPRoute. |
-| gateway.sectionName | string | `""` | Section name within the Gateway to attach the HTTPRoute to (optional). Use this when the Gateway has multiple listeners. |
+| gateway.sectionName | string | `""` | Section name within the Gateway to attach the HTTPRoute to (optional). Use this when the Gateway has multiple listeners. For a Gateway that the chart does not create (`create: false`), it is used as given. A Gateway that the chart creates has one listener per hostname, named `<name>`, `<name>-1`, `<name>-2`, ..., where `<name>` is `https` with TLS, `http` without, or each `gateway.listeners[].name`. Empty attaches the route to the whole Gateway, `<name>` attaches it to the listener of each of its hostnames, and the name of one listener, such as `https-1`, attaches it to that listener only, unless `public.intake` is set, which needs empty or `<name>`. Any other name fails the render. |
 | gateway.timeouts | object | `{}` | Timeout settings for the HTTPRoute backend. |
-| gateway.tls | string | nil (uses ingress.tls) | Enable TLS/HTTPS for the Gateway listener. If not set, falls back to ingress.tls for backward compatibility. Also overrides the app's public URL scheme/CORS behavior (http vs https URLs) whenever set. |
+| gateway.tls | string | nil (inherits public.tls, then ingress.tls, default false) | Enable TLS/HTTPS on the Gateway listener. Inherits `public.tls` when unset, falling back to `ingress.tls` (default `false`). Set explicitly to `false` with `public.tls: true` when TLS is terminated upstream. |
 | gateway.tlsSecretName | string | nil (uses ingress.secretName) | TLS Secret name for the Gateway listener certificate. If not set, falls back to ingress.secretName for backward compatibility. |
 | groupOrganizationMapping | list | `[]` | Grant Logfire organization and project roles to members of identity-provider groups when they sign in |
 | haproxy | object | `{"image":{"pullPolicy":"IfNotPresent","repository":"haproxy","tag":"3.4"},"podSecurityContext":{},"securityContext":{}}` | HAProxy image configuration (used by the service and feature-flag proxies) |
@@ -937,12 +990,12 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | inClusterTls.waitImage.repository | string | `"curlimages/curl"` | Image repository |
 | inClusterTls.waitImage.tag | string | `"8.12.1"` | Image tag |
 | ingress.annotations | object | `{}` | Ingress annotations. Logfire Live View requires WebSocket support, and some controllers require an explicit annotation. For example, F5 NGINX Ingress Controller uses `nginx.org/websocket-services: logfire-service`. |
-| ingress.enabled | bool | `true` | Enable the Ingress resource. If you are NOT using an ingress resource, you still need to set `tls` and `hostnames` via either `ingress.*` or `gateway.*` so the application can generate correct URLs/CORS. |
-| ingress.hostnames | list | `["logfire.example.com"]` | Hostname(s) for Pydantic Logfire. Preferred method. Supports one or more hostnames; put the primary domain first. |
+| ingress.enabled | bool | `true` | Enable the Ingress resource. |
+| ingress.hostnames | list | `["logfire.example.com"]` | Legacy hostname(s) for Pydantic Logfire. Prefer `public.hostname` and `public.aliases` for new installs. Supports one or more hostnames; put the primary domain first. |
 | ingress.ingressClassName | string | `"nginx"` | IngressClass to use (e.g., nginx) |
 | ingress.secretName | string | `"logfire-frontend-cert"` | TLS Secret name if you want to do a custom one |
-| ingress.tls | bool | `false` | Enable TLS/HTTPS. Required for correct CORS behavior. |
-| intakeOauth | object | `{"resourceUrl":""}` | OTLP intake OAuth metadata configuration. When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the primary Logfire URL:   resourceUrl = <logfire.url>/v1 |
+| ingress.tls | string | nil (inherits public.tls, default false) | Enable TLS on the Ingress resource (`spec.tls`). Inherits `public.tls` when unset (default `false`). Set explicitly to `false` with `public.tls: true` when TLS is terminated upstream of the Ingress. |
+| intakeOauth | object | `{"resourceUrl":""}` | OTLP intake OAuth metadata configuration. When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the first `public.intake` entry, or else from the primary Logfire URL:   resourceUrl = <first public.intake hostname or logfire.url>/v1 |
 | intakeOauth.resourceUrl | string | `""` | Public OTLP intake resource URL (RFC 8707 audience). |
 | integrations.pagerduty.appId | string | `""` | ID of a PagerDuty App with Events Integration enabled. Sets `INTEGRATION_PAGERDUTY_APP_ID` on `logfire-backend`. |
 | integrations.slack.clientId | string | `""` | Client ID of your own Slack App. Setting it turns on Slack App channels. |
@@ -1010,7 +1063,8 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | logfire-remote-mcp.enabled | bool | `true` | Enable the remote MCP service. When disabled, the deployment is not rendered and the `/mcp` and `/.well-known/oauth-protected-resource/mcp` haproxy routes are removed. |
 | logfire-source-maps | object | `{"enabled":false}` | The `logfire-source-maps` service, which Fusionfire ingest calls to resolve browser stack frames. Off by default. When enabled, the ingest processor gets `FF_SOURCE_MAPS_URL`. |
 | logfire-source-maps.enabled | bool | `false` | Enable the source-maps service. |
-| maildev | object | `{"image":{"pullPolicy":"IfNotPresent","repository":"maildev/maildev","tag":"3.0.0"},"podSecurityContext":{},"securityContext":{}}` | MailDev configuration (only used when `dev.deployMaildev` is true) |
+| maildev | object | `{"hostname":"","image":{"pullPolicy":"IfNotPresent","repository":"maildev/maildev","tag":"3.0.0"},"podSecurityContext":{},"securityContext":{}}` | MailDev configuration (only used when `dev.deployMaildev` is true) |
+| maildev.hostname | string | `""` | Hostname for the MailDev Ingress or HTTPRoute (overrides legacy `ingress.maildevHostname` / `gateway.maildevHostname`). |
 | maildev.podSecurityContext | object | `{}` | Pod SecurityContext for the MailDev pod. Defaults to the chart-wide `podSecurityContext` when unset. |
 | maildev.securityContext | object | `{}` | Container SecurityContext for the MailDev container. Merged over the chart-wide `securityContext` and the image defaults: uid and gid 1000, all capabilities dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root with a writable `/tmp` emptyDir. Set a field here to override a default. |
 | migrations | object | `{"activeDeadlineSeconds":3600,"postDeploy":{"activeDeadlineSeconds":21600,"retrySchedule":"17 3 * * *","ttlSecondsAfterFinished":604800}}` | CRUD database migration Job settings. |
@@ -1064,6 +1118,12 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | postgresSecret.sessionDsn | bool | `false` | Set to true when the Secret also has a `postgresSessionDsn` key. See `postgresSessionDsn`. |
 | postgresSessionDsn | string | `""` | Optional session DSN for the `crud` database: a session-mode pool or a direct connection to PostgreSQL. Set it when `postgresDsn` points at a transaction-mode pool. `logfire-backend-migrations` then uses it, because migrations need session state: advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README. |
 | priorityClassName | string | `""` | Pod priority class See: https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/#pod-priority). |
+| public | object | `{"aliases":[],"hostname":"","intake":[],"strictHost":false,"tls":null}` | Public addressing for Logfire: canonical hostname, UI aliases, ingest-only hostnames, URL scheme, and optional strict host enforcement. Used by the app (URLs, OAuth, Dex, CORS, CSP), HAProxy, and whichever Kubernetes exposure resource is enabled (`ingress`, `gateway`, or an external proxy/tunnel when both are disabled).  Existing installs that set `ingress.hostnames` / `ingress.tls` or `gateway.hostnames` / `gateway.tls` continue to work unchanged when `public.hostname` and `public.tls` are left unset. |
+| public.aliases | list | `[]` | Additional UI/API hostnames (aliases). Routed alongside `public.hostname` and allowed in CORS, CSP, Dex redirect URIs, and MCP `ALLOWED_HOSTS`. Requires `public.hostname`. |
+| public.hostname | string | `""` | Canonical public hostname for Logfire (bare lowercase DNS name without a scheme or wildcard, e.g. `logfire.example.com`). Owns the primary UI URL, OAuth issuer, Dex callback, emails, passkeys, and MCP/AI gateway audiences. When empty, falls back to legacy `gateway.hostnames` / `ingress.hostnames`. |
+| public.intake | list | `[]` | Ingest-only hostnames: hosts that receive telemetry and serve no UI (e.g. `ingest.example.com`). Routed only for OTLP paths, intake OAuth metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info`, and `/health`; every other path returns `404`. Allowed in browser `connect-src`, excluded from CORS origins, Dex redirect URIs, and nginx server names. The first entry becomes the default intake OAuth resource (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the browser telemetry target. |
+| public.strictHost | bool | `false` | Refuse UI requests (`/`, `/ui-api`, `/auth-api`) on unlisted `Host` headers with `421 Misdirected Request`. Internal callers (`logfire-service`, IP addresses, `localhost`, or empty `Host`) and non-UI backends (OTLP, `/v2/query`, `/mcp`, `/proxy`, `/integrations`, `/health`, `/.well-known`) still answer. Requires literal (non-wildcard) UI hostnames. |
+| public.tls | string | nil (falls back to legacy gateway.tls / ingress.tls, default false) | Public URL scheme (`true` for `https://`, `false` for `http://`). Also sets the default TLS state for `ingress` and `gateway` unless overridden by `ingress.tls` or `gateway.tls`. |
 | redisDsn | string | `"redis://logfire-redis:6379"` | Redis DSN for the shared role, and the live-tail DSN. Change if using an external Redis instance. |
 | redisSecret | object | `{"annotations":{},"enabled":false,"name":""}` | User-provided Secret containing the Redis DSNs, one key per role:   - `sharedDsn`  shared caches, the generic `REDIS_DSN` of every service, and                 the arq queues (`WORKER_REDIS_DSN`, `BACKEND_REDIS_DSN`)  - `tailDsn`    Fusionfire live-tail registration (`FF_REDIS_TAIL_DSN`)  - `tokenDsn`   auth token caches  - `usageDsn`   usage, autocomplete, and rate limiting data  The chart reads the DSNs only from a Secret, so a password never reaches a ConfigMap or a plain env value. When `enabled` is false the chart creates its own Secret from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`. |
 | redisSecret.annotations | object | `{}` | Optional workload annotations for external Secret reload controllers.    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.    Per-workload `annotations` override duplicate keys. |
