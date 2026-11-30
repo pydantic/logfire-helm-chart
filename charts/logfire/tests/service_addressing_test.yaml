@@ -872,3 +872,306 @@ tests:
         documentSelector:
           path: metadata.name
           value: logfire-ff-ingest-config
+
+  # cert-manager issues certificates from the hostnames of Gateway listeners, so the chart creates one
+  # listener per hostname. The route must name the listener of each of its hostnames.
+  - it: attaches the route to the listener of every hostname when gateway.sectionName is a listener name, and adds no maildev listener without maildev.hostname
+    set:
+      dev: {deployMaildev: true}
+      public: {hostname: app.example.com, aliases: [www.example.com], tls: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https}
+    templates: [templates/logfire-gateway-httproute.yaml, templates/logfire-gateway.yaml, templates/maildev.yaml]
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value: [{name: logfire-gateway, sectionName: https}, {name: logfire-gateway, sectionName: https-1}]
+        template: templates/logfire-gateway-httproute.yaml
+      - equal: {path: "spec.listeners[1].name", value: https-1}
+        template: templates/logfire-gateway.yaml
+      - lengthEqual: {path: spec.listeners, count: 2}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  - it: takes the listener base from gateway.listeners
+    set:
+      public: {hostname: app.example.com, aliases: [www.example.com], tls: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: secure, listeners: [{name: secure, protocol: HTTPS, port: 443}]}
+    templates: [templates/logfire-gateway-httproute.yaml]
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value: [{name: logfire-gateway, sectionName: secure}, {name: logfire-gateway, sectionName: secure-1}]
+
+  - it: attaches the routes to the one listener that gateway.sectionName names
+    set:
+      dev: {deployMaildev: true}
+      maildev: {hostname: mail.example.com}
+      public: {hostname: app.example.com, aliases: [www.example.com], tls: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https-1}
+    templates: [templates/logfire-gateway-httproute.yaml, templates/maildev.yaml]
+    asserts:
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/logfire-gateway-httproute.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  # The maildev route has its own hostname, so a Gateway that the chart creates needs a listener for it.
+  - it: gives the Gateway that the chart creates a listener for maildev.hostname, after the ingest-only listeners, and attaches the maildev route to it
+    set:
+      dev: {deployMaildev: true}
+      maildev: {hostname: mail.example.com}
+      public: {hostname: app.example.com, intake: [ingest.example.com], tls: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https}
+    templates: [templates/maildev.yaml, templates/logfire-gateway.yaml]
+    asserts:
+      - equal: {path: "spec.listeners[1].hostname", value: ingest.example.com}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: "spec.listeners[2]", value: {name: https-2, protocol: HTTPS, port: 443, hostname: mail.example.com, tls: {mode: Terminate, certificateRefs: [{name: logfire-frontend-cert}]}, allowedRoutes: {namespaces: {from: Same}}}}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-2}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  # Two listeners with one port and hostname conflict, so the maildev route uses the UI listener.
+  - it: adds no maildev listener when the maildev hostname is a UI hostname, and attaches the maildev route to that listener
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, tls: true, sectionName: https, hostnames: [app.example.com, www.example.com], maildevHostname: www.example.com}
+    templates: [templates/maildev.yaml, templates/logfire-gateway.yaml]
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 2}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  - it: attaches the maildev route to the whole Gateway that the chart creates when gateway.sectionName is empty
+    set:
+      dev: {deployMaildev: true}
+      maildev: {hostname: mail.example.com}
+      public: {hostname: app.example.com}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio}
+    templates: [templates/maildev.yaml, templates/logfire-gateway.yaml]
+    asserts:
+      - equal: {path: "spec.listeners[1].name", value: http-1}
+        template: templates/logfire-gateway.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway}]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: HTTPRoute}
+
+  # The ingest-only route matches only the intake paths, so it takes no gateway.filters: a URLRewrite
+  # with ReplacePrefixMatch is invalid next to an Exact match.
+  - it: serves ingest-only hostnames from their own HTTPRoute on the listeners after the UI hostnames
+    set:
+      public: {hostname: app.example.com, intake: [ingest.example.com], tls: true}
+      ingress: {enabled: false}
+      gateway:
+        enabled: true
+        create: true
+        gatewayClassName: istio
+        sectionName: https
+        filters: [{type: URLRewrite, urlRewrite: {path: {type: ReplacePrefixMatch, replacePrefixMatch: /}}}]
+    templates: [templates/logfire-gateway-httproute.yaml, templates/logfire-gateway-intake-httproute.yaml, templates/logfire-gateway.yaml]
+    asserts:
+      - equal: {path: spec.hostnames, value: [app.example.com]}
+        template: templates/logfire-gateway-httproute.yaml
+      - exists: {path: "spec.rules[0].filters"}
+        template: templates/logfire-gateway-httproute.yaml
+      - equal: {path: spec.hostnames, value: [ingest.example.com]}
+        template: templates/logfire-gateway-intake-httproute.yaml
+      - equal: {path: spec.parentRefs, value: [{name: logfire-gateway, sectionName: https-1}]}
+        template: templates/logfire-gateway-intake-httproute.yaml
+      - equal: {path: "spec.rules[0].matches[0].path", value: {type: Exact, value: /v1/traces}}
+        template: templates/logfire-gateway-intake-httproute.yaml
+      - notExists: {path: "spec.rules[0].filters"}
+        template: templates/logfire-gateway-intake-httproute.yaml
+      - equal: {path: "spec.listeners[1].hostname", value: ingest.example.com}
+        template: templates/logfire-gateway.yaml
+
+  # public drives Ingress rules and TLS automatically; ingress.tls=false overrides only Ingress TLS for
+  # upstream TLS termination.
+  - it: drives Ingress hostnames, ingest rules, and TLS from public, and allows ingress.tls=false for upstream TLS termination
+    set:
+      public: {hostname: app.example.com, aliases: [alt.example.com], intake: [ingest.example.com], tls: true}
+      ingress: {enabled: true}
+    templates: [templates/logfire-api-ingress.yaml]
+    asserts:
+      - equal: {path: "spec.rules[0].host", value: app.example.com}
+      - equal: {path: "spec.rules[1].host", value: alt.example.com}
+      - equal:
+          path: spec.rules[?(@.host == "ingest.example.com")].http.paths[?(@.path == "/v1/traces")].pathType
+          value: Exact
+      - equal:
+          path: spec.rules[?(@.host == "ingest.example.com")].http.paths[?(@.path == "/.well-known/oauth-protected-resource/v1")].pathType
+          value: ImplementationSpecific
+      - equal: {path: "spec.tls[0].hosts", value: [app.example.com, alt.example.com, ingest.example.com]}
+
+  - it: keeps public URLs HTTPS when public.tls=true and ingress.tls=false
+    set:
+      public: {hostname: app.example.com, tls: true}
+      ingress: {enabled: true, tls: false}
+    templates: [templates/logfire-api-ingress.yaml, templates/logfire-backend.yaml]
+    asserts:
+      - notExists: {path: spec.tls}
+        template: templates/logfire-api-ingress.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FRONTEND_HOST, value: "https://app.example.com"}
+          any: true
+        template: templates/logfire-backend.yaml
+        documentSelector: {path: kind, value: Deployment}
+
+  # A route or rule without a hostname serves every host, including an ingest-only one.
+  - it: renders no maildev Ingress with ingest-only hostnames unless a maildev hostname is set
+    set:
+      dev: {deployMaildev: true}
+      public: {hostname: app.example.com, intake: [ingest.example.com]}
+      ingress: {enabled: true}
+    templates: [templates/maildev.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+
+  - it: renders no maildev HTTPRoute with ingest-only hostnames unless a maildev hostname is set
+    set:
+      dev: {deployMaildev: true}
+      public: {hostname: app.example.com, intake: [ingest.example.com]}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: false, name: shared}
+    templates: [templates/maildev.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+
+  - it: sends browser telemetry and the default intake OAuth resource to the first ingest-only hostname
+    set: {public: {hostname: app.example.com, intake: [ingest.example.com], tls: true}}
+    templates: [templates/logfire-frontend-service-config.yaml, templates/logfire-backend.yaml]
+    asserts:
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: "rumExport: \\{ baseUrl: 'https://ingest\\.example\\.com',"
+        template: templates/logfire-frontend-service-config.yaml
+        documentSelector: {path: metadata.name, value: logfire-frontend-service-config}
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: "apiHost: window\\.location\\.host,"
+        template: templates/logfire-frontend-service-config.yaml
+        documentSelector: {path: metadata.name, value: logfire-frontend-service-config}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: INTAKE_OAUTH_RESOURCE_URL, value: "https://ingest.example.com/v1"}
+          any: true
+        template: templates/logfire-backend.yaml
+        documentSelector: {path: kind, value: Deployment}
+
+  # The exact hostname takes precedence over a wildcard in an Ingress and in the Gateway API, and
+  # logfire-service answers 404 on it for every path that is not an intake path.
+  - it: accepts a legacy wildcard frontend hostname next to an ingest-only hostname
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: ["*.example.com"]}
+      public: {intake: [ingest.example.com]}
+    templates: [templates/logfire-gateway-httproute.yaml, templates/logfire-gateway-intake-httproute.yaml]
+    asserts:
+      - equal: {path: spec.hostnames, value: ["*.example.com"]}
+        template: templates/logfire-gateway-httproute.yaml
+      - equal: {path: spec.hostnames, value: [ingest.example.com]}
+        template: templates/logfire-gateway-intake-httproute.yaml
+
+  # `null` removes a default, so the chart reads it as unset.
+  - it: reads null public values cleanly and falls back to legacy ingress settings
+    set:
+      ingress: {enabled: true, tls: true, hostnames: [app.example.com]}
+      public: null
+    templates: [templates/logfire-api-ingress.yaml, templates/logfire-frontend-service-config.yaml, templates/logfire-service-config.yaml]
+    asserts:
+      - lengthEqual: {path: spec.rules, count: 1}
+        template: templates/logfire-api-ingress.yaml
+      - equal: {path: "spec.tls[0].hosts", value: [app.example.com]}
+        template: templates/logfire-api-ingress.yaml
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: "apiHost: window\\.location\\.host,"
+        template: templates/logfire-frontend-service-config.yaml
+        documentSelector: {path: metadata.name, value: logfire-frontend-service-config}
+      - notMatchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "hv_host_ok"
+        template: templates/logfire-service-config.yaml
+
+  - it: reads null values as unset on a Gateway
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: null}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: [app.example.com], listeners: null, maildevHostname: null}
+      public: null
+    templates: [templates/logfire-gateway.yaml, templates/logfire-gateway-intake-httproute.yaml]
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 1}
+        template: templates/logfire-gateway.yaml
+
+  - it: reads a null ingress.hostnames as no Ingress hostnames when legacy gateway.hostnames sets the public URL
+    set:
+      ingress: {enabled: true, tls: true, hostnames: null}
+      gateway: {hostnames: [app.example.com]}
+    templates: [templates/logfire-api-ingress.yaml]
+    asserts:
+      - notFailedTemplate: {}
+
+  # With gateway.create: false the listeners are the customer's, so both routes carry the namespace and the
+  # sectionName as given.
+  - it: attaches the UI and the ingest-only routes to the same existing Gateway listener
+    set:
+      public: {hostname: app.example.com, intake: [ingest.example.com], tls: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: false, name: shared, namespace: infra, sectionName: web}
+    templates: [templates/logfire-gateway-httproute.yaml, templates/logfire-gateway-intake-httproute.yaml]
+    asserts:
+      - equal: {path: spec.parentRefs, value: [{name: shared, namespace: infra, sectionName: web}]}
+        template: templates/logfire-gateway-httproute.yaml
+      - equal: {path: spec.parentRefs, value: [{name: shared, namespace: infra, sectionName: web}]}
+        template: templates/logfire-gateway-intake-httproute.yaml
+
+  # With public.strictHost, HAProxy allows all listed UI hosts plus internal callers (including localhost).
+  - it: lists UI hostnames and aliases for strictHost enforcement without X-Forwarded-Host lookahead rules
+    set:
+      public: {hostname: app.example.com, aliases: [alt.example.com], strictHost: true, tls: true}
+    templates: [templates/logfire-service-config.yaml]
+    asserts:
+      - matchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "acl hv_host_ok var\\(txn.host\\) -m str app.example.com alt.example.com\\n"
+      - matchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "acl hv_host_ok var\\(txn.host\\) -m reg \\^localhost\\(:\\[0-9\\]\\+\\)\\?\\$"
+      - notMatchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "hv_fwd_unlisted"
+
+  # The exact ingest-only hostname takes precedence over a wildcard in an Ingress.
+  - it: renders wildcard Ingress hostnames as strings, for the UI next to an ingest-only hostname and for maildev
+    set:
+      dev: {deployMaildev: true}
+      ingress: {enabled: true, tls: true, hostnames: ["*.example.com"], maildevHostname: "*.mail.example.com"}
+      public: {intake: [ingest.example.com]}
+    templates: [templates/logfire-api-ingress.yaml, templates/maildev.yaml]
+    asserts:
+      - equal: {path: "spec.rules[0].host", value: "*.example.com"}
+        template: templates/logfire-api-ingress.yaml
+      - equal: {path: "spec.rules[1].host", value: ingest.example.com}
+        template: templates/logfire-api-ingress.yaml
+      - equal: {path: "spec.tls[0].hosts", value: ["*.example.com", ingest.example.com]}
+        template: templates/logfire-api-ingress.yaml
+      - equal: {path: "spec.rules[0].host", value: "*.mail.example.com"}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: Ingress}
+      - equal: {path: "spec.tls[0].hosts", value: ["*.mail.example.com"]}
+        template: templates/maildev.yaml
+        documentSelector: {path: kind, value: Ingress}

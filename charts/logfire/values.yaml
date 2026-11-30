@@ -114,7 +114,8 @@ fusionfireMaterializedViews:
 # Public Hostnames & Exposure
 # ==============================================================================
 
-# -- Public addressing for Logfire: canonical hostname, UI aliases, and URL scheme.
+# -- Public addressing for Logfire: canonical hostname, UI aliases, ingest-only
+# hostnames, URL scheme, and optional strict host enforcement.
 # Used by the app (URLs, OAuth, Dex, CORS, CSP), HAProxy, and whichever
 # Kubernetes exposure resource is enabled (`ingress`, `gateway`, or an external
 # proxy/tunnel when both are disabled).
@@ -151,6 +152,13 @@ public:
   # overridden by `ingress.tls` or `gateway.tls`.
   # @default -- nil (falls back to legacy gateway.tls / ingress.tls, default false)
   tls:
+
+  # -- Refuse UI requests (`/`, `/ui-api`, `/auth-api`) on unlisted `Host`
+  # headers with `421 Misdirected Request`. Internal callers (`logfire-service`,
+  # IP addresses, `localhost`, or empty `Host`) and non-UI backends (OTLP,
+  # `/v2/query`, `/mcp`, `/proxy`, `/integrations`, `/health`, `/.well-known`)
+  # still answer. Requires literal (non-wildcard) UI hostnames.
+  strictHost: false
 
 # ==============================================================================
 # Ingress
@@ -247,7 +255,8 @@ gateway:
   # named `<name>`, `<name>-1`, `<name>-2`, ..., where `<name>` is `https` with TLS, `http` without, or
   # each `gateway.listeners[].name`. Empty attaches the route to the whole Gateway, `<name>` attaches it to
   # the listener of each of its hostnames, and the name of one listener, such as `https-1`, attaches it to
-  # that listener only, unless `public.intake` is set, which needs empty or `<name>`. Any other name fails the render.
+  # that listener only, unless `public.intake` is set, which needs empty or `<name>`. Any other name
+  # fails the render.
   sectionName: ""
 
   # -- Gateway addresses (optional, only used when create is true).

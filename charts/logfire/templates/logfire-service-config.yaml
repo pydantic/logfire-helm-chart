@@ -9,6 +9,8 @@
 {{- $remoteMcpValues := index .Values "logfire-remote-mcp" | default dict -}}
 {{- $remoteMcpEnabled := dig "enabled" true $remoteMcpValues -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}
+{{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -65,8 +67,10 @@ stringData:
       # Always derive X-Forwarded-Host from the request Host so clients cannot spoof it.
       http-request set-header X-Forwarded-Host %[req.hdr(Host)]
       http-request set-header X-Real-IP %[src]
-      {{- if $intakeHosts }}
+      {{- if or $intakeHosts $strictHost }}
       http-request set-var-fmt(txn.host) "%[req.hdr(Host),lower]"
+      {{- end }}
+      {{- if $intakeHosts }}
 
       # Intake guard. A request for an ingest-only hostname gets 404 unless its raw path is exactly an
       # intake path, because ingress controllers differ in how they match and normalize paths. The host
@@ -76,7 +80,7 @@ stringData:
       http-request return status 404 content-type text/plain hdr Cache-Control no-store string "Not Found: this host serves only telemetry intake.\n" if intake_request !intake_path
       {{- end }}
 
-      # Backend paths.
+      # Backend paths. The path of each backend, for strict host checks and routing below.
       acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
       acl path_query_v2 path /v2/query
       acl path_dex path_beg /auth-api
@@ -96,6 +100,30 @@ stringData:
       acl path_remote_mcp path_beg /mcp/
       acl path_remote_mcp path /.well-known/oauth-protected-resource/mcp
       acl path_remote_mcp path_beg /.well-known/oauth-protected-resource/mcp/
+      {{- end }}
+
+      {{- if $strictHost }}
+
+      # Strict host enforcement. The UI answers 421 unless Host is a listed UI hostname or internal
+      # (the service name, an IP address, localhost, or empty). Matching is exact and ignores case.
+      acl hv_host_ok var(txn.host) -m str {{ join " " $listedHosts }}
+      acl hv_host_ok var(txn.host) -m reg ^logfire-service(\.{{ regexQuoteMeta .Release.Namespace }}(\.svc(\.{{ regexQuoteMeta (.Values.clusterDomain | default "cluster.local") }})?)?)?\.?(:[0-9]+)?$
+      acl hv_host_ok var(txn.host) -m reg ^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$
+      acl hv_host_ok var(txn.host) -m reg ^\[[0-9a-f:.]+\](:[0-9]+)?$
+      acl hv_host_ok var(txn.host) -m reg ^localhost(:[0-9]+)?$
+      acl hv_host_ok var(txn.host) -m reg ^$
+
+      # The UI is the static frontend, `/ui-api` and `/auth-api`. A path that another backend owns, and
+      # `/health`, answer on any host. Other layers decode the path and resolve dot-segments, so a
+      # `/ui-api/` path in another case or encoded, and a path with a `.` or `..` segment or a `%00`,
+      # is checked as the UI.
+      acl hv_hidden_ui path,url_dec -i -m beg /ui-api/
+      acl hv_hidden_ui path,url_dec -m reg (^|/)\.\.?(/|$)
+      acl hv_hidden_ui path -m sub %00
+      http-request set-var(txn.hv_ui) bool(true) if path_dex or hv_hidden_ui
+      http-request set-var(txn.hv_ui) bool(true) if !path_ingest !path_query_v2 !path_backend{{ if (get $aiGatewayValues "enabled") }} !path_ai_gateway{{ end }}{{ if $remoteMcpEnabled }} !path_remote_mcp{{ end }} !{ path /health }
+      acl hv_ui var(txn.hv_ui) -m bool
+      http-request return status 421 content-type text/plain hdr Cache-Control no-store string "Misdirected Request: this host does not serve the Logfire UI.\n" if !hv_host_ok hv_ui
       {{- end }}
 
       # Handle WebSocket upgrade headers
@@ -124,12 +152,12 @@ stringData:
       http-request set-var(txn.is_origin_allowed) bool(true) if is_allowed_origin
 
       # A browser reads `*` literally when a request has credentials, so the preflight lists the
-      # methods and request headers that clients send cross-origin and allows credentials.
+      # methods and request headers that clients send cross-origin and allows credentials. The
+      # preflight comes after strict host checks, so it gets the same answer as the request.
       http-request return status 204 hdr "Access-Control-Allow-Origin" "%[req.hdr(Origin)]" hdr "Access-Control-Allow-Credentials" "true" hdr "Vary" "Origin" hdr "Access-Control-Allow-Methods" "GET,HEAD,POST,PUT,PATCH,DELETE" hdr "Access-Control-Allow-Headers" "Authorization,Content-type,X-Logfire-Context,If-None-Match,Content-Encoding,X-PostHog-Session-Id" hdr "Access-Control-Max-Age" "1728000" if is_allowed_origin is_options cors_path
 
       http-response set-header Access-Control-Allow-Origin "%[var(txn.origin)]" if { var(txn.is_origin_allowed) -m bool }
       http-response add-header Vary Origin unless { res.hdr(Vary) -i -m str Origin }
-
 
       use_backend logfire-ingest if path_ingest
       use_backend logfire-ff-query-api if path_query_v2

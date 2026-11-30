@@ -112,6 +112,17 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
       "At least one hostname is required for Logfire. Set public.hostname (or legacy gateway.hostnames / ingress.hostnames) so the chart can generate public URLs and CORS settings." -}}
 {{- end -}}
 
+{{- /* Strict host enforcement compares the request Host literally. A wildcard never matches, so every
+UI request would get 421. */ -}}
+{{- if $public.strictHost -}}
+  {{- range (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
+    {{- if hasPrefix "*" . -}}
+      {{- fail
+          (printf "public.strictHost needs literal hostnames, but %q is a wildcard that never matches a request, so the UI would answer 421 on every host. List each hostname explicitly, or turn public.strictHost off." .) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if and $values.gateway.enabled $values.gateway.create (not $values.gateway.gatewayClassName) -}}
   {{- fail
       "gateway.gatewayClassName is required when gateway.create is true. Specify the GatewayClass name (e.g., 'istio', 'cilium', 'nginx', 'envoy-gateway')." -}}
