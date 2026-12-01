@@ -63,12 +63,13 @@ class ValuesSchemaTests(unittest.TestCase):
         for extra_args, expected_error in cases:
             with self.subTest(args=extra_args):
                 res = subprocess.run(
-                    ['helm', 'template', 'schema-test', str(CHART_DIR), '-f', str(CHART_DIR / 'values.dev.yaml'), *extra_args],
+                    ['helm', 'lint', str(CHART_DIR), '-f', str(CHART_DIR / 'values.dev.yaml'), *extra_args],
                     capture_output=True,
                     text=True,
                 )
+                combined = res.stdout + res.stderr
                 self.assertNotEqual(res.returncode, 0, f'Expected schema rejection for {extra_args}')
-                self.assertIn(expected_error, res.stderr)
+                self.assertIn(expected_error, combined)
 
 
 if __name__ == '__main__':
