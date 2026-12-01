@@ -1565,7 +1565,8 @@ contract tests keep the image `USER` and these numbers in step.
 {{- else if not (has $serviceName (list
     "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-backend-migrations"
     "logfire-backend-post-deploy-migrations" "logfire-worker" "logfire-task-runner"
-    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-ff-ingest"
+    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-fleet-control"
+    "logfire-opamp" "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"
     "logfire-ff-crud-api" "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
     "logfire-ff-compaction-worker" "logfire-ff-bcache" "logfire-ff-migrations")) -}}
@@ -1816,7 +1817,8 @@ The other in-cluster TLS clients are unaffected. They trust `LOGFIRE_CA_PATH` ex
 {{- $trusted := $ctx.Values.trustedCaBundle | default dict -}}
 {{- if and (has .serviceName (list
     "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-worker" "logfire-task-runner"
-    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-ff-ingest"
+    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-fleet-control"
+    "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"
     "logfire-ff-crud-api" "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
     "logfire-ff-compaction-worker"))
@@ -1899,6 +1901,41 @@ server {{ .name }}
 {{- if
     $tls }} ssl verify required ca-file /usr/local/etc/haproxy/ca/ca.crt sni str({{ $certificateHost }}) verifyhost {{ $certificateHost }}
 {{- if hasKey . "checkSsl" | ternary .checkSsl true }} check-ssl{{ end }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fleet: "true" when `fleet.enabled` is set. The OpAMP server and Fleet control render, `/v1/opamp`
+routes to the OpAMP server, and the backend and auth services turn their Fleet routes on.
+*/}}
+{{- define "logfire.fleet.enabled" -}}
+{{- dig "enabled" false (.Values.fleet | default dict) -}}
+{{- end -}}
+
+{{/* The OpAMP server's public listener port: the in-cluster HTTPS port with in-cluster TLS. */}}
+{{- define "logfire.fleet.opampPort" -}}
+{{- include "logfire.port" (dict "port" 4320 "root" .) -}}
+{{- end -}}
+
+{{/* Fleet control's plain HTTP port. With in-cluster TLS it also serves `inClusterTls.httpsPort`. */}}
+{{- define "logfire.fleet.controlPort" -}}
+4322
+{{- end -}}
+
+{{/*
+Where agents connect: `fleet.opampUrl`, or `/v1/opamp` on the primary hostname, `wss://` when the
+public hostname serves TLS. The backend hands this URL out in setup commands and enrollment, and
+the OpAMP server only accepts credentials issued for it.
+*/}}
+{{- define "logfire.fleet.opampUrl" -}}
+{{- $fleet := .Values.fleet | default dict -}}
+{{- if get $fleet "opampUrl" -}}
+{{- get $fleet "opampUrl" -}}
+{{- else -}}
+{{- $host := include "logfire.primary_hostname" . | trim -}}
+{{- if $host -}}
+{{- printf "%s://%s/v1/opamp" (ternary "wss" "ws" (include "logfire.effective_tls" . | eq "true")) $host -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -2097,7 +2134,7 @@ The post-deploy migrations Job name hashes this output, so keep its whitespace s
         "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
         "logfire-ff-compaction-worker" "logfire-ff-query-api" "logfire-ff-query-worker"
         "logfire-ff-ingest" "logfire-ff-ingest-processor" "logfire-ai-gateway"
-        "logfire-remote-mcp")) -}}
+        "logfire-remote-mcp" "logfire-fleet-control")) -}}
 {{- $absurdInit := and (eq $serviceName "logfire-task-runner")
     (not (has "wait-for-absurd-schema" $userNames)) -}}
 {{- if or $trustedCa $devInit $userInit $absurdInit -}}

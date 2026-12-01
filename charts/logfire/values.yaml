@@ -1058,6 +1058,33 @@ logfire-source-maps:
   # -- Enable the source-maps service.
   enabled: false
 
+# -- Fleet: manage OpenTelemetry Collectors, Logfire SDKs and the Kubernetes Operator from Logfire
+# over OpAMP. Enabling it deploys `logfire-opamp` and `logfire-fleet-control`, routes the
+# `/v1/opamp` WebSocket to `logfire-opamp`, and turns on the Fleet pages and API. Set `replicas`,
+# `resources`, `autoscaling` and scheduling under `logfire-opamp` and `logfire-fleet-control` as
+# for any workload.
+fleet:
+  # -- Deploy Fleet.
+  enabled: false
+  # -- The OpAMP URL agents connect to. Defaults to `wss://<primary hostname>/v1/opamp`
+  # (`ws://` when the hostname has no TLS). Set it when agents reach Logfire through another
+  # hostname. The path must be `/v1/opamp`.
+  opampUrl: ""
+# logfire-opamp:
+#   # -- Number of replicas. Each pod holds up to 10,000 agent WebSockets.
+#   replicas: 2
+#   resources:
+#     requests:
+#       cpu: "250m"
+#       memory: "256Mi"
+# logfire-fleet-control:
+#   # -- Number of replicas
+#   replicas: 2
+#   resources:
+#     requests:
+#       cpu: "500m"
+#       memory: "512Mi"
+
 # -- Remote MCP feature configuration. Use `logfire-remote-mcp` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
 mcp:
   # -- Enable the remote MCP service. When disabled, the deployment is not
@@ -1178,10 +1205,10 @@ logfire-remote-mcp:
 #     # -- Service annotations
 #     annotations: {}
 #   nginx:
-#     # -- Number of nginx worker processes, `auto` or a positive integer. `auto`
-#     # starts one worker per node CPU and ignores the CPU limit. Each worker adds
-#     # memory, so set a number on large nodes to stay under the memory limit.
-#     workerProcesses: auto
+#     # -- Number of nginx worker processes, `auto` or a positive integer. Defaults
+#     # to `1` so a pod with a small CPU limit does not spawn one worker per node
+#     # CPU; increase if a single worker becomes CPU-bound.
+#     workerProcesses: 1
 #   replicas: 1
 #   resources:
 #     cpu: "100m"
@@ -1918,6 +1945,10 @@ image:
   # @ignored
   remoteMcpImage: logfire-remote-mcp-prod
   # @ignored
+  opampImage: logfire-opamp
+  # @ignored
+  fleetControlImage: logfire-fleet-control-prod
+  # @ignored
   frontendImage: frontend
   # @ignored
   fusionfireImage: fusionfire
@@ -2287,6 +2318,7 @@ otel_collector:
 #    not set valueFrom)
 #  - logfire-slack-client-secret and logfire-slack-signing-secret (only when
 #    integrations.slack.clientId is set, for each one that does not set valueFrom)
+#  - logfire-fleet-transport-token (only when fleet.enabled is true; at least 32 characters)
 existingSecret:
   # -- Use an existing Secret (recommended for Argo CD users).
   enabled: false
@@ -2568,6 +2600,29 @@ sizingPresets:
       autoscaling:
         minReplicas: 1
         maxReplicas: 3
+        hpa:
+          enabled: true
+          cpuAverage: 60
+      pdb:
+        maxUnavailable: 1
+    # Fleet (only when fleet.enabled). Each logfire-opamp pod holds its agents' WebSockets, and a
+    # scale-down closes them, so it runs a fixed count rather than an autoscaler.
+    logfire-opamp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+      pdb:
+        maxUnavailable: 1
+    logfire-fleet-control:
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "512Mi"
+      autoscaling:
+        minReplicas: 1
+        maxReplicas: 2
         hpa:
           enabled: true
           cpuAverage: 60
@@ -2921,6 +2976,31 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
+    # Fleet (only when fleet.enabled). Each logfire-opamp pod holds its agents' WebSockets, and a
+    # scale-down closes them, so it runs a fixed count rather than an autoscaler.
+    logfire-opamp:
+      replicas: 2
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+      pdb:
+        maxUnavailable: 1
+      spreadAcrossZones: true
+    logfire-fleet-control:
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "512Mi"
+      autoscaling:
+        minReplicas: 2
+        maxReplicas: 4
+        hpa:
+          enabled: true
+          cpuAverage: 60
+      pdb:
+        maxUnavailable: 1
+      spreadAcrossZones: true
     logfire-ff-query-api:
       spreadAcrossZones: true
       resources:
@@ -3363,6 +3443,55 @@ sizingPresets:
           labelSelector:
             matchLabels:
               app.kubernetes.io/component: logfire-remote-mcp
+    # Fleet (only when fleet.enabled). Each logfire-opamp pod holds its agents' WebSockets, and a
+    # scale-down closes them, so it runs a fixed count rather than an autoscaler.
+    logfire-opamp:
+      replicas: 2
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+      pdb:
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-opamp
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-opamp
+    logfire-fleet-control:
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "512Mi"
+      autoscaling:
+        minReplicas: 2
+        maxReplicas: 6
+        hpa:
+          enabled: true
+          cpuAverage: 60
+      pdb:
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-fleet-control
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-fleet-control
     logfire-ff-query-api:
       resources:
         requests:

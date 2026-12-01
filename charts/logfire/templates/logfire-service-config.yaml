@@ -7,6 +7,7 @@
 {{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . -}}
 {{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" . -}}
 {{- $remoteMcpEnabled := include "logfire.mcp.enabled" . -}}
+{{- $fleetEnabled := include "logfire.fleet.enabled" . | eq "true" -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}
 {{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
@@ -97,6 +98,9 @@ stringData:
       acl path_ai_gateway path /.well-known/oauth-protected-resource/proxy
       acl path_ai_gateway path_beg /.well-known/oauth-protected-resource/proxy/
       {{- end }}
+      {{- if $fleetEnabled }}
+      acl path_opamp path /v1/opamp
+      {{- end }}
       {{- if $remoteMcpEnabled }}
       acl path_remote_mcp path /mcp
       acl path_remote_mcp path_beg /mcp/
@@ -123,7 +127,7 @@ stringData:
       acl hv_hidden_ui path,url_dec -m reg (^|/)\.\.?(/|$)
       acl hv_hidden_ui path -m sub %00
       http-request set-var(txn.hv_ui) bool(true) if path_dex or hv_hidden_ui
-      http-request set-var(txn.hv_ui) bool(true) if !path_ingest !path_query_v2 !path_backend{{ if $aiGatewayEnabled }} !path_ai_gateway{{ end }}{{ if $remoteMcpEnabled }} !path_remote_mcp{{ end }} !{ path /health }
+      http-request set-var(txn.hv_ui) bool(true) if !path_ingest !path_query_v2 !path_backend{{ if $aiGatewayEnabled }} !path_ai_gateway{{ end }}{{ if $remoteMcpEnabled }} !path_remote_mcp{{ end }}{{ if $fleetEnabled }} !path_opamp{{ end }} !{ path /health }
       acl hv_ui var(txn.hv_ui) -m bool
       http-request return status 421 content-type text/plain hdr Cache-Control no-store string "Misdirected Request: this host does not serve the Logfire UI.\n" if !hv_host_ok hv_ui
       {{- end }}
@@ -134,6 +138,9 @@ stringData:
 
       {{- /* The upstream names are the `serviceName` of each backend below. */}}
       {{- $upstreamServices := list "logfire-backend" "logfire-frontend-service" "logfire-dex" "logfire-ff-ingest" "logfire-ff-query-api" "logfire-ai-gateway" "logfire-remote-mcp" }}
+      {{- if $fleetEnabled }}
+      {{- $upstreamServices = append $upstreamServices "logfire-opamp" }}
+      {{- end }}
 
       # HAProxy sends each upstream `<service>.<namespace>.svc.<clusterDomain>` as Host, and a service
       # may put that name in a redirect. Keep only the path and query, so the browser stays on the host
@@ -164,6 +171,9 @@ stringData:
       use_backend logfire-ingest if path_ingest
       use_backend logfire-ff-query-api if path_query_v2
       use_backend logfire-dex if path_dex
+      {{- if $fleetEnabled }}
+      use_backend logfire-opamp if path_opamp
+      {{- end }}
       {{- if $aiGatewayEnabled }}
       use_backend logfire-ai-gateway if path_ai_gateway
       {{- end }}
@@ -250,6 +260,24 @@ stringData:
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-remote-mcp") }}
       {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-remote-mcp" "serviceName" "logfire-remote-mcp" "cleartextPort" 8005 "options" "check resolvers kubernetes") | nindent 6 }}
+    {{- end }}
+
+    {{- if $fleetEnabled }}
+    backend logfire-opamp
+      # Each agent holds one WebSocket. New sockets go to the pod with the fewest.
+      balance leastconn
+      # The public listener serves only /v1/opamp; the health route is on the plain admin port.
+      option httpchk
+      http-check send meth GET uri /health/ready ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-opamp") }}
+      http-check expect status 200
+      timeout connect 3s
+      timeout server 60s
+      # An upgraded socket stays open between an agent's heartbeats (30 s by default). The server
+      # closes each socket itself before it is an hour old.
+      timeout tunnel 3600s
+
+      http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-opamp") }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-opamp" "serviceName" "logfire-opamp" "cleartextPort" 4320 "options" "check port 4321 resolvers kubernetes" "checkSsl" false) | nindent 6 }}
     {{- end }}
 
     backend logfire-backend

@@ -69,9 +69,9 @@ def test_a_redirect_to_a_logfire_service_keeps_only_its_path(default: Proxy, loc
 
 
 def test_every_upstream_service_that_haproxy_names_is_rewritten() -> None:
-    values = {**HOSTS, "logfire-ai-gateway": {"enabled": True}}
+    values = {**HOSTS, "logfire-ai-gateway": {"enabled": True}, "fleet": {"enabled": True}}
     named = set(re.findall(r"(?m)^\s*http-request set-header Host (logfire-[^.]+)\.default\.svc", render_config(values)))
-    assert len(named) == 7
+    assert len(named) == 8
     with running_proxy(values) as proxy:
         for service in sorted(named):
             reply = proxy.send("/", APP, [("X-Stub-Location", f"http://{service}.default.svc.cluster.local:8000/p")])
@@ -162,7 +162,7 @@ def test_strict_host_answers_421_on_unlisted_host_and_allows_aliases_and_interna
         assert validating.send(path, "alt.example.com").status == 200, path
         for host in ("other.example.com", f"{APP}.evil.example", f"{APP}:8443"):
             assert validating.send(path, host).status == 421, (path, host)
-    for path in ("/v1/traces", "/v2/query", "/mcp", "/proxy", "/health"):
+    for path in ("/v1/traces", "/v2/query", "/mcp", "/proxy", "/v1/opamp", "/health"):
         assert validating.send(path, "other.example.com").status == 200, path
     assert preflight(validating, ORIGIN, host="other.example.com").status == 421, "a preflight gets the same answer"
     assert preflight(validating, ORIGIN).status == 204
