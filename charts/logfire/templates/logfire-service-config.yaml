@@ -82,7 +82,7 @@ stringData:
 
       # Backend paths. The path of each backend, for strict host checks and routing below.
       acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
-      {{- if dig "enabled" false (index .Values "logfire-source-maps" | default dict) }}
+      {{- if (include "logfire.sourceMaps.enabled" .) }}
       acl path_ingest path_beg -i /v1/sourcemaps/
       {{- end }}
       acl path_query_v2 path /v2/query

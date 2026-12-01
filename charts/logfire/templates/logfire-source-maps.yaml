@@ -1,4 +1,4 @@
-{{- if dig "enabled" false (index .Values "logfire-source-maps" | default dict) }}
+{{- if (include "logfire.sourceMaps.enabled" .) }}
 {{- $serviceName := "logfire-source-maps" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $servicePort := 8003 }}

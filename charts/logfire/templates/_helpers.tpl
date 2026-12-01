@@ -2241,7 +2241,7 @@ uploads there, the worker deletes from it, and Fusionfire ingest reads from it. 
 under the shared object store, not on one pod's disk. Empty when the service is disabled.
 */}}
 {{- define "logfire.sourceMapsObjectStoreUri" -}}
-{{- if dig "enabled" false (index .Values "logfire-source-maps" | default dict) -}}
+{{- if (include "logfire.sourceMaps.enabled" .) -}}
 {{- printf "%s/_source_maps" (include "logfire.objectStoreUri" .) -}}
 {{- end -}}
 {{- end -}}
