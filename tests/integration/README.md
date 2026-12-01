@@ -51,6 +51,9 @@ The release checks cover:
 | Query errors | v1/v2 legacy and problem-response negotiation, including the public error URL |
 | Variable SSE | An immediate first frame reaches the client through the service |
 | Metric storage | An ingested counter is queried through its value struct |
+| Source maps | Scoped upload, catalog check, object-store persistence, and idempotent re-upload through `/v1/sourcemaps/` |
+| AI Gateway | `/proxy/models` routing, auth rejection, and `project:gateway_proxy` resolution via `logfire-backend-auth` |
+| Live View streaming | WebSocket tailing over `/ff/stream-live/` delivers both Arrow IPC record frames and availability watermarks |
 | Frontend contracts | The image serves its build identity, worker and frame policies, and setup Markdown |
 
 `test_haproxy_edge.py` needs no cluster. It renders the chart with `helm template`, runs the pinned HAProxy
