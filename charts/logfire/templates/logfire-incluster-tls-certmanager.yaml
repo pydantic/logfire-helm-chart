@@ -37,6 +37,10 @@
 {{- $certServices = append $certServices (dict "serviceName" "logfire-fleet-control") }}
 {{- end -}}
 
+{{- if (.Values.agentSandboxes | default dict).enabled }}
+{{- $certServices = concat $certServices (list (dict "serviceName" "monty-controller") (dict "serviceName" "monty-reconciler") (dict "serviceName" "monty-admission") (dict "serviceName" "monty-relay") (dict "serviceName" "monty-broker")) }}
+{{- end }}
+
 {{- if $autoIssuer }}
 apiVersion: cert-manager.io/v1
 kind: Issuer
@@ -120,6 +124,9 @@ spec:
     algorithm: RSA
     size: 2048
     rotationPolicy: Never
+  {{- if has $serviceName (list "monty-controller" "monty-reconciler" "monty-relay" "monty-broker") }}
+  usages: [digital signature, key encipherment, server auth, client auth]
+  {{- end }}
   dnsNames:
     - {{ $serviceName }}
     - {{ printf "%s.%s" $serviceName $namespace }}

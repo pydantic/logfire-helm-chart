@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.2](https://img.shields.io/badge/Version-0.16.2-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.3-rc.2](https://img.shields.io/badge/Version-0.16.3--rc.2-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -842,8 +842,9 @@ Setting it replaces the Redis pod, and FusionFire pods that start before the new
 
 ### Istio service mesh
 
-Every Logfire pod can run with an Istio sidecar, under STRICT or PERMISSIVE mTLS, including split query mode (`logfire-ff-query-worker.enabled: true`).
+The base Logfire workloads can run with an Istio sidecar, under STRICT or PERMISSIVE mTLS, including split query mode (`logfire-ff-query-worker.enabled: true`).
 CI installs the chart into Istio with STRICT mTLS and runs the integration suite.
+The optional [Agent Sandboxes extension](agent-sandboxes.md#service-meshes) does not yet support injected sidecars.
 
 Istio must inject native sidecars.
 Istio 1.27 and later do this by default on Kubernetes 1.29 and later.
@@ -957,6 +958,12 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 |------------|------|---------|
 | oci://quay.io/jetstack/charts | cert-manager | v1.19.2 |
 
+## Agent Sandboxes
+
+This optional feature requires Kubernetes 1.25 or later with CRD CEL validation enabled.
+Kubernetes 1.29 or later is recommended. The base chart's minimum version stays at 1.23.
+See [Agent Sandboxes](agent-sandboxes.md) for prerequisites, configuration and verification.
+
 ## Values
 
 | Key | Type | Default | Description |
@@ -972,6 +979,30 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | adminEmail | string | nil (falls back to `admin.email`) | @deprecated Use `admin.email` instead (will be removed in 0.17.0). |
 | adminSecret | object | `{"annotations":{},"enabled":false,"name":""}` | @deprecated Use `admin.existingSecret` instead (will be removed in 0.17.0). |
 | affinity | object | `{}` | Node/Pod affinity applied to all workloads |
+| agentSandboxes | object | `{"allowedOrganizations":[],"broker":{"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"250m","memory":"512Mi"}},"serviceAccountAnnotations":{}},"capacityOwnerId":"","control":{"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"250m","memory":"512Mi"}}},"createWorkerNamespace":true,"enabled":false,"existingSecret":"","imageRepository":"us-docker.pkg.dev/pydantic-public-registries/agent-sandboxes/","images":{"admission":"logfire-monty-admission","control":"logfire-monty-control-prod","relay":"logfire-monty-relay","worker":"monty-worker"},"pressureEnabled":false,"profilesEnabled":true,"relay":{"maxSessions":256,"replicas":2,"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"250m","memory":"256Mi"}}},"snapshotQuota":{"bytes":1073741824,"objects":1000,"retentionSeconds":604800},"snapshotUri":"","stores":{"postgresSecret":{"authKey":"authDsn","migrationKey":"migrationDsn","name":"","runtimeKey":"runtimeDsn"},"postgresTopology":"direct","redisSecret":{"key":"dsn","name":""},"restrictRuntimeRoles":true},"volumesEnabled":false,"workerManagedSessions":{"bankTarget":1,"enabled":false,"issuerSecret":{"key":"seed","name":""},"publicKey":""},"workerNamespace":"","workers":{"ceiling":8,"cpuLimitMillicores":1000,"cpuRequestMillicores":500,"dnsEgress":[{"ports":[{"port":53,"protocol":"UDP"},{"port":53,"protocol":"TCP"}],"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}]}],"extraEgress":[],"memoryMiB":1024,"nodeSelector":{},"runtimeClassName":"","tolerations":[],"updateStrategy":"Recreate","warmReplicas":1}}` | Optional project-scoped Agent Sandboxes. Requires the upstream Agent Sandbox operator with v1beta1 core and extension CRDs, plus an isolated worker runtime. |
+| agentSandboxes.allowedOrganizations | list | `[]` | Explicit organization UUIDs permitted to use sandboxes. |
+| agentSandboxes.broker.serviceAccountAnnotations | object | `{}` | Optional cloud identity annotations. Only the broker receives storage credentials. |
+| agentSandboxes.capacityOwnerId | string | `""` | Stable installation UUID shared by admission replicas. Required when enabled. Keep this value across restarts, upgrades and rollbacks. |
+| agentSandboxes.createWorkerNamespace | bool | `true` | Create and retain the worker namespace. Disable when an administrator supplies it. |
+| agentSandboxes.existingSecret | string | `""` | Existing Secret with management, controller, state, relay, snapshot, snapshot-admin, volume, volume-admin and telemetry keys. Empty creates a Secret. |
+| agentSandboxes.imageRepository | string | `"us-docker.pkg.dev/pydantic-public-registries/agent-sandboxes/"` | Registry prefix for the Monty images, with a trailing slash. Override it to use a mirror. |
+| agentSandboxes.images | object | `{"admission":"logfire-monty-admission","control":"logfire-monty-control-prod","relay":"logfire-monty-relay","worker":"monty-worker"}` | Repository names under imageRepository. Each uses the chart's platform image tag. |
+| agentSandboxes.pressureEnabled | bool | `false` | Read worker resource metrics for pressure sensing. Requires a metrics.k8s.io provider. Enables the controller's namespaced PodMetrics RBAC. Session capacity limits remain active when disabled. |
+| agentSandboxes.profilesEnabled | bool | `true` | Workbench and saved execution profiles. |
+| agentSandboxes.snapshotUri | string | `""` | Snapshot prefix. Empty uses <objectStore.uri>/monty-snapshots. |
+| agentSandboxes.stores | object | `{"postgresSecret":{"authKey":"authDsn","migrationKey":"migrationDsn","name":"","runtimeKey":"runtimeDsn"},"postgresTopology":"direct","redisSecret":{"key":"dsn","name":""},"restrictRuntimeRoles":true}` | Independent runtime stores. The PostgreSQL database must differ from the canonical database. |
+| agentSandboxes.stores.restrictRuntimeRoles | bool | `true` | Grant the runtime and auth logins only the access they need, through the pre-created `NOLOGIN` roles `monty_runtime` and `monty_auth`. When false, no roles are needed, and the three DSN keys may hold the same schema-owning login. |
+| agentSandboxes.volumesEnabled | bool | `false` | Opt-in file volumes. Requires profiles. |
+| agentSandboxes.workerManagedSessions.bankTarget | int | `1` | Initial delegated bank target per project, between 1 and 128. |
+| agentSandboxes.workerManagedSessions.enabled | bool | `false` | Reserve session capacity in batches and let each worker enforce its grant. Keep the signing key stable across upgrades. Requires the matching public key below. |
+| agentSandboxes.workerManagedSessions.issuerSecret.key | string | `"seed"` | Secret key with a 32-byte Ed25519 signing seed encoded as 64 hexadecimal characters. |
+| agentSandboxes.workerManagedSessions.issuerSecret.name | string | `""` | Pre-created Secret in the chart namespace. Only admission reads this key. |
+| agentSandboxes.workerManagedSessions.publicKey | string | `""` | Matching 32-byte Ed25519 public key, encoded as 64 hexadecimal characters. Workers receive only this value. |
+| agentSandboxes.workerNamespace | string | `""` | Worker namespace. Empty derives <release namespace>-sandboxes. |
+| agentSandboxes.workers.dnsEgress | list | `[{"ports":[{"port":53,"protocol":"UDP"},{"port":53,"protocol":"TCP"}],"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}]}]` | DNS NetworkPolicy egress rules. Replace for custom DNS namespaces, ports or node-local IPs. An empty list removes the DNS exception. Other worker egress stays restricted. |
+| agentSandboxes.workers.extraEgress | list | `[]` | Additional worker egress rules for administrator-approved destinations. |
+| agentSandboxes.workers.runtimeClassName | string | `""` | Installed RuntimeClass for untrusted code, such as gvisor or kata. |
+| agentSandboxes.workers.updateStrategy | string | `"Recreate"` | Recreate replaces unclaimed spares only. Claimed workers need an explicit drain. |
 | ai.azureOpenAi.apiKey | string | `nil` | Azure OpenAI API key. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
 | ai.azureOpenAi.apiVersion | string | `nil` | Azure OpenAI API version |
 | ai.azureOpenAi.endpoint | string | `nil` | Azure OpenAI endpoint |
@@ -1283,6 +1314,3 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | webPush.enabled | bool | `false` | Let users turn on browser push notifications for alerts. Needs the deployment to be served over HTTPS, since browsers register a service worker only on a secure origin. While this is false the settings panel reports push as unavailable. |
 | webPush.privateKey | string | `nil` | VAPID private key: 32 bytes of P-256 private scalar, unpadded base64url, as `npx web-push generate-vapid-keys` prints it. Leave empty to have the chart generate one and keep it across upgrades. Can also be a map with valueFrom (e.g., secretKeyRef) that reads your own Secret. Replacing it unregisters every device that had push on, which each browser recovers from by subscribing again on its next visit. |
 | webPush.subject | string | `""` | Contact the push service operator can reach you on, a `mailto:` or `https:` URL (RFC 8292). Defaults to `mailto:` and `adminEmail`. |
-
-----------------------------------------------
-Autogenerated from chart metadata using [helm-docs v1.14.2](https://github.com/norwoodj/helm-docs/releases/v1.14.2)
