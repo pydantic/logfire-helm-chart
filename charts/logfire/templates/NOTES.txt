@@ -7,18 +7,18 @@ To learn more about the release, try:
   $ helm status {{ .Release.Name }}
   $ helm get all {{ .Release.Name }}
 
-{{- if .Values.ingress.enabled }}
+{{- if or .Values.ingress.enabled .Values.gateway.enabled }}
 You can access Logfire at: {{ include "logfire.url" . }}
 {{- else }}
-Logfire is not exposed through an ingress. To access the application, you can:
+Logfire is not exposed through an Ingress or Gateway. To access the application, you can:
 
 1. Port-forward the frontend service:
    kubectl port-forward svc/logfire-service 8080:8080 -n {{ .Release.Namespace }}
 Then access:
   - http://localhost:8080
-{{- end }}
 
-Or set up your own Ingress / tunneling to these services.
+Or set up your own Ingress / Gateway / tunneling to these services.
+{{- end }}
 
 {{- if .Values.dev.deployPostgres }}
 A PostgreSQL database has been deployed as part of this installation.
@@ -31,7 +31,7 @@ When configuring authentication with an external provider, set the redirect URI 
 - {{ printf "%s/auth-api/callback" (include "logfire.url" .) }}
 
 An admin account was created with access to Logfire's own internal observability.
-The email address used is {{ .Values.adminEmail }}.
+The email address used is {{ include "logfire.admin.email" . }}.
 You'll need to reset the password to log in.
 This admin account has no special access over other accounts or new organizations / projects you might create.
 
@@ -43,3 +43,11 @@ fails TLS verification. See the In-cluster HTTPS docs.
 {{- end }}
 
 For more information and documentation, visit: https://logfire.pydantic.dev/docs/
+{{- $deprecated := (include "logfire.deprecatedKeys" . | fromJson).items }}
+{{- if $deprecated }}
+
+DEPRECATION WARNINGS (deprecated in 0.16.0, scheduled for removal in 0.17.0):
+{{- range $deprecated }}
+  - {{ . }}
+{{- end }}
+{{- end }}

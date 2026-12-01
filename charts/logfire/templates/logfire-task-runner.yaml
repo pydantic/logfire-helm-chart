@@ -20,16 +20,20 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if (index .Values "logfire-ai-gateway" "enabled") }}
-        {{- $gwEx := get .Values "existingGatewaySecret" | default dict }}
-        {{- if or (not (get $gwEx "enabled")) (empty (get $gwEx "annotations")) }}
+        {{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . }}
+        {{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
+        {{- if $aiGatewayEnabled }}
+        {{- if or (not (get $gwSecret "enabled")) (empty (get $gwSecret "annotations")) }}
         {{- include "logfire.gatewaySecretChecksumAnnotations" (dict "ctx" .) | nindent 8 }}
         {{- end }}
         {{- end }}
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "smtp.")) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
@@ -102,14 +106,14 @@ spec:
             {{- end }}
             - name: FRONTEND_HOST
               value: {{ include "logfire.url" . | quote }}
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if $aiGatewayEnabled }}
             - name: GATEWAY_BASE_URL
               value: "{{ include "logfire.scheme" . }}://logfire-ai-gateway:{{ include "logfire.port" (dict "port" 8788 "root" .) }}"
             - name: GATEWAY_INTERNAL_SECRET
               valueFrom:
                 secretKeyRef:
                   key: internalSecret
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingGatewaySecret "secretName" "gateway-internal-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $gwSecret "secretName" "gateway-internal-secret") }}
             {{- end }}
             {{ if .Values.dev.deployMaildev }}
             - name: SMTP_SERVER
@@ -130,9 +134,9 @@ spec:
             - name: SMTP_USERNAME
 {{ include "logfire.envValue" (dict "value" .Values.smtp.username) | indent 14 }}
             - name: SMTP_PASSWORD
-{{ include "logfire.envValue" (dict "value" .Values.smtp.password) | indent 14 }}
+{{ include "logfire.credentialEnvValue" (dict "ctx" . "key" "smtp.password" "value" .Values.smtp.password) | indent 14 }}
             - name: SMTP_USE_TLS
-              value: {{ .Values.smtp.use_tls | quote }}
+              value: {{ include "logfire.smtp.useTls" . | quote }}
             {{ end }}
             {{- include "logfire.emailSenderEnv" . | nindent 12 }}
             {{- include "logfire.smtp.tlsEnv" . | nindent 12 }}
@@ -148,5 +152,4 @@ spec:
         {{- include "logfire.tmpVolume" . | nindent 8 }}
         {{- include "logfire.inClusterTls.caBundle.volume" (dict "ctx" .) | nindent 8 }}
         {{- include "logfire.trustedCa.volumes" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
-{{- template "logfire.autoscaler" (dict "Values" .Values "serviceName" $serviceName) }}
-{{- template "logfire.pdb" (dict "root" $ "serviceName" $serviceName) }}
+{{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}

@@ -81,12 +81,7 @@ spec:
               readOnly: true
             {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "mountPath" "/usr/local/etc/haproxy/tls") | nindent 12 }}
             {{- include "logfire.inClusterTls.caBundle.volumeMount" (dict "ctx" . "mountPath" "/usr/local/etc/haproxy/ca") | nindent 12 }}
-          lifecycle:
-            preStop:
-              exec:
-                command:
-                  - "sleep"
-                  - "5"
+          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           ports:
             - containerPort: 8080
             {{- include "logfire.inClusterTls.https.containerPort" (dict "ctx" .) | nindent 12 }}
@@ -95,10 +90,6 @@ spec:
           env:
             - name: OTEL_SERVICE_NAME
               value: {{ $serviceName }}
-            {{ if eq (.Values.ingress.tls | default false) false }}
-            - name: E2E
-              value: "true"
-            {{ end }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end}}
@@ -127,5 +118,4 @@ spec:
               - key: haproxy.cfg
                 path: haproxy.cfg
 
-{{- template "logfire.autoscaler" (dict "Values" .Values "serviceName" $serviceName) }}
-{{- template "logfire.pdb" (dict "root" $ "serviceName" $serviceName) }}
+{{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}
