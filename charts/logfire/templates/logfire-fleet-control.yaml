@@ -142,6 +142,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-fleet-transport-token") }}
                   key: logfire-fleet-transport-token
+            # Optional secondary transport token accepted during zero-downtime rotation.
+            - name: FLEET_TRANSPORT_ROTATING_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-fleet-transport-token") }}
+                  key: logfire-fleet-transport-rotating-token
+                  optional: true
             {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
             - name: HTTPS_PORT
               value: "{{ .Values.inClusterTls.httpsPort }}"
