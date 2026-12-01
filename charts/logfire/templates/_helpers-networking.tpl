@@ -229,15 +229,15 @@ backend, the intake OAuth metadata, the SDK's token check and the health check. 
 
 {{/* Public OTLP intake resource URL (RFC 8707 audience). */}}
 {{- define "logfire.intakeOauthResourceUrl" -}}
-{{- .Values.intakeOauth.resourceUrl | default (printf "%s/v1" (include "logfire.intake_base_url" . | trim)) -}}
+{{- dig "intakeOauthResourceUrl" "" (.Values.public | default dict) | default (printf "%s/v1" (include "logfire.intake_base_url" . | trim)) -}}
 {{- end -}}
 
 {{/* Public AI gateway resource URL (RFC 8707 audience). */}}
 {{- define "logfire.gatewayOauthResourceUrl" -}}
-{{- $gwOauth := include "logfire.aiGateway.oauth" . | fromJson -}}
+{{- $gwOauth := dig "oauth" dict (.Values.aiGateway | default dict) -}}
 {{- if get $gwOauth "resourceUrl" -}}
 {{- get $gwOauth "resourceUrl" -}}
-{{- else if (include "logfire.aiGateway.enabled" .) -}}
+{{- else if (include "logfire.aiGatewayEnabled" .) -}}
 {{- printf "%s/proxy" (include "logfire.url" . | trim) -}}
 {{- end -}}
 {{- end -}}

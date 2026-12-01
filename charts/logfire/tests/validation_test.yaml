@@ -10,7 +10,8 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
+  admin:
+    email: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
@@ -18,7 +19,7 @@ set:
 tests:
   - it: rejects a valueFrom exporter header with other keys
     set:
-      otel_collector.exporter.headers.Authorization:
+      telemetry.collector.exporter.headers.Authorization:
         value: Bearer x
         valueFrom:
           secretKeyRef: {name: my-headers, key: authorization}
@@ -28,7 +29,7 @@ tests:
 
   - it: rejects a valueFrom exporter header that is not a single source
     set:
-      otel_collector.exporter.headers.Authorization.valueFrom:
+      telemetry.collector.exporter.headers.Authorization.valueFrom:
         secretKeyRef: {name: old, key: auth}
         configMapKeyRef: {name: new, key: auth}
     asserts:
@@ -37,14 +38,14 @@ tests:
 
   - it: rejects a valueFrom exporter header that is not a map
     set:
-      otel_collector.exporter.headers.Authorization.valueFrom: plain
+      telemetry.collector.exporter.headers.Authorization.valueFrom: plain
     asserts:
       - failedTemplate:
           errorPattern: 'exactly one source'
 
   - it: rejects a valueFrom exporter header with an incomplete secretKeyRef
     set:
-      otel_collector.exporter.headers.Authorization.valueFrom:
+      telemetry.collector.exporter.headers.Authorization.valueFrom:
         secretKeyRef: {name: my-headers}
     asserts:
       - failedTemplate:
@@ -52,7 +53,7 @@ tests:
 
   - it: rejects exporter headers that map to the same environment variable
     set:
-      otel_collector.exporter.headers:
+      telemetry.collector.exporter.headers:
         "X-Meta.---__----_Key": demo-one
         "X-Meta.-_-..-_.._Key": demo-two
     asserts:
@@ -61,7 +62,7 @@ tests:
 
   - it: rejects a collector env list entry that the chart sets for an exporter header
     set:
-      otel_collector.exporter.headers.X-Tenant: acme
+      telemetry.collector.exporter.headers.X-Tenant: acme
       logfire-otel-collector.env:
         - name: LOGFIRE_EXPORTER_HEADER_X_TENANT_8ca2ee3d
           value: other
@@ -71,7 +72,7 @@ tests:
 
   - it: rejects a collector env entry that the chart sets for an exporter header
     set:
-      otel_collector.exporter.headers.X-Tenant: acme
+      telemetry.collector.exporter.headers.X-Tenant: acme
       logfire-otel-collector.env.LOGFIRE_EXPORTER_HEADER_X_TENANT_8ca2ee3d: other
     asserts:
       - failedTemplate:
@@ -79,7 +80,7 @@ tests:
 
   - it: rejects extra exporters that replace the backend exporter
     set:
-      otel_collector.extraExporters:
+      telemetry.collector.extraExporters:
         otlp_http:
           endpoint: https://elsewhere.example.com
     asserts:
@@ -88,7 +89,7 @@ tests:
 
   - it: rejects extra processors that replace the memory limiter
     set:
-      otel_collector.extraProcessors:
+      telemetry.collector.extraProcessors:
         memory_limiter:
           limit_mib: 1
     asserts:
@@ -97,7 +98,7 @@ tests:
 
   - it: rejects extra pipelines that replace backend metrics
     set:
-      otel_collector.extraPipelines:
+      telemetry.collector.extraPipelines:
         metrics:
           exporters: [debug]
     asserts:
@@ -106,7 +107,7 @@ tests:
 
   - it: reserves the Prometheus pipeline even while disabled
     set:
-      otel_collector.extraPipelines:
+      telemetry.collector.extraPipelines:
         metrics/prometheus:
           exporters: [debug]
     asserts:
@@ -115,14 +116,14 @@ tests:
 
   - it: rejects an exporter list
     set:
-      otel_collector.extraExporters: [googlecloud]
+      telemetry.collector.extraExporters: [googlecloud]
     asserts:
       - failedTemplate:
           errorPattern: 'extraExporters must be a map'
 
   - it: reserves the collector self-metric pipeline
     set:
-      otel_collector.extraPipelines:
+      telemetry.collector.extraPipelines:
         metrics/self:
           exporters: [debug]
     asserts:
@@ -131,7 +132,7 @@ tests:
 
   - it: reserves the collector self-metric identity processor
     set:
-      otel_collector.extraProcessors:
+      telemetry.collector.extraProcessors:
         resource/self:
           attributes: []
     asserts:
@@ -140,11 +141,11 @@ tests:
 
   - it: preserves custom self-metric components when built-in forwarding is disabled
     set:
-      otel_collector.selfMetrics.enabled: false
-      otel_collector.extraProcessors:
+      telemetry.collector.selfMetrics.enabled: false
+      telemetry.collector.extraProcessors:
         resource/self:
           attributes: []
-      otel_collector.extraPipelines:
+      telemetry.collector.extraPipelines:
         metrics/self:
           receivers: [otlp]
           processors: [resource/self]
@@ -156,26 +157,37 @@ tests:
 
   - it: rejects a processor list
     set:
-      otel_collector.extraProcessors: [resourcedetection]
+      telemetry.collector.extraProcessors: [resourcedetection]
     asserts:
       - failedTemplate:
           errorPattern: 'extraProcessors must be a map'
 
   - it: rejects a pipeline list
     set:
-      otel_collector.extraPipelines: [metrics/gcp]
+      telemetry.collector.extraPipelines: [metrics/gcp]
     asserts:
       - failedTemplate:
           errorPattern: 'extraPipelines must be a map'
 
-  - it: existingSecret.enabled=true with empty name fails validation
+  - it: secrets.existingSecret.enabled=true with empty name fails validation
     set:
-      existingSecret:
-        enabled: true
-        name: ""
+      secrets:
+        existingSecret:
+          enabled: true
+          name: ""
     asserts:
       - failedTemplate:
-          errorMessage: "existingSecret.name is required when existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-meta-frontend-token, logfire-jwt-secret and logfire-unsubscribe-secret keys."
+          errorPattern: secrets\.existingSecret\.name is required when secrets\.existingSecret\.enabled is true
+
+  - it: secrets.shareExistingSecret=true with empty secrets.existingSecret.name fails validation
+    set:
+      secrets:
+        shareExistingSecret: true
+        existingSecret:
+          name: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: secrets\.existingSecret\.name is required when secrets\.shareExistingSecret is true
 
   - it: rejects empty template result in production
     set:
@@ -564,58 +576,60 @@ tests:
   # --- public hostnames ---
   - it: requires at least one public hostname
     set:
-      ingress:
-        hostnames: []
-      gateway:
-        hostnames: []
+      public:
+        hostname: ""
     asserts:
       - failedTemplate:
           errorPattern: 'At least one hostname is required for Logfire'
 
   # --- postgres and dex storage ---
-  - it: requires postgresSecret.name when postgresSecret is enabled
+  - it: requires postgres.existingSecret.name when postgres.existingSecret is enabled
     set:
       dev:
         deployPostgres: false
-      postgresSecret:
-        enabled: true
-        name: ""
+      postgres:
+        existingSecret:
+          enabled: true
+          name: ""
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'postgresSecret\.name is required'
+          errorPattern: 'postgres\.existingSecret\.name is required'
 
-  - it: requires postgresDsn without dev postgres or a secret
+  - it: requires postgres.dsn without dev postgres or a secret
     set:
       dev:
         deployPostgres: false
-      postgresDsn: ""
-      postgresFFDsn: ""
+      postgres:
+        dsn: ""
+        ffDsn: ""
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'postgresDsn is required'
+          errorPattern: 'postgres\.dsn is required'
 
-  - it: requires postgresFFDsn without dev postgres or a secret
+  - it: requires postgres.ffDsn without dev postgres or a secret
     set:
       dev:
         deployPostgres: false
-      postgresDsn: postgres://crud
-      postgresFFDsn: ""
+      postgres:
+        dsn: postgres://crud
+        ffDsn: ""
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'postgresFFDsn is required'
+          errorPattern: 'postgres\.ffDsn is required'
 
   - it: requires the Dex postgres host when Dex stores state in postgres
     set:
       dev:
         deployPostgres: false
-      postgresDsn: postgres://crud
-      postgresFFDsn: postgres://ff
+      postgres:
+        dsn: postgres://crud
+        ffDsn: postgres://ff
       logfire-dex:
         config:
           storage:
@@ -629,27 +643,28 @@ tests:
           errorPattern: 'storage\.config\.host is required'
 
   # --- secrets ---
-  - it: requires adminSecret.name when adminSecret is enabled
+  - it: requires admin.existingSecret.name when admin.existingSecret is enabled
     set:
-      adminSecret:
-        enabled: true
-        name: ""
+      admin:
+        existingSecret:
+          enabled: true
+          name: ""
     asserts:
       - failedTemplate:
-          errorPattern: 'adminSecret\.name is required'
+          errorPattern: 'admin\.existingSecret\.name is required'
 
-  - it: requires existingGatewaySecret.name when enabled
+  - it: requires aiGateway.existingSecret.name when enabled
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: true
-      existingGatewaySecret:
-        enabled: true
-        name: ""
+        existingSecret:
+          enabled: true
+          name: ""
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'existingGatewaySecret\.name is required'
+          errorPattern: 'aiGateway\.existingSecret\.name is required'
 
   # --- scratch volumes ---
   - it: requires scratchVolume.storage when a scratch volume is configured
@@ -756,62 +771,57 @@ tests:
           errorPattern: 'cannot be greater than autoscaling\.maxReplicas'
 
   # --- admin email ---
-  - it: requires adminEmail
+  - it: requires admin.email
     set:
-      adminEmail: ""
+      admin:
+        email: ""
     asserts:
       - failedTemplate:
-          errorPattern: 'adminEmail is required'
+          errorPattern: 'admin\.email is required'
 
   - it: requires a Secret reference for each admin API key
     set:
-      adminApiKeys:
-        - name: automation
-          scopes: ["instance:admin"]
+      admin:
+        apiKeys:
+          - name: automation
+            scopes: ["instance:admin"]
     asserts:
       - failedTemplate:
           errorPattern: 'needs secretName and secretKey'
 
   - it: rejects an admin API key with a scope that is not a scope
     set:
-      adminApiKeys:
-        - name: automation
-          scopes: ["instance:admin", "everything"]
-          secretName: logfire-automation
-          secretKey: token
+      admin:
+        apiKeys:
+          - name: automation
+            scopes: ["instance:admin", "everything"]
+            secretName: logfire-automation
+            secretKey: token
     asserts:
       - failedTemplate:
           errorPattern: 'scopes must list at least one scope'
 
   - it: rejects an admin API key name that could break the bootstrap configuration
     set:
-      adminApiKeys:
-        - name: "it's"
-          scopes: ["instance:admin"]
-          secretName: logfire-automation
-          secretKey: token
+      admin:
+        apiKeys:
+          - name: "it's"
+            scopes: ["instance:admin"]
+            secretName: logfire-automation
+            secretKey: token
     asserts:
       - failedTemplate:
           errorPattern: 'name is required and may contain only'
 
-  - it: rejects an invalid adminEmail
+  - it: rejects an invalid admin.email
     set:
-      adminEmail: not-an-email
+      admin:
+        email: not-an-email
     asserts:
       - failedTemplate:
           errorPattern: 'does not appear to be a valid email address'
 
   # --- in-cluster TLS ---
-  - it: rejects an unknown in-cluster TLS cert mode
-    set:
-      inClusterTls:
-        enabled: true
-        certs:
-          mode: mystery
-    asserts:
-      - failedTemplate:
-          errorPattern: 'certs\.mode must be one of'
-
   - it: rejects configuring both CA bundle sources
     set:
       inClusterTls:
@@ -910,27 +920,29 @@ tests:
           errorPattern: 'no CA bundle was provided'
 
   # --- redis ---
-  - it: requires redisDsn when the bundled redis is disabled
+  - it: requires redis.dsn when the bundled redis is disabled
     set:
-      logfire-redis:
-        enabled: false
-      redisDsn: ""
+      redis:
+        bundled:
+          enabled: false
+        dsn: ""
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'redisDsn is required'
+          errorPattern: 'redis\.dsn is required'
 
-  - it: requires redisSecret.name when the external Redis Secret is enabled
+  - it: requires redis.existingSecret.name when the external Redis Secret is enabled
     set:
-      redisSecret:
-        enabled: true
-        name: ""
+      redis:
+        existingSecret:
+          enabled: true
+          name: ""
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'redisSecret\.name is required'
+          errorPattern: 'redis\.existingSecret\.name is required'
 
   # --- gateway api ---
   - it: requires gateway.gatewayClassName when the chart creates the Gateway
@@ -1018,41 +1030,45 @@ tests:
   # --- group organization mapping ---
   - it: rejects a group mapping without group_id
     set:
-      groupOrganizationMapping:
-        - organization_roles:
-            - organization_name: logfire-meta
-              role: admin
+      auth:
+        groupOrganizationMapping:
+          - organization_roles:
+              - organization_name: logfire-meta
+                role: admin
     asserts:
       - failedTemplate:
           errorPattern: 'group_id. is required'
 
   - it: rejects a group mapping without organization_roles
     set:
-      groupOrganizationMapping:
-        - group_id: "38aad352-dcfb-4a08-946a-469abe30cdc4"
+      auth:
+        groupOrganizationMapping:
+          - group_id: "38aad352-dcfb-4a08-946a-469abe30cdc4"
     asserts:
       - failedTemplate:
           errorPattern: 'organization_roles. is required'
 
   - it: rejects an organization role without a role
     set:
-      groupOrganizationMapping:
-        - group_id: "38aad352-dcfb-4a08-946a-469abe30cdc4"
-          organization_roles:
-            - organization_name: logfire-meta
+      auth:
+        groupOrganizationMapping:
+          - group_id: "38aad352-dcfb-4a08-946a-469abe30cdc4"
+            organization_roles:
+              - organization_name: logfire-meta
     asserts:
       - failedTemplate:
           errorPattern: 'role. is required for organization'
 
   - it: rejects a project role without a role
     set:
-      groupOrganizationMapping:
-        - group_id: "38aad352-dcfb-4a08-946a-469abe30cdc4"
-          organization_roles:
-            - organization_name: logfire-meta
-              role: admin
-              project_roles:
-                - project_name: some-project
+      auth:
+        groupOrganizationMapping:
+          - group_id: "38aad352-dcfb-4a08-946a-469abe30cdc4"
+            organization_roles:
+              - organization_name: logfire-meta
+                role: admin
+                project_roles:
+                  - project_name: some-project
     asserts:
       - failedTemplate:
           errorPattern: 'project_roles\[0\]: .role. is required'
@@ -1115,7 +1131,7 @@ tests:
       smtp:
         host: smtp.example.com
         fromAddress: logfire@example.com
-        validate_certs: false
+        validateCerts: false
         caBundle:
           existingConfigMap:
             name: smtp-ca
@@ -1123,7 +1139,7 @@ tests:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: "smtp.caBundle is set but smtp.validate_certs is false"
+          errorPattern: "smtp.caBundle is set but smtp.validateCerts is false"
 
   - it: a trusted CA bundle from both a ConfigMap and a Secret fails
     set:
@@ -1141,43 +1157,43 @@ tests:
   # --- otel collector queue and storage budgets ---
   - it: rejects a self-metrics port equal to the Prometheus exporter port
     set:
-      otel_collector.prometheus.enabled: true
-      otel_collector.prometheus.port: 9090
-      otel_collector.selfMetricsPort: 9090
+      telemetry.collector.prometheus.enabled: true
+      telemetry.collector.prometheus.port: 9090
+      telemetry.collector.selfMetricsPort: 9090
     asserts:
       - failedTemplate:
-          errorPattern: 'selfMetricsPort.*must differ from otel_collector.prometheus.port'
+          errorPattern: 'selfMetricsPort.*must differ from telemetry.collector.prometheus.port'
 
   - it: rejects an ephemeral-storage limit below queueStorage.sizeLimit by a fraction of an MiB
     set:
-      otel_collector.queueStorage.enabled: true
-      otel_collector.queueStorage.maxSizeBytes: 1048576
-      otel_collector.queueStorage.sizeLimit: 1536.9Mi
-      otel_collector.queueStorage.ephemeralStorageLimit: 1536.1Mi
+      telemetry.collector.queueStorage.enabled: true
+      telemetry.collector.queueStorage.maxSizeBytes: 1048576
+      telemetry.collector.queueStorage.sizeLimit: 1536.9Mi
+      telemetry.collector.queueStorage.ephemeralStorageLimit: 1536.1Mi
     asserts:
       - failedTemplate:
-          errorPattern: 'ephemeral-storage limit must be at least otel_collector.queueStorage.sizeLimit'
+          errorPattern: 'ephemeral-storage limit must be at least telemetry.collector.queueStorage.sizeLimit'
 
   - it: rejects a volume smaller than the database and compaction budget
     set:
-      otel_collector.queueStorage.enabled: true
-      otel_collector.queueStorage.sizeLimit: 1Gi
+      telemetry.collector.queueStorage.enabled: true
+      telemetry.collector.queueStorage.sizeLimit: 1Gi
     asserts:
       - failedTemplate:
           errorPattern: 'must allow at least 6x maxSizeBytes'
 
   - it: rejects a container disk limit smaller than the queue volume
     set:
-      otel_collector.queueStorage.enabled: true
+      telemetry.collector.queueStorage.enabled: true
       logfire-otel-collector.resources.limits.ephemeral-storage: 1Gi
     asserts:
       - failedTemplate:
-          errorPattern: 'ephemeral-storage limit must be at least otel_collector.queueStorage.sizeLimit'
+          errorPattern: 'ephemeral-storage limit must be at least telemetry.collector.queueStorage.sizeLimit'
 
   - it: rejects an enlarged byte queue without database headroom
     set:
-      otel_collector.queueStorage.enabled: true
-      otel_collector.exporter.sending_queue.queue_size: 268435456
+      telemetry.collector.queueStorage.enabled: true
+      telemetry.collector.exporter.sending_queue.queue_size: 268435456
     asserts:
       - failedTemplate:
           errorPattern: 'must allow at least 4x the effective byte queue_size'
@@ -1185,19 +1201,19 @@ tests:
   - it: uses the effective preset queue for database validation
     set:
       sizingPreset: standard
-      otel_collector.queueStorage.enabled: true
-      otel_collector.queueStorage.maxSizeBytes: 268435456
+      telemetry.collector.queueStorage.enabled: true
+      telemetry.collector.queueStorage.maxSizeBytes: 268435456
     asserts:
       - failedTemplate:
           errorPattern: 'must allow at least 4x the effective byte queue_size'
 
   - it: accepts an enlarged queue when all disk budgets are raised
     set:
-      otel_collector.queueStorage.enabled: true
-      otel_collector.queueStorage.maxSizeBytes: 1073741824
-      otel_collector.queueStorage.sizeLimit: 8Gi
-      otel_collector.queueStorage.ephemeralStorageLimit: 9Gi
-      otel_collector.exporter.sending_queue.queue_size: 268435456
+      telemetry.collector.queueStorage.enabled: true
+      telemetry.collector.queueStorage.maxSizeBytes: 1073741824
+      telemetry.collector.queueStorage.sizeLimit: 8Gi
+      telemetry.collector.queueStorage.ephemeralStorageLimit: 9Gi
+      telemetry.collector.exporter.sending_queue.queue_size: 268435456
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -1209,9 +1225,9 @@ tests:
 
   - it: does not compare item counts with byte database limits
     set:
-      otel_collector.queueStorage.enabled: true
-      otel_collector.exporter.sending_queue.sizer: items
-      otel_collector.exporter.sending_queue.queue_size: 268435456
+      telemetry.collector.queueStorage.enabled: true
+      telemetry.collector.exporter.sending_queue.sizer: items
+      telemetry.collector.exporter.sending_queue.queue_size: 268435456
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -1220,24 +1236,13 @@ tests:
 
   - it: accepts signed and decimal memory quantities
     set:
-      otel_collector.prometheus.enabled: true
+      telemetry.collector.prometheus.enabled: true
       logfire-otel-collector.resources.limits.memory: "+1Gi"
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
           path: data["otel-collector-config.yaml"]
           pattern: 'limit_percentage: 75'
-
-  - it: rejects a Slack App credential map without valueFrom
-    set:
-      integrations:
-        slack:
-          clientId: client-id
-          clientSecret: {secretKeyRef: {name: slack-app, key: client-secret}}
-          signingSecret: signing-secret
-    asserts:
-      - failedTemplate:
-          errorPattern: 'integrations.slack.clientSecret: set a string, or only valueFrom'
 
   - it: rejects a web push key valueFrom with two sources
     set:
@@ -1294,7 +1299,7 @@ tests:
           errorPattern: "fleet.opampUrl must be a ws:// or wss:// URL whose path is /v1/opamp"
 
   - it: rejects public.aliases without public.hostname
-    set: {public: {aliases: [alt.example.com]}}
+    set: {public: {hostname: "", aliases: [alt.example.com]}}
     asserts:
       - failedTemplate: {errorPattern: "public.aliases requires public.hostname"}
 
@@ -1313,20 +1318,20 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
-  - it: rejects setting both public.hostname and legacy gateway.hostnames
+  - it: rejects removed legacy gateway.hostnames
     set:
       public: {hostname: app.example.com}
       ingress: {enabled: false}
       gateway: {enabled: true, create: false, name: shared, hostnames: [other.example.com]}
     asserts:
-      - failedTemplate: {errorPattern: "Set hostnames under public.hostname/public.aliases or gateway.hostnames, not both"}
+      - failedTemplate: {errorPattern: "gateway.hostnames was removed in chart 0.17.0"}
 
-  - it: rejects setting both public.hostname and non-default legacy ingress.hostnames
+  - it: rejects removed non-default legacy ingress.hostnames
     set:
       public: {hostname: app.example.com}
       ingress: {enabled: true, hostnames: [other.example.com]}
     asserts:
-      - failedTemplate: {errorPattern: "Set hostnames under public.hostname/public.aliases or ingress.hostnames, not both"}
+      - failedTemplate: {errorPattern: "ingress.hostnames was removed in chart 0.17.0"}
 
   - it: rejects a public.aliases entry that repeats public.hostname
     set: {public: {hostname: app.example.com, aliases: [app.example.com]}}
@@ -1348,12 +1353,13 @@ tests:
 
   # A Gateway is invalid when two listeners have one hostname, and the Gateway API CRD limits an HTTPRoute to
   # 16 hostnames.
-  - it: rejects a legacy UI hostname that repeats an earlier one on a Gateway that the chart creates
+  - it: rejects a public.aliases entry that repeats an earlier alias
     set:
+      public: {hostname: app.example.com, aliases: [alt.example.com, alt.example.com]}
       ingress: {enabled: false}
-      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: [app.example.com, app.example.com]}
+      gateway: {enabled: true, create: true, gatewayClassName: istio}
     asserts:
-      - failedTemplate: {errorPattern: "gateway.hostnames\\[1\\] .* repeats an earlier entry"}
+      - failedTemplate: {errorPattern: "public.aliases\\[1\\] .* repeats an earlier entry"}
 
   - it: rejects more than 16 UI hostnames on a Gateway
     set:
@@ -1367,11 +1373,6 @@ tests:
     set: {public: {intake: ["ingest.example.com:4318"]}}
     asserts:
       - failedTemplate: {errorPattern: "public.intake\\[0\\] .* is not a valid hostname"}
-
-  - it: rejects a public.intake entry that is not a string
-    set: {public: {intake: [123]}}
-    asserts:
-      - failedTemplate: {errorPattern: "public.intake\\[0\\] must be a string"}
 
   - it: rejects more than 16 intake hostnames on a Gateway
     set:
@@ -1405,13 +1406,13 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "MailDev hostname .* is also a UI or ingest-only hostname"}
 
-  - it: rejects conflicting maildev.hostname and legacy ingress.maildevHostname
+  - it: rejects removed legacy ingress.maildevHostname
     set:
       dev: {deployMaildev: true}
       maildev: {hostname: mail1.example.com}
       ingress: {enabled: true, maildevHostname: mail2.example.com}
     asserts:
-      - failedTemplate: {errorPattern: "Set the MailDev hostname under maildev.hostname or ingress.maildevHostname, not both"}
+      - failedTemplate: {errorPattern: "ingress.maildevHostname was removed in chart 0.17.0"}
 
   # Two Gateway listeners with one hostname make the Gateway invalid.
   - it: rejects an intake hostname that repeats an earlier entry
@@ -1428,10 +1429,11 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "public.strictHost needs literal hostnames, but \"\\*.example.com\" is a wildcard"}
 
-  - it: accepts a wildcard UI hostname while public.strictHost is off
+  - it: accepts a wildcard alias while public.strictHost is off
     set:
+      public: {hostname: app.example.com, aliases: ["*.example.com"]}
       ingress: {enabled: false}
-      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: ["*.example.com"]}
+      gateway: {enabled: true, create: true, gatewayClassName: istio}
     asserts:
       - notFailedTemplate: {}
 

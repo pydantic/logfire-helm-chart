@@ -19,7 +19,7 @@ from helpers.poll import wait_for
 
 pytestmark = pytest.mark.anyio
 
-# Must match the deployment's public hostname (ci-values: gateway.hostnames).
+# Must match the deployment's public hostname (ci-values: public.hostname).
 PUBLIC_HOST = os.environ.get("LOGFIRE_PUBLIC_HOST", "logfire.example.com")
 HOST_HEADERS = {"Host": PUBLIC_HOST}
 

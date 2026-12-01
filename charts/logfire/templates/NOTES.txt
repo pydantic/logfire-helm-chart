@@ -31,7 +31,7 @@ When configuring authentication with an external provider, set the redirect URI 
 - {{ printf "%s/auth-api/callback" (include "logfire.url" .) }}
 
 An admin account was created with access to Logfire's own internal observability.
-The email address used is {{ include "logfire.admin.email" . }}.
+The email address used is {{ dig "email" "" (.Values.admin | default dict) }}.
 You'll need to reset the password to log in.
 This admin account has no special access over other accounts or new organizations / projects you might create.
 
@@ -42,12 +42,29 @@ includes the logfire-ff-bcache-internal DNS names, or bcache access
 fails TLS verification. See the In-cluster HTTPS docs.
 {{- end }}
 
-For more information and documentation, visit: https://logfire.pydantic.dev/docs/
-{{- $deprecated := (include "logfire.deprecatedKeys" . | fromJson).items }}
-{{- if $deprecated }}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
+{{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson }}
+{{- $redisSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "redis") | fromJson }}
+{{- $adminSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "admin") | fromJson }}
+{{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson }}
+{{- if or (get $appSecret "enabled") (get $pgSecret "enabled") (get $redisSecret "enabled") (get $adminSecret "enabled") (and (include "logfire.aiGatewayEnabled" .) (get $gwSecret "enabled")) }}
 
-DEPRECATION WARNINGS (deprecated in 0.16.0, scheduled for removal in 0.17.0):
-{{- range $deprecated }}
-  - {{ . }}
+External Secrets configured (ensure these Secrets & keys exist in namespace {{ .Release.Namespace }}):
+{{- if get $appSecret "enabled" }}
+  - {{ get $appSecret "name" }} (application tokens): logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-meta-frontend-token, logfire-jwt-secret, logfire-unsubscribe-secret, logfire-mcp-oauth-client-secret{{- if include "logfire.fleet.enabled" . | eq "true" }}, logfire-fleet-transport-token{{- end }}{{- if .Values.webPush.enabled }}, logfire-web-push-vapid-key{{- end }}{{- if include "logfire.slackApp.enabled" . }}, logfire-slack-client-secret, logfire-slack-signing-secret{{- end }}
+{{- end }}
+{{- if get $adminSecret "enabled" }}
+  - {{ get $adminSecret "name" }} (admin): logfire-admin-password, logfire-admin-totp-secret, logfire-admin-totp-recovery-codes
+{{- end }}
+{{- if get $pgSecret "enabled" }}
+  - {{ get $pgSecret "name" }} (postgres): postgresDsn, postgresFFDsn{{- if get $pgSecret "sessionDsn" }}, postgresSessionDsn{{- end }}{{- if get $pgSecret "ffSessionDsn" }}, postgresFFSessionDsn{{- end }}
+{{- end }}
+{{- if get $redisSecret "enabled" }}
+  - {{ get $redisSecret "name" }} (redis): sharedDsn, tailDsn, tokenDsn, usageDsn
+{{- end }}
+{{- if and (include "logfire.aiGatewayEnabled" .) (get $gwSecret "enabled") }}
+  - {{ get $gwSecret "name" }} (aiGateway): key, internalSecret
 {{- end }}
 {{- end }}
+
+For more information and documentation, visit: https://logfire.pydantic.dev/docs/

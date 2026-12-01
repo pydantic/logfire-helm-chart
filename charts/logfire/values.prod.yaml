@@ -11,10 +11,9 @@ sizingPreset: standard
 admin:
   email: sre@example.com
   # Helm can generate admin credentials for simple installs. Argo CD users should
-  # set enabled=true and manage this Secret outside this chart.
+  # set `name` (or `secrets.shareExistingSecret: true`) to reference an external Secret.
   existingSecret:
-    enabled: false
-    # name: logfire-admin
+    name: ""
 
 # Optional: set a StorageClass for chart-managed PVCs used by the selected
 # sizing preset. Per-workload storageClassName values still take precedence.
@@ -33,19 +32,20 @@ gateway:
   gatewayClassName: nginx
 
 # Helm writes these DSNs to a managed Secret. Argo CD users should set
-# postgres.existingSecret.enabled=true and reference an externally managed Secret instead.
+# `postgres.existingSecret.name` (or `secrets.shareExistingSecret: true`) instead.
 postgres:
   dsn: postgresql://logfire_crud:PASSWORD@postgres.example.com:5432/crud
   ffDsn: postgresql://logfire_ff:PASSWORD@postgres.example.com:5432/ff
   existingSecret:
-    enabled: false
-    # name: logfire-postgres-dsns
+    name: ""
 
-# Helm can generate app secrets for simple installs. Argo CD users should
-# set enabled=true and manage this Secret outside this chart.
-existingSecret:
-  enabled: false
-  # name: logfire-tokens
+# Helm can generate app secrets for simple installs. Argo CD / ExternalSecrets users
+# should set `secrets.existingSecret.name` (and optionally `shareExistingSecret: true`
+# to reuse one Secret across app tokens, admin, external Postgres, external Redis, and AI Gateway).
+secrets:
+  existingSecret:
+    name: ""
+  shareExistingSecret: false
 
 auth:
   passwordLogin: false
@@ -99,5 +99,4 @@ redis:
     enabled: false
   dsn: redis://redis.example.com:6379
   existingSecret:
-    enabled: false
-    # name: logfire-redis-dsns
+    name: ""

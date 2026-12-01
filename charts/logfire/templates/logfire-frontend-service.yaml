@@ -113,7 +113,7 @@ spec:
               value: ""
             - name: OTEL_SERVICE_NAME
               value: {{ $serviceName }}
-            {{- if (include "logfire.aiGateway.enabled" .) }}
+            {{- if include "logfire.aiGatewayEnabled" . }}
             - name: PUBLIC_GATEWAY_HOST
               value: {{ (urlParse (include "logfire.gatewayOauthResourceUrl" . | trim)).host | quote }}
             {{- end }}

@@ -69,7 +69,7 @@ def test_a_redirect_to_a_logfire_service_keeps_only_its_path(default: Proxy, loc
 
 
 def test_every_upstream_service_that_haproxy_names_is_rewritten() -> None:
-    values = {**HOSTS, "logfire-ai-gateway": {"enabled": True}, "fleet": {"enabled": True}}
+    values = {**HOSTS, "aiGateway": {"enabled": True}, "fleet": {"enabled": True}}
     named = set(re.findall(r"(?m)^\s*http-request set-header Host (logfire-[^.]+)\.default\.svc", render_config(values)))
     assert len(named) == 8
     with running_proxy(values) as proxy:
@@ -189,9 +189,3 @@ def test_strict_host_ignores_spoofed_x_forwarded_host(validating: Proxy) -> None
 def test_the_intake_guard_runs_before_strict_host() -> None:
     with running_proxy({"public": {"hostname": APP, "intake": [INTAKE], "tls": True, "strictHost": True}}) as proxy:
         assert [proxy.send(path, INTAKE).status for path in ("/", "/v1/traces")] == [404, 200]
-
-
-def test_legacy_ingress_and_gateway_hostnames_still_work_with_strict_host() -> None:
-    values = {"ingress": {"hostnames": [APP]}, "gateway": {"hostnames": ["leftover.example.com"]}, "public": {"strictHost": True}}
-    with running_proxy(values) as proxy:
-        assert [proxy.send("/", host).status for host in (APP, "leftover.example.com", "other.example.com")] == [200, 200, 421]

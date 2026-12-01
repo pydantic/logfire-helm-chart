@@ -26,10 +26,10 @@
 {{- if (include "logfire.sourceMaps.enabled" .) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-source-maps") }}
 {{- end -}}
-{{- if (include "logfire.mcp.enabled" .) }}
+{{- if include "logfire.mcpEnabled" . }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-remote-mcp") }}
 {{- end -}}
-{{- if (include "logfire.aiGateway.enabled" .) }}
+{{- if include "logfire.aiGatewayEnabled" . }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-ai-gateway") }}
 {{- end -}}
 {{- if (include "logfire.fleet.enabled" . | eq "true") }}

@@ -29,6 +29,7 @@ NON_CLUSTER_EXACT = {
     'ci/chart_docs_only.py',
     'ci/test_chart_docs_only.py',
     'ci/test_select_suites.py',
+    'ci/test_values_schema.py',
 }
 NON_CLUSTER_PREFIXES = (
     'charts/logfire/tests/',

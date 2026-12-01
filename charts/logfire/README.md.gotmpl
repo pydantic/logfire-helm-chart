@@ -184,13 +184,13 @@ gateway:
   enabled: false
 ```
 
-If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`). Existing installs using `ingress.hostnames` / `ingress.tls` or `gateway.hostnames` / `gateway.tls` continue to upgrade unchanged while `public.hostname` and `public.tls` are left unset.
+If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`).
 
 #### Gateway listeners and `sectionName`
 
 The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
 
-The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.deployMaildev` and `maildev.hostname` (or legacy `gateway.maildevHostname`), the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
+The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.deployMaildev` and `maildev.hostname`, the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
 
 Leave `gateway.sectionName` empty to attach the HTTPRoute to the whole Gateway. Set it to `<name>` to attach each route to the listeners of its own hostnames, or to the name of one listener (such as `<name>-1`, when `public.intake` is empty) to attach to that listener only. Any other name fails the render. For an existing Gateway (`gateway.create: false`), `gateway.sectionName` is used as given.
 
@@ -219,9 +219,9 @@ public:
 An ingest-only hostname gets its own `HTTPRoute` (or Ingress rules) for the OTLP paths, the intake OAuth metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info`, and `/health`. Every other path — including `/`, `/ui-api`, `/auth-api`, `/mcp`, and the public API (`/v1/variables/...`) — answers `404`. `logfire-service` enforces the same 404 guard on `Host` (ignoring case, trailing dot, and port) so differences in ingress path matching cannot expose UI routes.
 
 - Ingest-only hostnames are allowed in the browser's `connect-src` CSP, and are excluded from CORS origins, Dex redirect URIs, and nginx `server_name`.
-- The first entry is the default intake OAuth resource (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the browser telemetry (`rumExport`) target, so browsers must be able to reach it.
+- The first entry is the default intake OAuth resource (`https://<first>/v1`, unless `public.intakeOauthResourceUrl` is set) and the browser telemetry (`rumExport`) target, so browsers must be able to reach it.
 - On an Ingress, `/.well-known/oauth-protected-resource/v1` uses `pathType: ImplementationSpecific` to stay compatible with ingress-nginx versions that reject a dot in `Exact` paths ([kubernetes/ingress-nginx#13798](https://github.com/kubernetes/ingress-nginx/pull/13798)); all other intake paths use `Exact`.
-- With `dev.deployMaildev` and `public.intake`, the MailDev route renders only when `maildev.hostname` (or legacy `ingress.maildevHostname` / `gateway.maildevHostname`) is set to its own hostname.
+- With `dev.deployMaildev` and `public.intake`, the MailDev route renders only when `maildev.hostname` is set to its own hostname.
 - Render fails if an entry is not a bare lowercase DNS name, repeats an earlier entry, overlaps with a UI hostname, or exceeds 16 entries on a Gateway.
 
 #### Strict host enforcement (`public.strictHost`)
@@ -583,7 +583,8 @@ If you mirror images to a private registry, mirror this image before you upgrade
 
 Set `replicas`, `resources`, and `autoscaling` under `logfire-alert-runner` as for any workload.
 
-Webhook, email, Opsgenie, and direct PagerDuty channels need no extra configuration.
+Webhook, email, Opsgenie, and PagerDuty routing-key channels need no extra configuration.
+PagerDuty OAuth channels require `integrations.pagerduty.appId`.
 Slack App channels need the OAuth credentials of your own Slack App, and are skipped without them:
 
 ```yaml
@@ -627,7 +628,7 @@ The `logfire-opamp` server closes each socket within an hour, so the proxy doesn
 For example, ingress-nginx closes an idle WebSocket after 60 seconds, which works with the default heartbeat.
 
 `logfire-opamp` and `logfire-fleet-control` share a generated `logfire-fleet-transport-token` Secret.
-With `existingSecret.enabled`, add a `logfire-fleet-transport-token` key of at least 32 characters to that Secret.
+With `secrets.existingSecret.name`, add a `logfire-fleet-transport-token` key of at least 32 characters to that Secret.
 To rotate it without downtime, add the new token under the optional `logfire-fleet-transport-rotating-token` key in the same Secret, roll `logfire-fleet-control`, swap `logfire-fleet-transport-token` to the new value and roll `logfire-opamp`, then remove `logfire-fleet-transport-rotating-token` and roll `logfire-fleet-control` again.
 With `inClusterTls.enabled` and `inClusterTls.certs.mode=existingSecrets`, also create the `<prefix>-logfire-opamp-tls` and `<prefix>-logfire-fleet-control-tls` certificate Secrets.
 
@@ -696,18 +697,28 @@ Put its annotation on every workload that reads the Secret.
 The Slack and web push credentials are read by `logfire-backend`, `logfire-worker`, and `logfire-task-runner`, so set `annotations` on all three.
 
 Add the reload controller's workload annotations to the Secret values.
-The chart copies them only to workloads that consume that Secret, and omits its own Helm checksum annotations there:
+Setting `name` on any `existingSecret` block enables it automatically (no `enabled: true` flag required).
+The chart copies `annotations` only to workloads that consume that Secret, and omits its own Helm checksum annotations there:
 
 ```yaml
+# Option A: one shared ExternalSecret for app tokens, admin, AI Gateway, and external Postgres/Redis
+secrets:
+  existingSecret:
+    name: logfire-secrets
+    annotations:
+      reloader.stakater.com/auto: "true"
+  shareExistingSecret: true
+
+# Option B: override a single subsystem with its own Secret
 postgres:
   existingSecret:
-    enabled: true
     name: logfire-postgres
     annotations:
       reloader.stakater.com/auto: "true"
 ```
 
-`existingSecret`, `redis.existingSecret`, `admin.existingSecret`, and `aiGateway.existingSecret` accept the same `annotations`.
+`secrets.existingSecret`, `postgres.existingSecret`, `redis.existingSecret`, `admin.existingSecret`, and `aiGateway.existingSecret` all accept `name` and `annotations`.
+When `secrets.shareExistingSecret: true`, any eligible subsystem without its own `existingSecret.name` inherits `secrets.existingSecret` (bundled dev Postgres and bundled Redis stay chart-managed).
 
 To keep a collector exporter header out of the values, give it a `valueFrom` that reads your own Secret.
 The chart then passes the value to the collector as an environment variable:
@@ -853,15 +864,16 @@ With classic sidecars, migration Jobs never complete, and init containers that r
 If your mesh still uses classic sidecars, request native sidecars on Logfire pods:
 
 ```yaml
-hooksAnnotations:
-  sidecar.istio.io/nativeSidecar: "true"
+hooks:
+  annotations:
+    sidecar.istio.io/nativeSidecar: "true"
 logfire-backend:
   podAnnotations:
     sidecar.istio.io/nativeSidecar: "true"
 # Repeat podAnnotations for every other Logfire workload.
 ```
 
-`hooksAnnotations` reaches the migration Job pods.
+`hooks.annotations` reaches the migration Job pods.
 Each workload's `podAnnotations` reaches its own pods.
 
 In a namespace that enforces the `baseline` or `restricted` Pod Security level, install Istio with its CNI plugin.
@@ -904,21 +916,26 @@ logfire.info('Hello, {place}!', place='World')
 
 For other languages, see the [Logfire documentation](https://pydantic.dev/docs/logfire/get-started/).
 
-## Migrating from 0.15 to 0.16
+## Migrating to 0.17
 
-Chart `0.16` consolidates top-level configuration into domain blocks. Existing `0.15` values continue to work throughout `0.16.x` (with deprecation warnings printed in `NOTES.txt`), and the deprecated keys will be removed in `0.17.0`. Setting both a deprecated key and its `0.16` replacement to conflicting non-default values fails at render time.
+Chart `0.17` removes the deprecated `0.15` keys, finishes consolidating remaining top-level stragglers into domain blocks, simplifies Argo CD `existingSecret` configuration (setting `name` activates it automatically, and `secrets.shareExistingSecret: true` shares one Secret across subsystems), and adds a strict Draft-07 `values.schema.json`.
+If any removed legacy key is still set, template validation fails fast with a migration message.
 
-| Deprecated `0.15` key | Replacement in `0.16` |
+Migrate values before upgrading to `0.17.0`:
+
+| Removed `0.15`/`0.16` key | Replacement in `0.17+` |
 | --- | --- |
 | `ingress.hostnames`, `gateway.hostnames` | `public.hostname`, `public.aliases` |
-| `ingress.tls` / `gateway.tls` (when setting public scheme) | `public.tls` |
+| `ingress.tls` / `gateway.tls` (for public URL scheme) | `public.tls` (keep `ingress.tls: false` / `gateway.tls: false` only for upstream TLS termination) |
 | `ingress.maildevHostname`, `gateway.maildevHostname` | `maildev.hostname` |
+| `intakeOauth.resourceUrl` | `public.intakeOauthResourceUrl` |
 | `postgresDsn`, `postgresFFDsn`, `postgresSessionDsn`, `postgresFFSessionDsn` | `postgres.dsn`, `postgres.ffDsn`, `postgres.sessionDsn`, `postgres.ffSessionDsn` |
 | `postgresSecret` | `postgres.existingSecret` |
 | `redisDsn`, `tokenRedis`, `usageRedis` | `redis.dsn`, `redis.token`, `redis.usage` |
 | `redisSecret` | `redis.existingSecret` |
 | `logfire-redis` | `redis.bundled` |
 | `adminEmail`, `adminSecret`, `adminApiKeys` | `admin.email`, `admin.existingSecret`, `admin.apiKeys` |
+| `existingSecret` | `secrets.existingSecret` (and optional `secrets.shareExistingSecret: true`) |
 | `allowOrganizationCreation`, `groupOrganizationMapping` | `auth.allowOrganizationCreation`, `auth.groupOrganizationMapping` |
 | `logfire-ai-gateway.enabled`, `logfire-ai-gateway.proxyTimeout` | `aiGateway.enabled`, `aiGateway.proxyTimeout` |
 | `aiGatewayOauth`, `existingGatewaySecret` | `aiGateway.oauth`, `aiGateway.existingSecret` |
@@ -926,6 +943,9 @@ Chart `0.16` consolidates top-level configuration into domain blocks. Existing `
 | `otelResourceAttributes`, `otelTraceSampleRatio`, `otel_collector` | `telemetry.resourceAttributes`, `telemetry.traceSampleRatio`, `telemetry.collector` |
 | `fusionfireForceConsoleLogging`, `fusionfireMaterializedViews` | `fusionfire.forceConsoleLogging`, `fusionfire.materializedViews` |
 | `smtp.use_tls`, `smtp.validate_certs` | `smtp.useTls`, `smtp.validateCerts` |
+| `keepAliveTimeout` | `haproxy.keepAliveTimeout` |
+| `hooksAnnotations` | `hooks.annotations` |
+| `variablesApiKey`, `frontendApplicationToken` | `frontend.variablesApiKey`, `frontend.applicationToken` |
 
 Per-workload Kubernetes overrides (`replicas`, `resources`, `autoscaling`, `pdb`, `env`, etc.) remain under each workload key (`logfire-ai-gateway`, `logfire-remote-mcp`, `logfire-otel-collector`, etc.).
 

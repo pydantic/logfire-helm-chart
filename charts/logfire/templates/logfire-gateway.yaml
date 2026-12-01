@@ -55,53 +55,26 @@ spec:
     {{- end }}
     {{- end }}
   {{- else }}
+  {{- $listenerName := ternary "https" "http" $tls }}
+  {{- $listenerProtocol := ternary "HTTPS" "HTTP" $tls }}
+  {{- $listenerPort := ternary 443 80 $tls }}
   listeners:
-    {{- if $tls }}
-    {{- if $hasHosts }}
-    {{- range $idx, $host := $hosts }}
-    - name: https{{ if gt $idx 0 }}-{{ $idx }}{{ end }}
-      protocol: HTTPS
-      port: 443
+    {{- range $idx, $host := (ternary $hosts (list "") $hasHosts) }}
+    - name: {{ $listenerName }}{{ if gt $idx 0 }}-{{ $idx }}{{ end }}
+      protocol: {{ $listenerProtocol }}
+      port: {{ $listenerPort }}
+      {{- if $host }}
       hostname: {{ $host | quote }}
+      {{- end }}
+      {{- if $tls }}
       tls:
         mode: Terminate
         certificateRefs:
           - name: {{ $tlsSecret }}
+      {{- end }}
       allowedRoutes:
         namespaces:
           from: Same
-    {{- end }}
-    {{- else }}
-    - name: https
-      protocol: HTTPS
-      port: 443
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - name: {{ $tlsSecret }}
-      allowedRoutes:
-        namespaces:
-          from: Same
-    {{- end }}
-    {{- else }}
-    {{- if $hasHosts }}
-    {{- range $idx, $host := $hosts }}
-    - name: http{{ if gt $idx 0 }}-{{ $idx }}{{ end }}
-      protocol: HTTP
-      port: 80
-      hostname: {{ $host | quote }}
-      allowedRoutes:
-        namespaces:
-          from: Same
-    {{- end }}
-    {{- else }}
-    - name: http
-      protocol: HTTP
-      port: 80
-      allowedRoutes:
-        namespaces:
-          from: Same
-    {{- end }}
     {{- end }}
   {{- end }}
   {{- with .Values.gateway.addresses }}
