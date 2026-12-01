@@ -7,6 +7,13 @@ import yaml
 
 VALUES = {'charts/logfire/values.yaml', 'charts/logfire/values.prod.yaml', 'charts/logfire/values.dev.yaml'}
 DOCS = {'charts/logfire/README.md', 'charts/logfire/README.md.gotmpl'}
+DOCS_DIR_PREFIX = 'charts/logfire/docs/'
+
+
+def is_chart_doc(status, path):
+    if status == 'M' and path in DOCS:
+        return True
+    return status in {'A', 'M', 'D'} and path.startswith(DOCS_DIR_PREFIX) and path.endswith('.md')
 
 
 def values_tokens(content):
@@ -21,8 +28,10 @@ def values_tokens(content):
 def docs_only(changes, values=None):
     values = values or {}
     chart_changes = [(status, path) for status, path in changes if path.startswith('charts/')]
-    if not chart_changes or any(status != 'M' or path not in DOCS | VALUES
-                                for status, path in chart_changes):
+    if not chart_changes or any(
+        not is_chart_doc(status, path) and not (status == 'M' and path in VALUES)
+        for status, path in chart_changes
+    ):
         return False
     try:
         return all(values_tokens(values[path][0]) == values_tokens(values[path][1])

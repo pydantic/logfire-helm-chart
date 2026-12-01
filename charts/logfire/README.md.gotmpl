@@ -10,19 +10,23 @@ The chart source in this repository uses the MIT License, but the Logfire contai
 
 ## Install paths
 
-This README is the reference for each chart version: the install flow, the requirements of external services, and the values.
-The [self-hosted docs](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/overview/) explain how to plan an install, and give procedures such as bucket and database migrations.
+This README is the entry point for this chart version: install commands, core production requirements, `0.15 → 0.16` migration notes, and the full [Values](#values) reference.
+Detailed topic guides live in `charts/logfire/docs/` (packaged inside the chart under `docs/` when you run `helm pull --untar`); planning, architecture, SSO examples, and migration runbooks live in the [Logfire self-hosted docs](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/overview/).
 
-The chart needs Kubernetes 1.23 or later and Helm 3 or Helm 4. CI tests it with Helm 4.2.0.
-On Kubernetes 1.30 or later, the shutdown delay hooks use the native `sleep` action. On older clusters, the Fusionfire ingest, ingest processor, query API and CRUD API pods run `container-probe sleep` from their image instead. The other services get no shutdown delay hook there, so a rollout can briefly send requests to one of their pods that is stopping.
-Gateway API routing also needs the Gateway API v1 CRDs in the cluster.
+* **Requirements:** Kubernetes 1.23+ (1.30+ recommended for native `sleep` preStop hooks; Gateway API v1 CRDs when using `gateway.enabled: true`), Helm 3 or Helm 4 (CI tests with Helm 4.2.0).
+* **Local evaluation:** use `values.dev.yaml`. It deploys development-grade PostgreSQL, RustFS, and MailDev in-cluster (**not for production**).
+* **Production:** start from [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml), configure external PostgreSQL, object storage, Redis, DNS/TLS, and SSO, and pick a `sizingPreset`.
 
-Choose one path:
+## Configuration guides
 
-* **Local evaluation**: use `values.dev.yaml`. It deploys development-grade PostgreSQL, RustFS, and MailDev in the cluster.
-* **Production**: start from [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml), replace the placeholders for your external services and routing, and adjust the sizing preset if needed.
+Shipped inside the chart under `docs/` and version-locked to each chart tag:
 
-> **Warning**: `values.dev.yaml` is only for local evaluation and testing. Do not use it for production deployments.
+| Guide | Topics covered |
+| --- | --- |
+| [Networking & Istio](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/networking.md) | `public.hostname`, `public.aliases`, `public.intake`, `public.strictHost`, Gateway API listeners & `sectionName`, Ingress, WebSockets, Istio service mesh (mTLS, native sidecars, CNI, `ServiceEntry`) |
+| [Databases, Storage & Sizing](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md) | PostgreSQL 16+ (extensions, owner, post-deploy migrations), Connection poolers (PgBouncer & connection counts), Object storage & bucket settings, Redis / Memorystore for Valkey, Sizing presets & resizing bcache PVCs |
+| [Security, TLS & External Secrets](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/security-and-secrets.md) | Argo CD / ExternalSecrets / Stakater Reloader, `valueFrom` credentials, In-cluster HTTPS (`inClusterTls`), Private CA certificates (`trustedCaBundle`), Restricted Pod Security |
+| [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md) | Dex SSO & sign-in settings, Organization creation & group mappings, Admin bootstrap API keys, AI models, Alert runner (Slack/PagerDuty), Fleet (OpAMP), AI Gateway, Remote MCP, Source Maps |
 
 ## Install the chart
 
@@ -35,9 +39,7 @@ helm repo update
 
 ### 2. Create the image pull secret
 
-Logfire images are private. Contact [sales@pydantic.dev](mailto:sales@pydantic.dev) to get the `key.json` file for your image pull credentials.
-
-Create the namespace before creating the secret:
+Logfire images are private. Contact [sales@pydantic.dev](mailto:sales@pydantic.dev) for your `key.json` registry credentials, then create the namespace and pull secret:
 
 ```sh
 kubectl create namespace logfire
@@ -48,19 +50,9 @@ kubectl -n logfire create secret docker-registry logfire-image-key \
   --docker-email=YOUR-EMAIL@example.com
 ```
 
-Reference the secret from your values file:
-
-```yaml
-imagePullSecrets:
-  - logfire-image-key
-```
-
-If you mirror Logfire images into your own registry, keep the chart version and mirrored image tags aligned.
-By default, workload images use the chart `appVersion` tag unless you explicitly override tags in values.
+Reference it in your values file (`imagePullSecrets: [logfire-image-key]`). If mirroring images to a private registry, keep mirrored image tags aligned with the chart's `appVersion`.
 
 ### 3a. Local evaluation
-
-From the chart repository package:
 
 ```sh
 helm pull pydantic/logfire --untar
@@ -78,37 +70,24 @@ helm upgrade --install logfire charts/logfire \
   --namespace logfire
 ```
 
-Then port-forward Logfire and MailDev in separate terminals:
+Port-forward Logfire (`http://localhost:8080`) and MailDev (`http://localhost:1080`):
 
 ```sh
 kubectl -n logfire port-forward svc/logfire-service 8080:8080
 kubectl -n logfire port-forward svc/logfire-maildev 1080:1080
 ```
 
-Open Logfire at `http://localhost:8080` and MailDev at `http://localhost:1080`.
-MailDev is available for testing local email flows.
-Use the first-access step below to log in to the meta project.
-
 ### 3b. Production starter
 
-Start from [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml), a minimal production overlay, and replace its placeholder hostnames, credentials, and provider-specific settings.
-The starter uses Gateway API. The chart also supports Ingress.
+Start from [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml) and confirm:
 
-> **Important**: `values.prod.yaml` turns off password sign-in, so nobody can sign in after the first access step until you add a Dex connector or set `auth.passwordLogin: true`.
-> See [Authentication](#authentication) before you install.
-
-Before installing in production, confirm that you have:
-
-* Image pull credentials configured through `imagePullSecrets`.
-* Public hostname and TLS values set through `public.hostname` and `public.tls`, even if you expose the Service outside `ingress.*` or `gateway.*`.
-* External PostgreSQL 16 or later, with the `crud`, `ff`, and `dex` databases created before you install. See [PostgreSQL](#postgresql).
-* Object storage using `s3://`, `gs://`, or `az://`.
-* A managed Redis endpoint configured through `redis.dsn`, or through `redis.existingSecret.name` when the DSNs live in an externally managed Secret.
-* A Dex connector for your identity provider, or password login with `smtp.*` configured.
-* HorizontalPodAutoscaler metrics available in the cluster when using a sizing preset.
-* StorageClass behavior chosen for chart-managed PVCs: use the cluster default, or set `defaultStorageClassName` in [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml).
-
-Install with your production values file:
+* `imagePullSecrets` references your registry pull secret.
+* `public.hostname` and `public.tls` match your external URL (even when routing outside `ingress.*` or `gateway.*`).
+* External PostgreSQL 16+ has `crud`, `ff`, and `dex` databases ready with owner permissions and `btree_gist` / `intarray` allowed.
+* Object storage (`objectStore.uri`: `s3://`, `gs://`, or `az://`) has read/write access and versioning/soft-delete disabled.
+* Managed Redis (non-cluster) is configured via `redis.bundled.enabled: false` + `redis.dsn` or `redis.existingSecret`.
+* A Dex SSO connector is configured (`logfire-dex.config.connectors`), or `auth.passwordLogin: true` + `smtp.*` are set (`values.prod.yaml` disables password login).
+* Cluster HPA metrics (`metrics-server`) and a default or explicit `defaultStorageClassName` are available.
 
 ```sh
 helm upgrade --install logfire pydantic/logfire \
@@ -118,786 +97,63 @@ helm upgrade --install logfire pydantic/logfire \
 
 ### 4. First access
 
-On first install, the chart creates the `logfire-meta` organization and stores a frontend access token in a Kubernetes Secret:
+Read the initial `logfire-meta` frontend access token:
 
 ```sh
 kubectl -n logfire get secret logfire-meta-frontend-token \
   -o "jsonpath={.data.logfire-meta-frontend-token}" | base64 -d
 ```
 
-Open the meta project with your hostname and token:
+Open `https://<your-hostname>/logfire-meta/logfire-meta#token=<TOKEN>` (or `http://localhost:8080/...` locally), then invite your admin user via **Settings > Invite** with the **Admin** role.
 
-```text
-https://logfire.example.com/logfire-meta/logfire-meta#token=LOGFIRE_META_FRONTEND_TOKEN
-```
-
-For local evaluation with the port-forward above, use `http://localhost:8080/logfire-meta/logfire-meta#token=LOGFIRE_META_FRONTEND_TOKEN`.
-
-After you have access, create an invite link from **Settings** > **Invite** and assign the **Admin** organization role.
-The invited administrator signs in with the method you chose: a Dex connector, or email and password.
-If you use a connector, make sure that it works and that its redirect URI matches your hostname before you send the invite.
-
-## Configuration notes
+## Core configuration
 
 ### Hostnames and exposure
 
-Configure public addressing under `public` — one canonical hostname, optional UI aliases, optional ingest-only hostnames, and the public URL scheme (`public.tls`). The chart uses `public` for app URLs, OAuth, Dex, CORS, CSP, HAProxy, and whichever exposure mechanism is enabled (`ingress`, `gateway`, or an external proxy/tunnel when both are disabled).
+Configure public addressing under `public` (`public.hostname`, optional `public.aliases` / `public.intake`, `public.tls`, `public.strictHost`). The chart applies `public` across app URLs, OAuth, Dex, CORS, CSP, HAProxy, and whichever exposure layer is enabled (`gateway.enabled`, `ingress.enabled`, or an external proxy/tunnel when both are disabled). Every proxy in front of `logfire-service` must forward WebSocket upgrades (`101 Switching Protocols`).
 
-For Gateway API (with `ingress.enabled: false`):
-
-```yaml
-public:
-  hostname: logfire.example.com
-  tls: true
-
-ingress:
-  enabled: false
-
-gateway:
-  enabled: true
-  gatewayClassName: nginx
-```
-
-For an Ingress:
-
-```yaml
-public:
-  hostname: logfire.example.com
-  tls: true
-
-ingress:
-  enabled: true
-  ingressClassName: nginx
-```
-
-If you expose `logfire-service` with infrastructure outside this chart (for example a Cloudflare Tunnel or external load balancer), disable both `ingress` and `gateway` and set `public`:
-
-```yaml
-public:
-  hostname: logfire.example.com
-  tls: true
-
-ingress:
-  enabled: false
-
-gateway:
-  enabled: false
-```
-
-If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`). Existing installs using `ingress.hostnames` / `ingress.tls` or `gateway.hostnames` / `gateway.tls` continue to upgrade unchanged while `public.hostname` and `public.tls` are left unset.
-
-#### Gateway listeners and `sectionName`
-
-The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
-
-The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.deployMaildev` and `maildev.hostname` (or legacy `gateway.maildevHostname`), the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
-
-Leave `gateway.sectionName` empty to attach the HTTPRoute to the whole Gateway. Set it to `<name>` to attach each route to the listeners of its own hostnames, or to the name of one listener (such as `<name>-1`, when `public.intake` is empty) to attach to that listener only. Any other name fails the render. For an existing Gateway (`gateway.create: false`), `gateway.sectionName` is used as given.
-
-#### Aliases, CORS, redirects, and `X-Forwarded-Host`
-
-List additional UI hostnames under `public.aliases`. The UI calls the host it was opened on (`window.location.host`), so aliases work same-origin across domains. Sign-in with an identity provider, emails, OAuth issuer URLs, MCP OAuth, CLI OAuth, and passkeys always use the canonical `public.hostname`.
-
-Every listed UI hostname (`public.hostname` and `public.aliases`) is an allowed CORS origin. `logfire-service` grants CORS only to an exact `<scheme>://<hostname>` match, adds `Vary: Origin`, and answers preflights with `Access-Control-Allow-Credentials: true` and the methods and headers the UI sends cross-origin. Origins with another port or a look-alike suffix (such as `https://logfire.example.com.evil.example`) are never granted CORS.
-
-When an internal service responds with a redirect pointing at its own in-cluster DNS name, `logfire-service` rewrites `Location` to its relative path and query so the browser stays on the public host (skipping paths starting with `//`, `/\`, or a control character).
-
-`logfire-service` always derives `X-Forwarded-Host` from the `Host` header it received, discarding any client-supplied value.
-
-#### Ingest-only hostnames (`public.intake`)
-
-To receive telemetry on a hostname that serves no UI, list it in `public.intake`:
-
-```yaml
-public:
-  hostname: logfire.example.com
-  intake:
-    - ingest.example.com
-  tls: true
-```
-
-An ingest-only hostname gets its own `HTTPRoute` (or Ingress rules) for the OTLP paths, the intake OAuth metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info`, and `/health`. Every other path — including `/`, `/ui-api`, `/auth-api`, `/mcp`, and the public API (`/v1/variables/...`) — answers `404`. `logfire-service` enforces the same 404 guard on `Host` (ignoring case, trailing dot, and port) so differences in ingress path matching cannot expose UI routes.
-
-- Ingest-only hostnames are allowed in the browser's `connect-src` CSP, and are excluded from CORS origins, Dex redirect URIs, and nginx `server_name`.
-- The first entry is the default intake OAuth resource (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the browser telemetry (`rumExport`) target, so browsers must be able to reach it.
-- On an Ingress, `/.well-known/oauth-protected-resource/v1` uses `pathType: ImplementationSpecific` to stay compatible with ingress-nginx versions that reject a dot in `Exact` paths ([kubernetes/ingress-nginx#13798](https://github.com/kubernetes/ingress-nginx/pull/13798)); all other intake paths use `Exact`.
-- With `dev.deployMaildev` and `public.intake`, the MailDev route renders only when `maildev.hostname` (or legacy `ingress.maildevHostname` / `gateway.maildevHostname`) is set to its own hostname.
-- Render fails if an entry is not a bare lowercase DNS name, repeats an earlier entry, overlaps with a UI hostname, or exceeds 16 entries on a Gateway.
-
-#### Strict host enforcement (`public.strictHost`)
-
-Set `public.strictHost: true` to make `logfire-service` answer `421 Misdirected Request` for UI paths (`/`, `/ui-api`, `/auth-api`, plus encoded or dot-segment equivalents and their CORS preflights) unless `Host` matches a listed UI hostname (case-insensitive) or an internal caller (`logfire-service`, an IP address, `localhost`, or empty `Host`).
-
-Non-UI backends (OTLP, `/v2/query`, `/mcp`, `/proxy`, `/integrations`, `/health`, and backend `/.well-known` documents) continue to answer on any host. Wildcard UI hostnames cannot match a literal `Host` header, so render fails if `public.strictHost: true` is combined with a wildcard hostname.
-
-Logfire Live View needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.
-A successful handshake returns `101 Switching Protocols`.
-Some controllers need extra configuration. For example, the [F5 NGINX Ingress Controller](https://docs.nginx.com/nginx-ingress-controller/configuration/ingress-resources/advanced-configuration-with-annotations/) needs this annotation:
-
-```yaml
-ingress:
-  annotations:
-    nginx.org/websocket-services: logfire-service
-```
+See [Networking & Istio](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/networking.md) for Gateway listeners, `public.intake`, `public.strictHost`, WebSocket annotations, and Istio service mesh setup.
 
 ### PostgreSQL
 
-Logfire requires PostgreSQL 16 or later, with three separate databases: `crud`, `ff`, and `dex`.
-They may run on the same PostgreSQL instance, but they must be separate databases to avoid schema collisions.
+Requires PostgreSQL 16+ with three pre-created databases (`crud`, `ff`, `dex`) owned by their DSN user(s) and extensions `btree_gist` (`crud`, `ff`) and `intarray` (`ff`). Configure `postgres.dsn`, `postgres.ffDsn`, and `logfire-dex.config.storage` (or `postgres.existingSecret`).
 
-Create the three databases before you install the chart.
-The chart does not create them, and neither do the migration jobs or Dex.
-These create tables inside a database that already exists, and they fail if the database is missing.
-The user in each DSN must own its database, so that the migrations can create schemas, tables, and extensions.
-You can use one user for all three databases, or a different user for each.
-The bundled development PostgreSQL (`dev.deployPostgres: true`) creates the databases on first start, so this step applies only to external PostgreSQL.
-
-The migrations create the `btree_gist` extension in the `crud` database, and the `btree_gist` and `intarray` extensions in the `ff` database.
-Both are trusted extensions, so the database owner can create them without superuser.
-Some managed services allow only the extensions on a list.
-For example, Azure Database for PostgreSQL requires both extensions in the `azure.extensions` server parameter.
-On such a service, allow both extensions before you install.
-
-[values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/values.prod.yaml) shows the connection values: `postgres.dsn`, `postgres.ffDsn`, and the Dex storage under `logfire-dex.config.storage`.
-
-PostgreSQL stores metadata only. Telemetry data is in object storage.
-Start with 2 vCPU and 16 GB of memory, and resize from the CPU and connection use that you see.
-
-FusionFire migrations set autovacuum settings on the `ff` tables that change most often. Do not override them.
-
-Connect each DSN directly to PostgreSQL, or through a connection pooler in transaction mode as [Connection poolers](#connection-poolers) describes.
-The migration jobs, `logfire-ff-maintenance-scheduler`, and Dex then need a session-mode pool or a direct connection.
-[Connection counts](#connection-counts) lists the default pool size and the variable for each workload.
-
-#### Post-deploy migrations
-
-The `logfire-backend-migrations` hook applies the schema changes of a release, and the upgrade waits for it.
-A release can mark a slow migration `post_deploy`, such as a concurrent index on a large table.
-The hook skips it, and the `logfire-backend-post-deploy-migrations` Job runs it with the new version.
-The upgrade, including `helm upgrade --wait`, does not wait for that Job.
-`helm upgrade --wait-for-jobs` waits for it, up to `migrations.postDeploy.activeDeadlineSeconds`.
-The application works without a `post_deploy` migration, so the upgrade is complete before the Job finishes.
-
-The Job exits with success when a migration fails, so that a failure does not fail the upgrade.
-The `logfire-backend-post-deploy-migrations-retry` CronJob runs the same Job every day at 03:17, in the time zone of the Kubernetes controller manager, which is usually UTC.
-It retries a failed migration without an upgrade. The next upgrade also runs it again.
-Each run connects to the `crud` database even when nothing is pending, so a connection problem shows in the Job logs before a migration needs it.
-
-To see each result, query the `crud` database:
-
-```sql
-SELECT name, status, started_at, finished_at, error
-FROM migrations.post_deploy_runs
-ORDER BY started_at DESC;
-```
-
-The Job logs `Post-deploy migration <name> failed` when a migration fails.
-An upgrade that changes the image creates a new Job.
-The Job of the previous upgrade keeps its build running. The new Job then exits, and the next daily retry runs what is left.
-`migrations.postDeploy` sets the deadline, how long Kubernetes keeps a finished Job, and the retry schedule.
+See [PostgreSQL](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#postgresql) and [Connection poolers](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#connection-poolers) for post-deploy migrations, PgBouncer transaction/session DSNs, and per-workload connection counts.
 
 ### Object storage
 
-Logfire stores telemetry data in object storage. Supported URI schemes are `s3://`, `gs://`, and `az://`.
-Provider credentials can come from `objectStore.env`, mounted secrets, or the Kubernetes ServiceAccount that Logfire runs as.
+Set `objectStore.uri` to `s3://<bucket>`, `gs://<bucket>`, or `az://<container>`. Prefer workload identity (`serviceAccount.annotations`), or pass credentials via `objectStore.env` (using `valueFrom` for GitOps). Disable bucket versioning, soft delete, and age-based lifecycle deletion/tiering rules.
 
-To use a cloud identity, let the chart create the ServiceAccount and annotate it for your provider.
-This example uses AWS IAM roles for service accounts:
-
-```yaml
-serviceAccount:
-  create: true
-  annotations:
-    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/logfire
-```
-
-The identity needs read and write access to the bucket.
-On AWS, grant `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, and `s3:ListBucket`.
-On GCP, grant the `Storage Object Admin` role on the bucket.
-
-Without a cloud identity, set the provider's standard credential variables in `objectStore.env`, such as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and read them from a Secret.
-
-For local evaluation, `dev.deployRustfs` deploys RustFS and fills in any missing `objectStore.uri`, `AWS_ENDPOINT`, and AWS credentials.
-An `s3://` `objectStore.uri` also sets the bucket that RustFS creates.
-
-#### Bucket settings
-
-Logfire deletes the objects it no longer needs.
-Compaction deletes replaced files a few minutes after it writes larger ones, and retention deletes data older than each project's retention period.
-Configure the bucket so that it does not keep or move these objects:
-
-* Turn off object versioning.
-* Turn off soft delete. Google Cloud Storage turns on a 7-day soft delete for new buckets, and Azure Storage can keep deleted blobs. Soft-deleted compaction files can become a large part of the storage bill.
-* On Amazon S3 and Google Cloud Storage, add a lifecycle rule that aborts incomplete multipart uploads after 1 day. A worker that stops during an upload leaves billed parts that object listings do not show.
-* Do not add lifecycle rules that delete objects or change their storage class by age. Such a rule removes files that the `ff` database still references, and queries over those files fail.
-
-On Google Cloud Storage, you can turn on Autoclass to lower the cost of data that is read less often.
+See [Object storage](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#object-storage) and [Bucket settings](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#bucket-settings).
 
 ### Redis
 
-The bundled Redis is for evaluation. For production, set `redis.bundled.enabled: false` and connect a managed Redis or Valkey:
+Disable the bundled dev Redis (`redis.bundled.enabled: false`) in production and connect a single-endpoint managed Redis 7.2 or Valkey (cluster mode is not supported) via `redis.dsn` or `redis.existingSecret` (keys `sharedDsn`, `tailDsn`, `tokenDsn`, `usageDsn`).
 
-* Use one endpoint: a standalone instance, or a primary with replicas behind one write endpoint. Logfire does not support cluster mode.
-* Use Redis 7.2, the version that we test.
-* Use a `redis://` or `rediss://` DSN with the password, or the ACL user and password, in it. For example, `rediss://USER:PASSWORD@redis.example.com:6379`.
-* With `rediss://`, Logfire verifies the server certificate. If a private CA signs it, set `trustedCaBundle` as [Private CA certificates](#private-ca-certificates) describes.
-
-For Memorystore for Valkey:
-
-* Create the instance with `--mode=cluster-disabled`. The gcloud default is cluster mode, and you cannot change the mode after creation.
-* Use Token Auth, not IAM. Put the token of the `default` user in the DSN as the password, for example `rediss://:TOKEN@10.0.0.5:6379`.
-* With in-transit encryption, set `trustedCaBundle` to the CA of the instance. The server certificate names the endpoint IP addresses, so the DSN can use an IP address. Download the CA into `redis-ca.pem`:
-
-  ```sh
-  gcloud memorystore instances get-certificate-authority INSTANCE --location=REGION \
-    --flatten='managedServerCa.caCerts[].certificates[]' \
-    --format='value(managedServerCa.caCerts.certificates)' > redis-ca.pem
-  ```
-
-To keep the DSNs out of your values file, put them in a Secret with the `sharedDsn`, `tailDsn`, `tokenDsn`, and `usageDsn` keys.
-All four keys can hold the same DSN:
-
-```yaml
-redis:
-  bundled:
-    enabled: false
-  existingSecret:
-    enabled: true
-    name: logfire-redis-dsn
-```
+See [Redis](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#redis) (including Memorystore for Valkey and `rediss://` TLS).
 
 ### Authentication
 
-Users sign in through Dex, either with an email and password or with an SSO provider that you configure as a Dex connector.
+Configure sign-in policy under `auth` (`passwordLogin`, `passkeys`, `sessionMaxLifetime`, `passwordlessEmailSignup`, `allowOrganizationCreation`, `groupOrganizationMapping`) and add OIDC/SAML/GitHub connectors under `logfire-dex.config.connectors` with redirect URI `https://<your-hostname>/auth-api/callback`.
 
-Password sign-in is on by default. `values.prod.yaml` turns it off with `auth.passwordLogin: false`.
-`auth.passwordLogin` controls both the Logfire sign-in page and Dex's password database.
-Dex does not start without at least one connector, so an install with password sign-in off needs a connector under `logfire-dex.config.connectors`.
-`logfire-dex.config.enablePasswordDB: false` from earlier chart versions also turns password sign-in off.
-
-The `auth` values hold the other sign-in settings:
-
-```yaml
-auth:
-  passwordLogin: true
-  passkeys: true
-  sessionMaxLifetime: PT8H
-  passwordlessEmailSignup: false
-```
-
-* `passkeys` lets users sign in with a fingerprint, face unlock, or security key.
-* `sessionMaxLifetime` limits how long a browser session lasts, as an ISO 8601 duration.
-  It applies to sessions created after you set it.
-  Without SCIM, a group-mapping change reaches a user only at their next sign-in through the identity provider, so this limit also bounds that delay.
-* `passwordlessEmailSignup` lets a person with a verified email address create an account without a password.
-  It needs email delivery through `smtp.*` or `dev.deployMaildev`.
-
-A variable of the same name in `logfire-backend.env`, such as `PASSKEYS_ENABLED`, takes precedence over the `auth` value.
-
-To add an SSO provider:
-
-1. Create an OAuth app in the provider with the redirect URI `<logfire_url>/auth-api/callback`, for example `https://logfire.example.com/auth-api/callback`.
-2. Add a connector for the provider under `logfire-dex.config.connectors`.
-   The chart sets the connector's `redirectURI` to the same URL unless you set it yourself.
-
-The [SSO provider examples](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/examples/#sso-provider-examples) show connectors for GitHub, Azure AD, and Okta.
-The chart passes connector settings to Dex as written, so any provider in the Dex [connector overview](https://dexidp.io/docs/connectors/) works.
-
-This GitHub connector reads its credentials from a Kubernetes Secret:
-
-```yaml
-logfire-dex:
-  env:
-    GITHUB_CLIENT_ID:
-      valueFrom:
-        secretKeyRef:
-          name: my-github-secret
-          key: client-id
-    GITHUB_CLIENT_SECRET:
-      valueFrom:
-        secretKeyRef:
-          name: my-github-secret
-          key: client-secret
-  config:
-    connectors:
-      - type: github
-        id: github
-        name: GitHub
-        config:
-          clientID: $GITHUB_CLIENT_ID
-          clientSecret: $GITHUB_CLIENT_SECRET
-          getUserInfo: true
-```
-
-Every service's `env` accepts this map or a Kubernetes `EnvVar` list.
-Use the map when you split values across files: Helm merges maps but replaces lists, and `NAME: null` removes an entry that an earlier file set.
-The chart renders map entries in name order, so a `$(NAME)` reference works only to a name that sorts earlier.
+See [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#authentication) and the [SSO provider examples](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/examples/#sso-provider-examples).
 
 ### Sizing
 
-Start with a sizing preset instead of hand-sizing every workload:
+Set `sizingPreset: tiny | small | standard | large` to configure replicas, requests/limits, HPAs, PDBs, and bcache storage consistently; per-workload keys (`logfire-backend`, `logfire-ff-ingest`, `logfire-ff-bcache`, etc.) always override preset defaults.
 
-```yaml
-sizingPreset: standard
-```
-
-Use `standard` for general production deployments, `large` for higher throughput, `small` for lower traffic, and `tiny` for the smallest production footprint without high availability.
-Presets set resources, autoscaling, PodDisruptionBudgets, and best-effort topology spreading.
-Configure the [production prerequisites](#3b-production-starter) separately.
-
-Each preset gives the query API these resources:
-
-| Preset | CPU request | Memory request | Scratch | Replicas |
-| --- | ---: | ---: | ---: | ---: |
-| `tiny` | 1 | 4 GiB | 1 GiB | 1–6 |
-| `small` | 2 | 8 GiB | 2 GiB | 1–8 |
-| `standard` | 4 | 8 GiB | 6 GiB | 3–8 |
-| `large` | 4 | 8 GiB | 6 GiB | 3–16 |
-
-Without a preset or per-workload resources, the chart sets no Kubernetes CPU or memory requests or limits.
-FusionFire uses the `tiny` resource baseline for internal execution limits.
-Select a preset or explicit workload resources for constrained clusters.
-
-Override individual workloads only after selecting a preset:
-
-```yaml
-sizingPreset: standard
-
-logfire-worker:
-  resources:
-    cpu: "500m"
-    memory: "1Gi"
-    ephemeralStorage: "1Gi"
-```
-
-Nested `resources.requests` set requests without mandatory limits.
-The flat resource shorthand sets both requests and limits.
-
-#### Resize bcache storage
-
-bcache uses one PersistentVolumeClaim per pod.
-A StatefulSet cannot change its volume claim templates.
-So when `sizingPreset` changes, an installed bcache keeps its claim size, and bcache uses 80% of that size.
-
-To grow the disk, follow the procedure that Kubernetes providers document for StatefulSet volumes, such as [GKE volume expansion](https://cloud.google.com/kubernetes-engine/docs/how-to/volume-expansion).
-The bcache pods keep running and keep their cached data.
-
-1. Check that the storage class of the `bcache-data-*` claims sets `allowVolumeExpansion: true`.
-1. Grow each existing claim, for example `kubectl patch pvc bcache-data-logfire-ff-bcache-0 -p '{"spec":{"resources":{"requests":{"storage":"64Gi"}}}}'`.
-1. Run `kubectl delete statefulset logfire-ff-bcache --cascade=orphan`. This removes only the StatefulSet object. The pods and their claims keep running.
-1. Set `logfire-ff-bcache.disk.storage` to the new size and upgrade. The new StatefulSet adopts the running pods. It then rolls them, so that bcache uses the larger disk.
-
-A claim cannot shrink, so keep the installed size rather than move to a smaller disk.
-An upgrade that sets a size different from the installed claims fails and points to these steps.
-
-The chart reads the installed StatefulSet with `lookup`.
-`helm template` and other renders without cluster access cannot read it, so they render the preset size.
-
-## Advanced configuration
-
-### Organization creation
-
-Set `auth.allowOrganizationCreation: false` to turn off **Allow Organization Creation** for the instance.
-An explicit value takes precedence over the setting in Platform Admin.
-Omit the value or set it to `null` to use the saved setting again.
-
-### Organization group mappings
-
-Use `auth.groupOrganizationMapping` to grant Logfire organization and project roles to members of identity-provider groups.
-Each `group_id` must match a group that your connector returns to Dex.
-Depending on the connector and its settings, that value is a group name or a group ID.
-
-```yaml
-auth:
-  groupOrganizationMapping:
-    - group_id: engineering
-      organization_roles:
-        - organization_name: logfire-meta
-          role: member
-          project_roles:
-            - project_name: logfire-meta
-              role: write
-```
-
-Logfire applies these mappings when a user signs in.
-Mappings can change or remove access in the listed organizations and projects.
-Logfire leaves unlisted organizations, unlisted projects, and personal organization membership unchanged.
-When groups grant different roles in the same scope, Logfire grants the most permissive role.
-
-`auth.groupOrganizationMapping` overrides mappings that you manage with the public Group Mappings API.
-The API then reports `api_mapping_status: overridden_by_environment` and rejects update requests with HTTP 409.
-
-### Admin API keys
-
-`admin.apiKeys` creates API keys in the `logfire-meta` organization at startup, for automation that runs before anyone signs in.
-Each key reads its token from a Secret in the release namespace:
-
-```bash
-kubectl create secret generic logfire-automation -n <namespace> \
-  --from-literal=token="$(openssl rand -hex 32)"
-```
-
-```yaml
-admin:
-  apiKeys:
-    - name: automation
-      scopes: ["instance:admin", "instance:scim"]
-      secretName: logfire-automation
-      secretKey: token
-```
-
-The token must be at least 32 random characters from letters, digits, `-`, and `_`, with no trailing newline.
-The chart embeds it in JSON, so other characters break startup or change the token.
-Give each key a new token, never a revoked key's.
-
-The instance APIs use `instance:admin` for organizations and group mappings, `instance:scim` for SCIM, and `instance:billing` for the usage report.
-`https://<your-hostname>/api/docs` lists every scope and the scope each endpoint needs.
-Each key belongs to the `logfire-meta` project, so `project:*` scopes reach only that project.
-
-The backend reads tokens only at startup, so restart it after you change the Secret.
-It creates a key only when no key has that token, so a changed token or a removed entry leaves the old key valid until you revoke it in the UI.
-Change or remove the entry before you revoke its key.
-
-### AI
-
-To turn on Logfire AI features, set a model and the provider's API key under `ai`.
-This example reads the OpenAI key from a Kubernetes Secret:
-
-```yaml
-ai:
-  model: provider:model-name
-  openAi:
-    apiKey:
-      valueFrom:
-        secretKeyRef:
-          name: logfire-ai
-          key: openai-api-key
-```
-
-### Alert runner
-
-`logfire-alert-runner` evaluates alert runs and hands the alerts that fire to `logfire-task-runner` for delivery.
-It is the only evaluator of alert runs, so the chart always deploys it, with its own `logfire-alert-runner-prod` image.
-If the runner is not available, alert runs wait and alerts do not fire.
-If you mirror images to a private registry, mirror this image before you upgrade.
-
-Set `replicas`, `resources`, and `autoscaling` under `logfire-alert-runner` as for any workload.
-
-Webhook, email, Opsgenie, and direct PagerDuty channels need no extra configuration.
-Slack App channels need the OAuth credentials of your own Slack App, and are skipped without them:
-
-```yaml
-integrations:
-  slack:
-    clientId: <client id>
-    clientSecret: <client secret>
-    signingSecret: <signing secret>
-```
-
-`clientSecret` and `signingSecret` also accept a `valueFrom` that reads your own Secret, as shown in [External secrets and automatic reloads](#external-secrets-and-automatic-reloads).
-
-### Fleet
-
-Fleet manages OpenTelemetry Collectors, the Logfire SDKs, and the Kubernetes Operator from Logfire over [OpAMP](https://opentelemetry.io/docs/specs/opamp/).
-It is off by default. To turn it on:
-
-```yaml
-fleet:
-  enabled: true
-```
-
-This deploys two workloads, each with its own image:
-
-| Workload | Image | Role |
-| --- | --- | --- |
-| `logfire-opamp` | `logfire-opamp` | Holds each agent's WebSocket on `/v1/opamp`. |
-| `logfire-fleet-control` | `logfire-fleet-control-prod` | Stores agent state in the `crud` database for `logfire-opamp`. It has no public route. |
-
-If you mirror images to a private registry, mirror both before you enable Fleet.
-Fleet's tables are part of the `crud` schema that `logfire-backend-migrations` already creates, so enabling Fleet needs no extra migration.
-
-`logfire-service` routes the `/v1/opamp` WebSocket to `logfire-opamp`.
-Agents connect to `wss://<primary hostname>/v1/opamp`, or `ws://` when `public.tls` (or legacy `ingress.tls` / `gateway.tls`) is off.
-The Fleet setup pages show this URL in their install commands.
-If agents reach Logfire through another hostname, set `fleet.opampUrl`. Its path must be `/v1/opamp`.
-
-Each agent keeps its WebSocket open and sends a heartbeat every 30 seconds by default.
-A proxy in front of `logfire-service` must allow WebSocket upgrades on `/v1/opamp` and keep an idle connection open for longer than that.
-The `logfire-opamp` server closes each socket within an hour, so the proxy doesn't need a longer limit than one hour.
-For example, ingress-nginx closes an idle WebSocket after 60 seconds, which works with the default heartbeat.
-
-`logfire-opamp` and `logfire-fleet-control` share a generated `logfire-fleet-transport-token` Secret.
-With `existingSecret.enabled`, add a `logfire-fleet-transport-token` key of at least 32 characters to that Secret.
-To rotate it without downtime, add the new token under the optional `logfire-fleet-transport-rotating-token` key in the same Secret, roll `logfire-fleet-control`, swap `logfire-fleet-transport-token` to the new value and roll `logfire-opamp`, then remove `logfire-fleet-transport-rotating-token` and roll `logfire-fleet-control` again.
-With `inClusterTls.enabled` and `inClusterTls.certs.mode=existingSecrets`, also create the `<prefix>-logfire-opamp-tls` and `<prefix>-logfire-fleet-control-tls` certificate Secrets.
-
-Set `replicas`, `resources`, `autoscaling`, and scheduling under `logfire-opamp` and `logfire-fleet-control` as for any workload.
-One `logfire-opamp` pod holds up to 10,000 agents.
-When a pod stops, it closes its sockets over `fleet.drainSeconds` (default 30 seconds), and its agents reconnect to the other pods. Increase `fleet.drainSeconds` (up to 600) for large fleets to spread reconnects further.
-Run at least two `logfire-opamp` pods so agents have somewhere to reconnect during an upgrade.
-The `small`, `standard`, and `large` sizing presets run two `logfire-opamp` pods and autoscale `logfire-fleet-control` from two; `tiny` runs one of each.
-`logfire-opamp` has a fixed replica count rather than an autoscaler, because a scale-down closes the stopped pod's sockets.
-
-### External secrets and automatic reloads
-
-For Argo CD deployments, use the chart's existing-Secret options with an external secret controller.
-Updating a Secret does not restart pods that read it through environment variables, so also run a reload controller such as [Reloader](https://github.com/stakater/Reloader).
-The chart does not install one.
-
-Credentials outside those Secrets accept a Kubernetes `valueFrom` in place of a plain value:
-`smtp.username`, `smtp.password`, `ai.openAi.apiKey`, `ai.azureOpenAi.apiKey`, `integrations.slack.clientSecret`, `integrations.slack.signingSecret`, `webPush.privateKey`, `objectStore.sseCKeyB64`, each entry of `objectStore.env`, and each value of `telemetry.collector.exporter.headers` (see the end of this section).
-A plain value still works and stays out of the pod specs: the chart stores `smtp.password`, the AI API keys, `objectStore.sseCKeyB64`, and each `objectStore.env` entry whose name contains `SECRET`, `PASSWORD`, `TOKEN`, `KEY`, `CREDENTIAL`, `SAS`, or `CONNECTION` in the Secret `logfire-inline-credentials`, and the workloads read them from it.
-An `objectStore.env` value that contains `$(` stays a plain env value, so Kubernetes can expand it.
-For example:
-
-```yaml
-integrations:
-  slack:
-    clientId: <client id>
-    clientSecret:
-      valueFrom:
-        secretKeyRef:
-          name: slack-app
-          key: client-secret
-    signingSecret:
-      valueFrom:
-        secretKeyRef:
-          name: slack-app
-          key: signing-secret
-```
-
-Dex reads `$VAR` references in `logfire-dex.config` from `logfire-dex.env`, which also accepts `valueFrom`.
-The collector works the same way for `telemetry.collector.extraExporters`, `extraProcessors`, and `extraPipelines`, which the chart writes into a ConfigMap as given.
-Write `${env:VAR}` there and set `VAR` in `logfire-otel-collector.env`:
-
-```yaml
-telemetry:
-  collector:
-    extraExporters:
-      otlp_http/vendor:
-        endpoint: https://otlp.example.com
-        headers:
-          api-key: ${env:VENDOR_API_KEY}
-    extraPipelines:
-      traces/vendor:
-        receivers: [otlp]
-        exporters: [otlp_http/vendor]
-logfire-otel-collector:
-  env:
-    VENDOR_API_KEY:
-      valueFrom:
-        secretKeyRef:
-          name: vendor-credentials
-          key: api-key
-```
-
-The chart does not hash a Secret that a `valueFrom` reads, so a workload restarts after a change to that Secret only through the reload controller.
-Put its annotation on every workload that reads the Secret.
-The Slack and web push credentials are read by `logfire-backend`, `logfire-worker`, and `logfire-task-runner`, so set `annotations` on all three.
-
-Add the reload controller's workload annotations to the Secret values.
-The chart copies them only to workloads that consume that Secret, and omits its own Helm checksum annotations there:
-
-```yaml
-postgres:
-  existingSecret:
-    enabled: true
-    name: logfire-postgres
-    annotations:
-      reloader.stakater.com/auto: "true"
-```
-
-`existingSecret`, `redis.existingSecret`, `admin.existingSecret`, and `aiGateway.existingSecret` accept the same `annotations`.
-
-To keep a collector exporter header out of the values, give it a `valueFrom` that reads your own Secret.
-The chart then passes the value to the collector as an environment variable:
-
-```yaml
-telemetry:
-  collector:
-    exporter:
-      headers:
-        Authorization:
-          valueFrom:
-            secretKeyRef:
-              name: logfire-exporter-headers
-              key: authorization
-logfire-otel-collector:
-  annotations:
-    reloader.stakater.com/auto: "true"
-```
-
-### Connection poolers
-
-`postgres.dsn` and `postgres.ffDsn` can point at a connection pooler in transaction mode.
-Migrations and the FusionFire maintenance scheduler need session state, such as advisory locks and `SET`.
-So for each pooled database, set a session DSN that points at a session-mode pool or directly at PostgreSQL:
-
-```yaml
-postgres:
-  dsn: postgresql://USER:PASSWORD@pooler:6432/crud
-  ffDsn: postgresql://USER:PASSWORD@pooler:6432/ff
-  sessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/crud
-  ffSessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/ff
-```
-
-`logfire-backend-migrations` and `logfire-backend-post-deploy-migrations` use `postgres.sessionDsn`.
-`logfire-ff-migrations` and the maintenance scheduler use `postgres.ffSessionDsn`.
-Each one is optional and applies only to its own database.
-With `postgres.existingSecret`, add the `postgresSessionDsn` and `postgresFFSessionDsn` keys to the Secret, and set `postgres.existingSecret.sessionDsn: true` and `postgres.existingSecret.ffSessionDsn: true` for the keys that it has.
-Dex also needs a session-mode pool or a direct connection.
-
-Do not point a session DSN at a transaction-mode pool.
-The session state then stays on server connections that other clients get.
-For example, the scheduler sets `statement_timeout` to `0` for an index rebuild.
-
-The pooler must:
-
-* Support protocol-level named prepared statements in transaction mode. For PgBouncer, set `max_prepared_statements` above `0`.
-* Accept the `options` startup parameter.
-* Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` for each server connection, for example with PgBouncer's `connect_query` or with `ALTER ROLE ... SET`.
-
-The chart is tested with PgBouncer 1.22 and later. Other poolers are not tested.
-Behind a transaction-mode pool, two concurrent installs or uninstalls of the same integration in one project can overlap and leave it half configured.
-
-#### Connection counts
-
-Each pod opens up to its pool size. The pooler must accept the sum over all pods.
-
-| Workload | Database | Variable | Default per pod |
-|----------|----------|----------|-----------------|
-| FusionFire workloads except `logfire-ff-ingest` | `ff` | `FF_PG_POOL_MAX_CONNECTIONS` | 32, and 4 on `logfire-ff-query-worker` |
-| `logfire-ff-query-api`, `logfire-ff-query-worker`, and `logfire-ff-crud-api` | `crud` | `FF_EXTERNAL_TABLES_PG_MAX_CONNECTIONS` | 32 |
-| Python services | `crud` | `CRUD_PG_POOL_MAX_CONNECTIONS` | 32 |
-| `logfire-ai-gateway` | `crud` | None | 10 |
-
-Set the variable in the workload's `env`:
-
-```yaml
-logfire-ff-ingest-processor:
-  env:
-    - name: FF_PG_POOL_MAX_CONNECTIONS
-      value: "16"
-```
-
-### In-cluster HTTPS
-
-`inClusterTls.enabled` switches supported service-to-service traffic to HTTPS with certificate verification.
-It is independent of `ingress.tls` and `gateway.tls`.
-
-Set exactly one of `inClusterTls.caBundle.existingConfigMap` or `inClusterTls.caBundle.existingSecret`.
-The exception is `inClusterTls.certs.mode=certManager` with an empty `issuerRef.name`, where the chart creates the CA and the bundle is optional.
-
-FusionFire readers dial the headless `logfire-ff-bcache-internal` service directly and verify that hostname.
-So the bcache certificate must include the bare `logfire-ff-bcache-internal` DNS name, plus the `logfire-ff-bcache` names and their namespace and cluster-domain variants.
-bcache loads its certificate at startup. After you rotate the Secret, restart `statefulset/logfire-ff-bcache`, or use a reload controller as [External secrets and automatic reloads](#external-secrets-and-automatic-reloads) describes.
-
-For Kind or local development, `dev.deployCertManager` deploys cert-manager as a subchart.
-From this repository, run `helm dependency build charts/logfire` first.
-
-With bundled cert-manager on a fresh install, omit `--wait`, and omit `--atomic` on Helm 3 or `--rollback-on-failure` on Helm 4, because those flags also wait for readiness.
-The chart creates its certificates in post-install hooks, which run after Helm waits for ordinary workloads.
-Those workloads need the certificate Secrets to become ready, so the wait cannot finish.
-Check workload readiness after the hooks finish.
-If you need readiness waits or automatic rollback, install cert-manager separately and leave `dev.deployCertManager=false`.
-
-### Private CA certificates
-
-Logfire verifies the certificate of each TLS server it connects to, such as a `rediss://` Redis or an SMTP relay.
-By default, it trusts only the system trust store of its images.
-If a private CA signs the server certificate, put the CA certificate (PEM) in a ConfigMap or Secret and set `trustedCaBundle`.
-For example, after you download a Memorystore CA into `redis-ca.pem` as [Redis](#redis) describes:
-
-```sh
-kubectl create configmap logfire-private-ca --from-file=ca.crt=redis-ca.pem -n logfire
-```
-
-```yaml
-trustedCaBundle:
-  existingConfigMap:
-    name: logfire-private-ca
-    key: ca.crt
-```
-
-An init container in each Logfire workload that connects to Redis or sends email joins the system trust store and your certificates into one file.
-Python and FusionFire workloads read that file through `SSL_CERT_FILE`, and `logfire-ai-gateway` reads it through `NODE_EXTRA_CA_CERTS`.
-Public endpoints, such as object storage and model providers, stay trusted.
-The file can hold more than one CA, so one bundle can serve Redis and SMTP.
-A bundle that cert-manager's trust-manager builds with `useDefaultCAs: true` also works as it is. The duplicate public CAs do no harm.
-
-FusionFire and the AI gateway also check the host name, so the server certificate must name the host in the DSN.
-The Python workloads verify certificates strictly, as RFC 5280 requires. For example, the CA certificate needs a key usage extension, and the server certificate needs an authority key identifier.
-To check a CA that you made yourself, run `openssl verify -x509_strict -CAfile ca.crt server.crt`.
-The pods read the certificates when they start. After you change them, restart the Logfire workloads.
-
-`smtp.caBundle` still works and adds its CA to the same file in `logfire-task-runner` and `logfire-worker`.
-Use `trustedCaBundle` for new installs.
-
-### Restricted Pod Security
-
-Containers default to a non-root identity, no privilege escalation, dropped capabilities, `RuntimeDefault` seccomp, and a read-only root with writable paths mounted.
-Override `securityContext` or `<workload>.securityContext` when your cluster requires different settings.
-
-The bundled Redis is the exception.
-A `restricted` namespace rejects it unless you set `redis.bundled.securityContext`.
-Setting it replaces the Redis pod, and FusionFire pods that start before the new Redis pod is ready restart until Redis is back.
-
-### Istio service mesh
-
-Every Logfire pod can run with an Istio sidecar, under STRICT or PERMISSIVE mTLS, including split query mode (`logfire-ff-query-worker.enabled: true`).
-CI installs the chart into Istio with STRICT mTLS and runs the integration suite.
-
-Istio must inject native sidecars.
-Istio 1.27 and later do this by default on Kubernetes 1.29 and later.
-With classic sidecars, migration Jobs never complete, and init containers that reach PostgreSQL start before the sidecar.
-If your mesh still uses classic sidecars, request native sidecars on Logfire pods:
-
-```yaml
-hooksAnnotations:
-  sidecar.istio.io/nativeSidecar: "true"
-logfire-backend:
-  podAnnotations:
-    sidecar.istio.io/nativeSidecar: "true"
-# Repeat podAnnotations for every other Logfire workload.
-```
-
-`hooksAnnotations` reaches the migration Job pods.
-Each workload's `podAnnotations` reaches its own pods.
-
-In a namespace that enforces the `baseline` or `restricted` Pod Security level, install Istio with its CNI plugin.
-The default `istio-init` container needs the `NET_ADMIN` capability, which those levels reject.
-Every chart pod sets a pod-level `RuntimeDefault` seccomp profile, which the injected sidecar needs to pass the `restricted` level.
-The bundled Redis keeps its pod template unchanged across upgrades, so set the profile for it yourself, along with the overrides in [Restricted Pod Security](#restricted-pod-security):
-
-```yaml
-redis:
-  bundled:
-    podSecurityContext:
-      seccompProfile:
-        type: RuntimeDefault
-```
-
-Istio requests 100m CPU and 128Mi memory per sidecar by default.
-Plan node capacity for about 30 sidecars, or lower `values.global.proxy.resources.requests` in your Istio installation.
-
-HAProxy sends each backend its in-cluster service name as the `Host` header and passes the public host in `X-Forwarded-Host`.
-Write mesh routes and authorization policies for traffic behind HAProxy against the service names.
-
-With `outboundTrafficPolicy.mode: REGISTRY_ONLY`, add a `ServiceEntry` for each external dependency: PostgreSQL, Redis, object storage, SMTP, and any OTLP export target.
-
-Inside the mesh, use Istio mTLS instead of `inClusterTls`.
+See [Sizing](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#sizing) for the preset resource table and [Resize bcache storage](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#resize-bcache-storage) for expanding StatefulSet PVCs.
 
 ## Configure SDKs
 
-Create a write token for your project as described in [Create write tokens](https://pydantic.dev/docs/logfire/manage/create-write-tokens/).
-Then point the SDK at your hostname:
+Create a project write token ([creating write tokens](https://pydantic.dev/docs/logfire/manage/create-write-tokens/)) and point your SDK at your instance:
 
 ```python
 import logfire
 
 logfire.configure(
     token='<your_logfire_token>',
-    advanced=logfire.AdvancedOptions(base_url="https://logfire.example.com")
+    advanced=logfire.AdvancedOptions(base_url="https://logfire.example.com"),
 )
 logfire.info('Hello, {place}!', place='World')
 ```
@@ -931,29 +187,13 @@ Per-workload Kubernetes overrides (`replicas`, `resources`, `autoscaling`, `pdb`
 
 ## Troubleshooting and support
 
-### Quick checks
-
-* Check that the Logfire identity has the bucket permissions listed in [Object storage](#object-storage).
-* If you set `defaultStorageClassName` or a per-workload `storageClassName`, check that the StorageClass exists:
-
-  ```sh
-  kubectl get storageclass
-  ```
-
-  If you omit the StorageClass, Kubernetes uses the cluster's default.
-* Check that the image pull Secret exists in the release namespace and appears in `imagePullSecrets`.
-
-### Additional resources
-
-See the [self-hosted troubleshooting guide](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/troubleshooting/) for common issues and internal logs.
-For GitHub issues, include the chart version, Kubernetes version, relevant redacted values, and redacted error logs.
-For enterprise support, contact [sales@pydantic.dev](mailto:sales@pydantic.dev).
+* See the [self-hosted troubleshooting guide](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/troubleshooting/) for common issues and internal logs.
+* Verify `imagePullSecrets`, `kubectl get storageclass`, and your object-store bucket permissions.
+* For enterprise support, contact [sales@pydantic.dev](mailto:sales@pydantic.dev).
 
 ## Optional dev dependencies
 
-The cert-manager subchart deploys only when you set `dev.deployCertManager`.
-The bundled dev Postgres deploys only when you set `dev.deployPostgres`. It is a chart-owned template, not a dependency.
-Production installs use external PostgreSQL, and a separately installed cert-manager when in-cluster TLS uses cert-manager.
+The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The bundled dev Postgres deploys only when `dev.deployPostgres: true` (chart-owned template, not a dependency). Production installs use external PostgreSQL and a separately installed cert-manager when in-cluster TLS uses cert-manager.
 
 {{ template "chart.requirementsTable" . }}
 
