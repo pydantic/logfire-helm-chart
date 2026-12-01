@@ -11,6 +11,8 @@ class DocsOnlyChartChanges(unittest.TestCase):
     def test_readme_changes(self):
         self.assertTrue(docs_only([('M', 'charts/logfire/README.md'), ('M', 'charts/logfire/README.md.gotmpl')]))
         self.assertTrue(docs_only([('M', 'charts/logfire/README.md'), ('M', '.github/workflows/pr.yaml')]))
+        self.assertTrue(docs_only([('A', 'charts/logfire/docs/networking.md'), ('M', 'charts/logfire/README.md')]))
+        self.assertTrue(docs_only([('M', 'charts/logfire/docs/networking.md'), ('D', 'charts/logfire/docs/old.md')]))
 
     def test_values_comments_and_whitespace(self):
         before = 'enabled: true\ncount: 1\n'
@@ -46,6 +48,7 @@ class DocsOnlyChartChanges(unittest.TestCase):
                              ('M', 'charts/another/README.md'),
                              ('A', 'charts/logfire/README.md'),
                              ('D', 'charts/logfire/README.md'),
+                             ('A', 'charts/logfire/docs/script.sh'),
                              ('T', VALUES)]:
             with self.subTest(status=status, path=path):
                 self.assertFalse(docs_only([('M', 'charts/logfire/README.md'), (status, path)]))

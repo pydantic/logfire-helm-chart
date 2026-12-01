@@ -16,6 +16,7 @@ class SelectSuitesTests(unittest.TestCase):
         cases = [
             [('M', 'README.md')],
             [('M', 'charts/logfire/README.md'), ('M', 'charts/logfire/README.md.gotmpl')],
+            [('A', 'charts/logfire/docs/networking.md'), ('M', 'charts/logfire/README.md')],
             [('M', 'charts/logfire/tests/validation_test.yaml')],
             [('M', 'tests/integration/README.md'), ('M', 'tests/integration/test_haproxy_edge.py')],
             [('M', 'ci/check-release-notes.cjs'), ('M', 'ci/test_select_suites.py')],

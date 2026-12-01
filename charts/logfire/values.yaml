@@ -42,7 +42,7 @@ admin:
     annotations: {}
   # -- API keys that the backend creates in the `logfire-meta` organization at startup, for
   # automation that runs before anyone signs in. Each key reads its token from a Secret in the
-  # release namespace. See [Admin API keys](#admin-api-keys) for scopes, token rules, and rotation.
+  # release namespace. See [Admin API keys](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#admin-api-keys) for scopes, token rules, and rotation.
   apiKeys: []
   #  - name: automation
   #    scopes: ["instance:admin", "instance:scim"]
