@@ -20,7 +20,11 @@ admin listener. With in-cluster TLS the public listener serves the chart's certi
        at a time over the drain (plus up to 5 s for the last answer), then has the shutdown twice:
        for the stop and for its background tasks. The grace period covers all of it. */ -}}
 {{- $preStopSeconds := 5 }}
+{{- $fleetValues := .Values.fleet | default dict }}
 {{- $drainSeconds := 30 }}
+{{- if and (hasKey $fleetValues "drainSeconds") (not (kindIs "invalid" (index $fleetValues "drainSeconds"))) }}
+  {{- $drainSeconds = int (index $fleetValues "drainSeconds") }}
+{{- end }}
 {{- $shutdownSeconds := 20 }}
 {{- $gracePeriod := add $preStopSeconds $drainSeconds 5 (mul 2 $shutdownSeconds) 10 }}
 {{- include "logfire.validateConfig" . -}}

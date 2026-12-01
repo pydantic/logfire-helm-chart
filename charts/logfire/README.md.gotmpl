@@ -628,11 +628,12 @@ For example, ingress-nginx closes an idle WebSocket after 60 seconds, which work
 
 `logfire-opamp` and `logfire-fleet-control` share a generated `logfire-fleet-transport-token` Secret.
 With `existingSecret.enabled`, add a `logfire-fleet-transport-token` key of at least 32 characters to that Secret.
+To rotate it without downtime, add the new token under the optional `logfire-fleet-transport-rotating-token` key in the same Secret, roll `logfire-fleet-control`, swap `logfire-fleet-transport-token` to the new value and roll `logfire-opamp`, then remove `logfire-fleet-transport-rotating-token` and roll `logfire-fleet-control` again.
 With `inClusterTls.enabled` and `inClusterTls.certs.mode=existingSecrets`, also create the `<prefix>-logfire-opamp-tls` and `<prefix>-logfire-fleet-control-tls` certificate Secrets.
 
 Set `replicas`, `resources`, `autoscaling`, and scheduling under `logfire-opamp` and `logfire-fleet-control` as for any workload.
 One `logfire-opamp` pod holds up to 10,000 agents.
-When a pod stops, it closes its sockets over 30 seconds, and its agents reconnect to the other pods.
+When a pod stops, it closes its sockets over `fleet.drainSeconds` (default 30 seconds), and its agents reconnect to the other pods. Increase `fleet.drainSeconds` (up to 600) for large fleets to spread reconnects further.
 Run at least two `logfire-opamp` pods so agents have somewhere to reconnect during an upgrade.
 The `small`, `standard`, and `large` sizing presets run two `logfire-opamp` pods and autoscale `logfire-fleet-control` from two; `tiny` runs one of each.
 `logfire-opamp` has a fixed replica count rather than an autoscaler, because a scale-down closes the stopped pod's sockets.

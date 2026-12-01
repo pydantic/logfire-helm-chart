@@ -1115,6 +1115,66 @@ tests:
         template: templates/logfire-fleet-control.yaml
         documentIndex: 3
 
+  - it: fleet.drainSeconds derives OPAMP_DRAIN_SECONDS, minReadySeconds, and shutdown grace timers
+    set:
+      fleet:
+        enabled: true
+        drainSeconds: 120
+    templates:
+      - templates/logfire-opamp.yaml
+    asserts:
+      - equal:
+          path: spec.minReadySeconds
+          value: 130
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 180
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPAMP_DRAIN_SECONDS
+            value: "120"
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SHUTDOWN_GRACE_SECONDS
+            value: "180"
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: fleet-control accepts an optional rotating transport token from the same Secret
+    set:
+      fleet:
+        enabled: true
+      existingSecret:
+        enabled: true
+        name: logfire-tokens
+    templates:
+      - templates/logfire-fleet-control.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FLEET_TRANSPORT_ROTATING_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: logfire-tokens
+                key: logfire-fleet-transport-rotating-token
+                optional: true
+        documentSelector:
+          path: kind
+          value: Deployment
+
   - it: ingest resolves source maps against the source-maps Service it renders
     set:
       sourceMaps:

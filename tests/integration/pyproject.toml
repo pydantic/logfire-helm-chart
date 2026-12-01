@@ -11,6 +11,7 @@ dependencies = [
     "opentelemetry-proto>=1.44",
     "pytest>=8.3",
     "pyyaml>=6",
+    "websockets>=14.0",
 ]
 
 [tool.pytest.ini_options]

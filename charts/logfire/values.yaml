@@ -1070,6 +1070,11 @@ fleet:
   # (`ws://` when the hostname has no TLS). Set it when agents reach Logfire through another
   # hostname. The path must be `/v1/opamp`.
   opampUrl: ""
+  # -- Seconds `logfire-opamp` spends draining connected agents on shutdown (`OPAMP_DRAIN_SECONDS`).
+  # Also derives `minReadySeconds`, `SHUTDOWN_GRACE_SECONDS`, and `terminationGracePeriodSeconds`
+  # so a rolling restart spreads reconnects across surviving pods. Increase (for example 120–300)
+  # for large fleets. Allowed range: 5 to 600.
+  drainSeconds: 30
 # logfire-opamp:
 #   # -- Number of replicas. Each pod holds up to 10,000 agent WebSockets.
 #   replicas: 2
@@ -2319,6 +2324,8 @@ otel_collector:
 #  - logfire-slack-client-secret and logfire-slack-signing-secret (only when
 #    integrations.slack.clientId is set, for each one that does not set valueFrom)
 #  - logfire-fleet-transport-token (only when fleet.enabled is true; at least 32 characters)
+#  - logfire-fleet-transport-rotating-token (optional, at least 32 characters; accepted alongside
+#    logfire-fleet-transport-token by logfire-fleet-control during zero-downtime rotation)
 existingSecret:
   # -- Use an existing Secret (recommended for Argo CD users).
   enabled: false

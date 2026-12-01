@@ -1434,3 +1434,21 @@ tests:
       gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: ["*.example.com"]}
     asserts:
       - notFailedTemplate: {}
+
+  - it: rejects fleet.drainSeconds below 5 or above 600
+    set:
+      fleet: {enabled: true, drainSeconds: 3}
+    asserts:
+      - failedTemplate: {errorPattern: "fleet.drainSeconds must be an integer between 5 and 600"}
+
+  - it: rejects fleet.drainSeconds above 600
+    set:
+      fleet: {enabled: true, drainSeconds: 601}
+    asserts:
+      - failedTemplate: {errorPattern: "fleet.drainSeconds must be an integer between 5 and 600"}
+
+  - it: accepts valid fleet.drainSeconds
+    set:
+      fleet: {enabled: true, drainSeconds: 120}
+    asserts:
+      - notFailedTemplate: {}

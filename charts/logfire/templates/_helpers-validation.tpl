@@ -299,6 +299,18 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
   {{- if not (regexMatch "^wss?://[^/@#?]+/v1/opamp$" $fleetUrl) -}}
     {{- fail (printf "fleet.opampUrl must be a ws:// or wss:// URL whose path is /v1/opamp, got %q." $fleetUrl) -}}
   {{- end -}}
+  {{- $fleetValues := $values.fleet | default dict -}}
+  {{- $rawDrain := 30 -}}
+  {{- if hasKey $fleetValues "drainSeconds" -}}
+    {{- $rawDrain = index $fleetValues "drainSeconds" -}}
+  {{- end -}}
+  {{- if or (kindIs "invalid" $rawDrain) (kindIs "bool" $rawDrain) (kindIs "string" $rawDrain) (kindIs "map" $rawDrain) (kindIs "slice" $rawDrain) -}}
+    {{- fail (printf "fleet.drainSeconds must be an integer between 5 and 600, got %v." $rawDrain) -}}
+  {{- end -}}
+  {{- $drainInt := int $rawDrain -}}
+  {{- if or (ne (float64 $drainInt) (float64 $rawDrain)) (lt $drainInt 5) (gt $drainInt 600) -}}
+    {{- fail (printf "fleet.drainSeconds must be an integer between 5 and 600, got %v." $rawDrain) -}}
+  {{- end -}}
 {{- end -}}
 {{- $gatewaySecret := include "logfire.aiGateway.existingSecret" . | fromJson -}}
 {{- if and (include "logfire.aiGateway.enabled" .) (get $gatewaySecret "enabled")
