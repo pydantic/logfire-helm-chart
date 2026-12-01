@@ -1117,7 +1117,7 @@ tests:
 
   - it: ingest resolves source maps against the source-maps Service it renders
     set:
-      logfire-source-maps:
+      sourceMaps:
         enabled: true
     templates:
       - templates/logfire-ff-config.yaml
@@ -1140,7 +1140,7 @@ tests:
 
   - it: the backend, the worker and ingest share one source-maps object store
     set:
-      logfire-source-maps:
+      sourceMaps:
         enabled: true
     templates:
       - templates/logfire-ff-config.yaml
