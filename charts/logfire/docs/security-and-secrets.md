@@ -112,6 +112,8 @@ Those workloads need the certificate Secrets to become ready, so the wait cannot
 Check workload readiness after the hooks finish.
 If you need readiness waits or automatic rollback, install cert-manager separately and leave `dev.deployCertManager=false`.
 
+When combining `inClusterTls.enabled: true` with `aiGateway.enabled: true` against a PostgreSQL instance that does not enable TLS (such as `dev.deployPostgres: true`), include `?sslmode=disable` in `postgres.dsn`: the AI Gateway enables PostgreSQL TLS whenever `IN_CLUSTER_CA_BUNDLE_PATH` is set and `sslmode` is omitted.
+
 ## Private CA certificates
 
 Logfire verifies the certificate of each TLS server it connects to, such as a `rediss://` Redis or an SMTP relay.

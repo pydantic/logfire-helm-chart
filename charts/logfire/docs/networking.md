@@ -107,8 +107,10 @@ ingress:
 
 ## Istio service mesh
 
-Every Logfire pod can run with an Istio sidecar, under STRICT or PERMISSIVE mTLS, including split query mode (`logfire-ff-query-worker.enabled: true`).
-CI installs the chart into Istio with STRICT mTLS and runs the integration suite.
+Logfire supports Istio in both **sidecar mode** and **ambient mode** under STRICT or PERMISSIVE mTLS, including split query mode (`logfire-ff-query-worker.enabled: true`) and `restricted` Pod Security namespaces.
+CI installs the chart into Istio sidecar mode with STRICT mTLS and runs the integration suite.
+
+### Sidecar mode
 
 Istio must inject native sidecars.
 Istio 1.27 and later do this by default on Kubernetes 1.29 and later.
@@ -130,22 +132,36 @@ Each workload's `podAnnotations` reaches its own pods.
 In a namespace that enforces the `baseline` or `restricted` Pod Security level, install Istio with its CNI plugin.
 The default `istio-init` container needs the `NET_ADMIN` capability, which those levels reject.
 Every chart pod sets a pod-level `RuntimeDefault` seccomp profile, which the injected sidecar needs to pass the `restricted` level.
-The bundled Redis keeps its pod template unchanged across upgrades, so set the profile for it yourself, along with the overrides in [Restricted Pod Security](./security-and-secrets.md#restricted-pod-security):
+If you run the bundled dev Redis (`redis.bundled.enabled: true`), set its pod and container security contexts yourself as shown in [Restricted Pod Security](./security-and-secrets.md#restricted-pod-security):
 
 ```yaml
 redis:
   bundled:
     podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 999
       seccompProfile:
         type: RuntimeDefault
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
 ```
 
 Istio requests 100m CPU and 128Mi memory per sidecar by default.
 Plan node capacity for about 30 sidecars, or lower `values.global.proxy.resources.requests` in your Istio installation.
+
+### Ambient mode
+
+Logfire runs in Istio ambient mode (`istio.io/dataplane-mode=ambient` with `ztunnel` HBONE mTLS, with or without an enrolled namespace waypoint proxy), including combined and split query-worker (`logfire-ff-query-worker.enabled: true`) topologies.
+Because ambient mode injects no sidecars, the native-sidecar requirement, per-pod sidecar CPU/memory overhead, and sidecar seccomp requirements do not apply.
+
+### Mesh policies and in-cluster TLS
 
 HAProxy sends each backend its in-cluster service name as the `Host` header and passes the public host in `X-Forwarded-Host`.
 Write mesh routes and authorization policies for traffic behind HAProxy against the service names.
 
 With `outboundTrafficPolicy.mode: REGISTRY_ONLY`, add a `ServiceEntry` for each external dependency: PostgreSQL, Redis, object storage, SMTP, and any OTLP export target.
 
-Inside the mesh, use Istio mTLS instead of `inClusterTls`.
+Inside the mesh, prefer Istio mTLS over `inClusterTls`. Running `inClusterTls.enabled: true` inside Istio STRICT mTLS also works (the chart declares `appProtocol: HTTPS` / `tls` on TLS ports so sidecars proxy application-level TLS inside Istio mTLS), though it double-encrypts in-cluster traffic.
