@@ -6,15 +6,20 @@ on:
     branches:
       - main
 
+concurrency:
+  group: test-chart-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # The Istio suite costs a 16-core runner, so pull requests run it only when they change what
-  # the cluster runs. Pushes to main always run it.
+  # Select which 16-core Kind suites the diff requires. Docs-only and unit-test-only PRs skip
+  # Kind altogether while still running `lint-and-unit`. Pushes to main always run both Kind suites.
   plan:
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       suites: ${{ steps.suites.outputs.suites }}
+      run_kind: ${{ steps.suites.outputs.run_kind }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -26,23 +31,20 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          suites='["chart-testing", "stable-upgrade"]'
-          if [[ -z "$BASE_REF" ]] || git diff --name-only "origin/$BASE_REF...HEAD" \
-            | grep -qE '^(charts/logfire/(templates/|values[^/]*\.yaml$|Chart\.(yaml|lock)$|ci/)|tests/integration/|ci/|\.github/workflows/pr\.yaml$)'; then
-            suites='["chart-testing", "stable-upgrade", "istio"]'
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user pyyaml
+          suites=$(python3 ci/select_suites.py "$BASE_REF")
+          run_kind="true"
+          if [[ "$suites" == "[]" ]]; then
+            run_kind="false"
           fi
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
+          echo "run_kind=$run_kind" >> "$GITHUB_OUTPUT"
 
-  suites:
-    name: ${{ matrix.suite }}
-    needs: plan
-    runs-on: ubuntu-latest-16-cores
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ${{ fromJSON(needs.plan.outputs.suites) }}
+  # Fast static validation, Helm unit tests, and Docker-only HAProxy edge tests on a standard
+  # runner. Gates the 16-core Kind suites so lint/unit failures fail in ~1 minute at minimal cost.
+  lint-and-unit:
+    runs-on: ubuntu-latest
     permissions:
-      id-token: write
       contents: read
     env:
       CT_TARGET_BRANCH: ${{ github.base_ref || github.event.repository.default_branch }}
@@ -53,21 +55,26 @@ jobs:
           fetch-depth: 0
 
       - name: Check release notes updates
-        if: matrix.suite == 'chart-testing'
         run: node ci/check-release-notes.cjs
 
       - name: Set up Helm
         uses: azure/setup-helm@v4
         with:
-          # v4.2.1 hangs during kind/local-path uninstall waits in chart-testing.
+          # v4.2.1 hangs during kind/local-path uninstall waits.
           version: v4.2.0
 
       - name: Install helm-unittest plugin
-        if: matrix.suite == 'chart-testing'
-        run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.1.1 --verify=false
+        run: |
+          for attempt in 1 2 3; do
+            if helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.1.1 --verify=false; then
+              exit 0
+            fi
+            echo "helm-unittest install failed (attempt $attempt); retrying..." >&2
+            sleep 5
+          done
+          exit 1
 
       - name: Run helm unittest
-        if: matrix.suite == 'chart-testing'
         run: helm unittest charts/logfire
 
       - name: Set up python
@@ -77,13 +84,11 @@ jobs:
           check-latest: true
 
       - name: Set up chart-testing
-        if: matrix.suite == 'chart-testing'
         uses: helm/chart-testing-action@v2.8.0
 
       - name: Chart linting
-        if: matrix.suite == 'chart-testing'
         run: |
-          "$VIRTUAL_ENV/bin/python" -m unittest discover -s ci -p 'test_chart_docs_only.py'
+          "$VIRTUAL_ENV/bin/python" -m unittest discover -s ci -p 'test_*.py'
           version_args=()
           if "$VIRTUAL_ENV/bin/python" ci/chart_docs_only.py "origin/$CT_TARGET_BRANCH"; then
             version_args=(--check-version-increment=false)
@@ -94,8 +99,42 @@ jobs:
         run: helm dependency build charts/logfire
 
       - name: Check configuration rendering
-        if: matrix.suite == 'chart-testing'
         run: ci/check-version-stable-checksums.sh
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Run HAProxy edge tests
+        run: uv run --directory tests/integration pytest -v --tb=short test_haproxy_edge.py
+
+  suites:
+    name: ${{ matrix.suite }}
+    needs: [plan, lint-and-unit]
+    if: ${{ needs.plan.outputs.run_kind == 'true' }}
+    runs-on: ubuntu-latest-16-cores
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.plan.outputs.suites) }}
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          # v4.2.1 hangs during kind/local-path uninstall waits.
+          version: v4.2.0
+
+      - name: Build chart dependencies
+        run: helm dependency build charts/logfire
 
       - name: Set up GCP auth
         id: auth
@@ -170,45 +209,35 @@ jobs:
 
       - name: Create k8s secrets
         run: |
-          for ns in default logfire-restricted; do
-            kubectl create secret generic pg-dsns -n "$ns" \
-              --from-literal="postgresDsn=postgres://postgres:postgres@logfire-postgres:5432/crud" \
-              --from-literal="postgresFFDsn=postgres://postgres:postgres@logfire-postgres:5432/ff" \
+          kubectl create secret generic pg-dsns -n logfire-restricted \
+            --from-literal="postgresDsn=postgres://postgres:postgres@logfire-postgres:5432/crud" \
+            --from-literal="postgresFFDsn=postgres://postgres:postgres@logfire-postgres:5432/ff"
 
-            kubectl create secret generic logfire-tokens -n "$ns" \
-              --from-literal="logfire-dex-client-secret=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-meta-write-token=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-meta-frontend-token=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-jwt-secret=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-unsubscribe-secret=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-encryption-key=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" \
-              --from-literal="logfire-mcp-oauth-client-secret=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-admin-api-key=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-fleet-transport-token=$(date +%s%N | sha256sum | head -c 48)"
+          kubectl create secret generic logfire-tokens -n logfire-restricted \
+            --from-literal="logfire-dex-client-secret=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-meta-write-token=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-meta-frontend-token=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-jwt-secret=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-unsubscribe-secret=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-encryption-key=$(head -c 32 /dev/urandom | base64 | tr -d '\n')" \
+            --from-literal="logfire-mcp-oauth-client-secret=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-admin-api-key=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-fleet-transport-token=$(date +%s%N | sha256sum | head -c 48)"
 
-            kubectl create secret generic logfire-admin -n "$ns" \
-              --from-literal="logfire-admin-password=$(date +%s%N | sha256sum | head -c 32)" \
-              --from-literal="logfire-admin-totp-secret=$(head -c 20 /dev/urandom | base32 | tr -d '=' | head -c 32)" \
-              --from-literal="logfire-admin-totp-recovery-codes=[\"$(date +%s%N | sha256sum | head -c 32)\"]" \
-              --from-literal="logfire-jwt-secret=$(date +%s%N | sha256sum | head -c 32)"
+          kubectl create secret generic logfire-admin -n logfire-restricted \
+            --from-literal="logfire-admin-password=$(date +%s%N | sha256sum | head -c 32)" \
+            --from-literal="logfire-admin-totp-secret=$(head -c 20 /dev/urandom | base32 | tr -d '=' | head -c 32)" \
+            --from-literal="logfire-admin-totp-recovery-codes=[\"$(date +%s%N | sha256sum | head -c 32)\"]" \
+            --from-literal="logfire-jwt-secret=$(date +%s%N | sha256sum | head -c 32)"
 
-            kubectl create secret generic logfire-gateway -n "$ns" \
-              --from-literal="key=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n')" \
-              --from-literal="internalSecret=$(date +%s%N | sha256sum | head -c 32)"
-          done
-
-      - name: Run chart testing
-        if: matrix.suite == 'chart-testing'
-        run: |
-          chart_args=()
-          if ! git diff --quiet "origin/$CT_TARGET_BRANCH...HEAD" -- .github/workflows/pr.yaml ci/ct.yaml ci/kind.yaml; then
-            chart_args=(--charts charts/logfire)
-          fi
-          ct install --upgrade --config ci/ct.yaml --target-branch "$CT_TARGET_BRANCH" "${chart_args[@]}"
+          kubectl create secret generic logfire-gateway -n logfire-restricted \
+            --from-literal="key=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '\n')" \
+            --from-literal="internalSecret=$(date +%s%N | sha256sum | head -c 32)"
 
       - name: Install uv
-        if: matrix.suite != 'chart-testing'
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
 
       - name: Test stable upgrade, release contracts, and split query topology
         if: matrix.suite == 'stable-upgrade'
@@ -224,7 +253,7 @@ jobs:
         run: ci/run-kind-tests.sh
 
       - name: Show unready pods
-        if: failure() && matrix.suite != 'chart-testing'
+        if: failure()
         run: |
           kubectl -n logfire-restricted get pods -o wide
           kubectl describe nodes | sed -n '/Allocated resources/,/Events/p'
@@ -233,12 +262,22 @@ jobs:
           done
 
   test:
-    needs: suites
+    needs: [plan, lint-and-unit, suites]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Require both suites to pass
+      - name: Require all selected checks to pass
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          LINT_RESULT: ${{ needs.lint-and-unit.result }}
           SUITES_RESULT: ${{ needs.suites.result }}
-        run: test "$SUITES_RESULT" = success
+          RUN_KIND: ${{ needs.plan.outputs.run_kind }}
+        run: |
+          test "$PLAN_RESULT" = success
+          test "$LINT_RESULT" = success
+          if [[ "$RUN_KIND" == "true" ]]; then
+            test "$SUITES_RESULT" = success
+          else
+            test "$SUITES_RESULT" = skipped
+          fi

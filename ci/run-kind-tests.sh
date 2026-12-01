@@ -159,16 +159,35 @@ if [[ -z "$META_FRONTEND_TOKEN" ]]; then
 fi
 export META_FRONTEND_TOKEN
 
-if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
-  # The 0.14.0 baseline runs the Bitnami subchart, which the current chart replaces with an
-  # empty dev database. Apply the current dev Postgres outside the release so the probe
-  # checks application data across the upgrade.
-  echo "Starting the standalone Postgres for the upgrade probe"
-  helm template "$release" "$repo_root/charts/logfire" --namespace "$namespace" \
-    "${values[@]}" --show-only templates/dev-postgres.yaml \
-    | kubectl --context "$context" --namespace "$namespace" apply -f -
-  kubectl --context "$context" --namespace "$namespace" rollout status deployment/logfire-postgres --timeout=5m
+run_integration_suite() {
+  # Run isolated per-project tests in parallel across 4 workers; keep test_replays.py
+  # sequential because it runs `kubectl rollout restart deployment/logfire-backend`.
+  # test_haproxy_edge.py needs no cluster and runs in the fast lint-and-unit job.
+  uv run --directory "$repo_root/tests/integration" pytest -n 4 --dist loadfile -v --tb=short \
+    --ignore=test_replays.py --ignore=test_haproxy_edge.py
+  uv run --directory "$repo_root/tests/integration" pytest -v --tb=short test_replays.py
+}
+
+if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" == true ]]; then
+  echo "Installing the current chart in $context/$namespace (fresh mesh install)"
+  helm upgrade --install "$release" "$baseline_chart" \
+    --kube-context "$context" --namespace "$namespace" \
+    --reset-values "${values[@]}" --set logfire-ff-query-worker.enabled=false \
+    --wait --wait-for-jobs --timeout 10m
+  restart_forwards
+  run_integration_suite
+  echo "Kind mesh integration tests passed"
+  exit 0
 fi
+
+# The 0.14.0 baseline runs the Bitnami subchart, which the current chart replaces with an
+# empty dev database. Apply the current dev Postgres outside the release so the probe
+# checks application data across the upgrade.
+echo "Starting the standalone Postgres for the upgrade probe"
+helm template "$release" "$repo_root/charts/logfire" --namespace "$namespace" \
+  "${values[@]}" --show-only templates/dev-postgres.yaml \
+  | kubectl --context "$context" --namespace "$namespace" apply -f -
+kubectl --context "$context" --namespace "$namespace" rollout status deployment/logfire-postgres --timeout=5m
 
 echo "Installing the $baseline_version baseline in $context/$namespace"
 helm upgrade --install "$release" "$baseline_chart" \
@@ -184,7 +203,7 @@ stop_forwards
 upgrade_current false --reuse-values
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py check "$state_file"
-uv run --directory "$repo_root/tests/integration" pytest -v --tb=short
+run_integration_suite
 
 echo "Testing the optional split query worker"
 stop_forwards
@@ -192,7 +211,7 @@ restore_combined=true
 upgrade_current true
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py check "$state_file"
-uv run --directory "$repo_root/tests/integration" pytest -v --tb=short \
+uv run --directory "$repo_root/tests/integration" pytest -n 4 --dist loadfile -v --tb=short \
   test_query.py test_release_contracts.py test_features.py test_mcp.py -k "query or sql_format"
 
 echo "Restoring combined query mode"
