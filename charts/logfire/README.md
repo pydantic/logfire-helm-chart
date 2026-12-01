@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.2-rc.2](https://img.shields.io/badge/Version-0.16.2--rc.2-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.2-rc.3](https://img.shields.io/badge/Version-0.16.2--rc.3-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -1134,6 +1134,8 @@ Production installs use external PostgreSQL, and a separately installed cert-man
 | logfire-redis | object | `{}` | @deprecated Use `redis.bundled` instead (will be removed in 0.17.0). |
 | logfire-remote-mcp | object | `{"enabled":null}` | Autoscaling & resources for the `logfire-remote-mcp` pod |
 | logfire-remote-mcp.enabled | string | nil (falls back to `mcp.enabled`) | @deprecated Use `mcp.enabled` instead (will be removed in 0.17.0). |
+| logfire-source-maps | object | `{"enabled":false}` | The `logfire-source-maps` service, which Fusionfire ingest calls to resolve browser stack frames. Off by default. When enabled, the ingest processor gets `FF_SOURCE_MAPS_URL`. |
+| logfire-source-maps.enabled | bool | `false` | Enable the source-maps service. |
 | maildev | object | `{"hostname":"","image":{"pullPolicy":"IfNotPresent","repository":"maildev/maildev","tag":"3.0.0"},"podSecurityContext":{},"securityContext":{}}` | MailDev configuration (only used when `dev.deployMaildev` is true) |
 | maildev.hostname | string | `""` | Hostname for the MailDev Ingress or HTTPRoute (overrides legacy `ingress.maildevHostname` / `gateway.maildevHostname`). |
 | maildev.podSecurityContext | object | `{}` | Pod SecurityContext for the MailDev pod. Defaults to the chart-wide `podSecurityContext` when unset. |

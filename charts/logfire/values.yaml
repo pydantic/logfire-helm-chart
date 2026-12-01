@@ -1052,6 +1052,12 @@ intakeOauth:
   resourceUrl: ""
 
 
+# -- The `logfire-source-maps` service, which Fusionfire ingest calls to resolve browser stack
+# frames. Off by default. When enabled, the ingest processor gets `FF_SOURCE_MAPS_URL`.
+logfire-source-maps:
+  # -- Enable the source-maps service.
+  enabled: false
+
 # -- Fleet: manage OpenTelemetry Collectors, Logfire SDKs and the Kubernetes Operator from Logfire
 # over OpAMP. Enabling it deploys `logfire-opamp` and `logfire-fleet-control`, routes the
 # `/v1/opamp` WebSocket to `logfire-opamp`, and turns on the Fleet pages and API. Set `replicas`,
@@ -1931,6 +1937,8 @@ image:
   # @ignored
   authImage: logfire-auth-prod
   # @ignored
+  sourceMapsImage: logfire-source-maps-prod
+  # @ignored
   taskRunnerImage: logfire-task-runner-prod
   # @ignored
   alertRunnerImage: logfire-alert-runner-prod
@@ -2549,6 +2557,7 @@ sizingPresets:
         requests:
           cpu: "500m"
           memory: "1Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 32
@@ -2903,6 +2912,7 @@ sizingPresets:
         requests:
           cpu: "500m"
           memory: "1Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 32
@@ -3303,6 +3313,7 @@ sizingPresets:
         requests:
           cpu: "2"
           memory: "4Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 32
@@ -3740,6 +3751,7 @@ sizingPresets:
         requests:
           cpu: "4"
           memory: "4Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         maxReplicas: 32
     logfire-ff-query-api:
