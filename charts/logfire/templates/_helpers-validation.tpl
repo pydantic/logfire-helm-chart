@@ -463,7 +463,7 @@ fails. */ -}}
 {{- end -}}
 
 {{- /* nginx rejects other worker counts only when the frontend pod starts. */ -}}
-{{- $workers := dig "nginx" "workerProcesses" "auto" (index $values "logfire-frontend-service"
+{{- $workers := dig "nginx" "workerProcesses" "1" (index $values "logfire-frontend-service"
     | default dict) | toString -}}
 {{- if not (regexMatch "^(auto|[1-9][0-9]*)$" $workers) -}}
   {{- fail
