@@ -13,8 +13,9 @@ release so the ConfigMap checksum stays stable when a render has no cluster to l
 {{- $existingConfig := (lookup "v1" "ConfigMap" .Release.Namespace "logfire-frontend-service-config") | default dict -}}
 {{- $existingToken := get ((get $existingConfig "data") | default dict) "frontend-application-token" -}}
 {{- $generatedToken := printf "pylf_v1_%s_pub%s" (.Values.logfireRegion | default "local") (sha256sum (printf "%s/%s" .Release.Name .Release.Namespace) | trunc 32) -}}
-{{- $rumExportToken := .Values.frontendApplicationToken | default $generatedToken -}}
-{{- if and (not .Values.frontendApplicationToken) $existingToken -}}
+{{- $frontend := .Values.frontend | default dict -}}
+{{- $rumExportToken := get $frontend "applicationToken" | default $generatedToken -}}
+{{- if and (not (get $frontend "applicationToken")) $existingToken -}}
 {{- $rumExportToken = $existingToken -}}
 {{- end -}}
 {{- $gatewayClientMetadata := dict
@@ -49,7 +50,7 @@ data:
       appVersion: '{{ .Chart.AppVersion }}',
       selfHosted: true,
       rumExport: { baseUrl: '{{ include "logfire.intake_base_url" . }}', token: '{{ $rumExportToken }}', sessionReplay: false },
-      {{ with .Values.variablesApiKey }}
+      {{ with get $frontend "variablesApiKey" }}
       variablesApiKey: {{ . | toJson }}
       {{- end }}
     }

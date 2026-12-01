@@ -1,3 +1,4 @@
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-otel-collector" }}
 {{- $collectorValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson }}
 {{- $otelCollector := dig "collector" dict (.Values.telemetry | default dict) }}
@@ -122,7 +123,7 @@ spec:
         app.kubernetes.io/component: {{ $serviceName }}
       annotations:
         checksum/config: {{ include "logfire.configChecksum" (include (print $.Template.BasePath "/logfire-otel-collector-cfg.yaml") .) }}
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-meta-write-token")) | nindent 8 }}
         {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
@@ -216,7 +217,7 @@ spec:
             - name: LOGFIRE_META_WRITE_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-meta-write-token") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-meta-write-token") }}
                   key: logfire-meta-write-token
             {{- /* The config file's checksum covers this Secret, so a changed header value rolls the pods. */}}
             {{- $exporterHeaders := include "logfire.otelCollectorExporterHeaders" . | fromJson }}

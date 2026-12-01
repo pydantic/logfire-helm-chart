@@ -194,7 +194,7 @@ Values files load numbers as float64, so print whole numbers without an exponent
 {{- end -}}
 
 {{- define "logfire.hooksAnnotations" -}}
-{{- range $key, $value := .Values.hooksAnnotations | default dict }}
+{{- range $key, $value := dig "annotations" dict (.Values.hooks | default dict) }}
 {{ $key }}: {{ $value | quote }}
 {{- end }}
 {{- end -}}
@@ -275,15 +275,15 @@ per-workload annotations have final precedence.
 {{- range .secretSources | default list }}
   {{- $secret := dict -}}
   {{- if eq . "postgres" -}}
-    {{- $secret = dig "existingSecret" dict ($values.postgres | default dict) -}}
+    {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "postgres") | fromJson -}}
   {{- else if eq . "redis" -}}
-    {{- $secret = dig "existingSecret" dict ($values.redis | default dict) -}}
+    {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "redis") | fromJson -}}
   {{- else if eq . "existing" -}}
-    {{- $secret = get $values "existingSecret" | default dict -}}
+    {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "app") | fromJson -}}
   {{- else if eq . "gateway" -}}
-    {{- $secret = dig "existingSecret" dict ($values.aiGateway | default dict) -}}
+    {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "aiGateway") | fromJson -}}
   {{- else if eq . "admin" -}}
-    {{- $secret = dig "existingSecret" dict ($values.admin | default dict) -}}
+    {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "admin") | fromJson -}}
   {{- end -}}
   {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGatewayEnabled" $ctx)) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}

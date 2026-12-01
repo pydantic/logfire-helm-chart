@@ -1155,9 +1155,9 @@ tests:
     set:
       fleet:
         enabled: true
-      existingSecret:
-        enabled: true
-        name: logfire-tokens
+      secrets:
+        existingSecret:
+          name: logfire-tokens
     templates:
       - templates/logfire-fleet-control.yaml
     asserts:

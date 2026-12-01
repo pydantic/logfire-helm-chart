@@ -55,7 +55,7 @@ stringData:
       log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs \"%HM %[var(txn.log_path)] %HV\""
       option http-keep-alive
       no option httpclose
-      timeout http-keep-alive {{ .Values.keepAliveTimeout }}
+      timeout http-keep-alive {{ dig "keepAliveTimeout" "120s" (.Values.haproxy | default dict) }}
       timeout client {{ ternary $aiGatewayProxyTimeout "120s" (not (empty $aiGatewayEnabled)) }}
       # URLs can contain credentials, so the log has no query string and no long path segment. A
       # capability token is at least 36 characters, except for the 10-character short link code.

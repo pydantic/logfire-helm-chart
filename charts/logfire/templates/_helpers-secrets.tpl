@@ -1,17 +1,100 @@
 {{/*
 Database, Redis, object store, inline credentials, and Secret checksum helpers.
 */}}
+
+{{/*
+Resolve the effective existingSecret config for a subsystem:
+  source: "app" | "postgres" | "redis" | "admin" | "aiGateway"
+
+Rules:
+1. Setting `name` activates an existingSecret automatically unless `enabled` is explicitly `false`.
+2. Setting `enabled: true` with an empty `name` preserves `enabled: true, name: ""` so validation
+   fails with an actionable error instead of silently generating Secrets.
+3. When `secrets.shareExistingSecret` is true and the subsystem did not configure its own Secret
+   (and did not explicitly set `enabled: false`), eligible subsystems inherit `secrets.existingSecret`
+   (`name` + `annotations`), preserving subsystem flags (`postgres.existingSecret.sessionDsn`/`ffSessionDsn`):
+   - `admin`: always eligible
+   - `aiGateway`: eligible when `aiGateway.enabled` is true
+   - `postgres`: eligible when `dev.deployPostgres` is false
+   - `redis`: eligible when `redis.bundled.enabled` is false
+*/}}
+{{- define "logfire.existingSecretFor" -}}
+{{- $ctx := .ctx -}}
+{{- $source := .source | default "app" -}}
+{{- $values := $ctx.Values | default dict -}}
+{{- $secretsCfg := $values.secrets | default dict -}}
+{{- $appRaw := get $secretsCfg "existingSecret" | default dict -}}
+{{- $share := get $secretsCfg "shareExistingSecret" | default false -}}
+{{- $raw := dict -}}
+{{- if eq $source "app" -}}
+  {{- $raw = $appRaw -}}
+{{- else if eq $source "postgres" -}}
+  {{- $raw = dig "existingSecret" dict ($values.postgres | default dict) -}}
+{{- else if eq $source "redis" -}}
+  {{- $raw = dig "existingSecret" dict ($values.redis | default dict) -}}
+{{- else if eq $source "admin" -}}
+  {{- $raw = dig "existingSecret" dict ($values.admin | default dict) -}}
+{{- else if eq $source "aiGateway" -}}
+  {{- $raw = dig "existingSecret" dict ($values.aiGateway | default dict) -}}
+{{- end -}}
+{{- $explicitEnabled := hasKey $raw "enabled" -}}
+{{- $enabledVal := get $raw "enabled" -}}
+{{- $name := get $raw "name" | default "" | trim -}}
+{{- $annotations := get $raw "annotations" | default dict -}}
+{{- $active := false -}}
+{{- if $explicitEnabled -}}
+  {{- if $enabledVal -}}
+    {{- $active = true -}}
+  {{- end -}}
+{{- else if $name -}}
+  {{- $active = true -}}
+{{- end -}}
+{{- $appExplicitEnabled := hasKey $appRaw "enabled" -}}
+{{- $appName := get $appRaw "name" | default "" | trim -}}
+{{- $appActive := false -}}
+{{- if $appExplicitEnabled -}}
+  {{- if get $appRaw "enabled" -}}
+    {{- $appActive = true -}}
+  {{- end -}}
+{{- else if $appName -}}
+  {{- $appActive = true -}}
+{{- end -}}
+{{- if and (ne $source "app") (not $active) (not (and $explicitEnabled (not $enabledVal))) $share $appActive -}}
+  {{- $eligible := false -}}
+  {{- if eq $source "admin" -}}
+    {{- $eligible = true -}}
+  {{- else if eq $source "aiGateway" -}}
+    {{- $eligible = (include "logfire.aiGatewayEnabled" $ctx | eq "true") -}}
+  {{- else if eq $source "postgres" -}}
+    {{- $eligible = not (dig "deployPostgres" false ($values.dev | default dict)) -}}
+  {{- else if eq $source "redis" -}}
+    {{- $eligible = not (include "logfire.redisBundledEnabled" $ctx | eq "true") -}}
+  {{- end -}}
+  {{- if $eligible -}}
+    {{- $active = true -}}
+    {{- $name = $appName -}}
+    {{- $annotations = mergeOverwrite (deepCopy (get $appRaw "annotations" | default dict)) (deepCopy $annotations) -}}
+  {{- end -}}
+{{- end -}}
+{{- $res := dict "enabled" $active "name" $name "annotations" $annotations -}}
+{{- if eq $source "postgres" -}}
+  {{- $_ := set $res "sessionDsn" (get $raw "sessionDsn" | default false) -}}
+  {{- $_ := set $res "ffSessionDsn" (get $raw "ffSessionDsn" | default false) -}}
+{{- end -}}
+{{- $res | toJson -}}
+{{- end -}}
+
 {{- define "logfire.redisPrefixFor" -}}
 {{- $role := .role | default (eq (.valuesKey | default "") "tokenRedis" | ternary "token" "usage") -}}
 {{- dig $role "prefix" "" (.root.Values.redis | default dict) -}}
 {{- end -}}
 
 {{/*
-The user's Secret when `redis.existingSecret.enabled` is true,
+The user's Secret when `redis.existingSecret` is active,
 otherwise the Secret the chart creates from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
 */}}
 {{- define "logfire.redisSecretName" -}}
-{{- $redisSecret := dig "existingSecret" dict (.Values.redis | default dict) -}}
+{{- $redisSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "redis") | fromJson -}}
 {{- if get $redisSecret "enabled" -}}
 {{- get $redisSecret "name" -}}
 {{- else -}}
@@ -314,7 +397,7 @@ Create dex config secret name
 {{- end -}}
 
 {{- define "logfire.postgresSecretName" -}}
-{{- $pgSecret := dig "existingSecret" dict (.Values.postgres | default dict) -}}
+{{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson -}}
 {{- if get $pgSecret "enabled" }}
 {{- get $pgSecret "name" }}
 {{- else }}
@@ -338,7 +421,7 @@ The chart cannot read an existing Secret, so with `postgres.existingSecret` a fl
 {{- $ctx := .ctx -}}
 {{- $key := .key -}}
 {{- $pg := $ctx.Values.postgres | default dict -}}
-{{- $secret := get $pg "existingSecret" | default dict -}}
+{{- $secret := include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "postgres") | fromJson -}}
 {{- if get $secret "enabled" -}}
 {{- if get $secret (eq $key "postgresFFDsn" | ternary "ffSessionDsn" "sessionDsn") -}}true{{- end -}}
 {{- else if get $pg (eq $key "postgresFFDsn" | ternary "ffSessionDsn" "sessionDsn") -}}true
@@ -543,7 +626,7 @@ default-checksum
 {{- $annotationKey := .annotationKey | default (eq $key "postgresFFDsn"
     | ternary "checksum/logfire-postgres-ff-dsn" "checksum/logfire-postgres-dsn") -}}
 {{- $pg := $ctx.Values.postgres | default dict -}}
-{{- $pgSecret := get $pg "existingSecret" | default dict -}}
+{{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "postgres") | fromJson -}}
 {{- if get $pgSecret "enabled" -}}
 {{- if empty (get $pgSecret "annotations") -}}
 {{- /* Without a name there is no Secret to checksum. Stay silent so validation
@@ -566,13 +649,10 @@ Secret has reload annotations, because those roll the workloads instead. The
 roles are read together by the workloads that consume them, and a DSN change is
 deliberate and rare, so one annotation covers the whole Secret instead of one
 per role.
-
-An upgrade from a release whose values predate `redis.existingSecret` / `redisSecret`
-leaves the value unset, so every read here tolerates a missing key.
 */}}
 {{- define "logfire.redisSecretChecksumAnnotation" -}}
 {{- $ctx := .ctx -}}
-{{- $redisSecret := dig "existingSecret" dict ($ctx.Values.redis | default dict) -}}
+{{- $redisSecret := include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "redis") | fromJson -}}
 {{- $external := get $redisSecret "enabled" -}}
 {{- $keys := list "sharedDsn" "tailDsn" "tokenDsn" "usageDsn" -}}
 {{- $parts := list -}}
@@ -584,7 +664,7 @@ leaves the value unset, so every read here tolerates a missing key.
 {{- printf "checksum/logfire-redis-dsns: %s" (join "|" $parts | b64enc | sha256sum) -}}
 {{- else if not (get $redisSecret "annotations") -}}
 {{- /* Without a name there is no Secret to checksum. Stay silent so validation
-       reports the missing redis.existingSecret.name / redisSecret.name. */ -}}
+       reports the missing redis.existingSecret.name. */ -}}
 {{- with include "logfire.redisSecretName" $ctx | trim -}}
 {{- $name := . -}}
 {{- range $key := $keys -}}
@@ -596,10 +676,10 @@ leaves the value unset, so every read here tolerates a missing key.
 {{- end -}}
 {{- end -}}
 
-{{/* `.external` defaults to `existingSecret`. */}}
+{{/* `.external` defaults to resolved `secrets.existingSecret`. */}}
 {{- define "logfire.logfireSecretChecksumAnnotations" -}}
 {{- $ctx := .ctx -}}
-{{- $external := hasKey . "external" | ternary .external $ctx.Values.existingSecret -}}
+{{- $external := hasKey . "external" | ternary .external (include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "app") | fromJson) -}}
 {{- $lines := list -}}
 {{- range $secretName := .secrets }}
   {{- $name := include "logfire.externalSecretName" (dict "external" $external
@@ -612,7 +692,7 @@ leaves the value unset, so every read here tolerates a missing key.
 
 {{- define "logfire.gatewaySecretChecksumAnnotations" -}}
 {{- $ctx := .ctx -}}
-{{- $gwSecret := dig "existingSecret" dict ($ctx.Values.aiGateway | default dict) -}}
+{{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "aiGateway") | fromJson -}}
 {{- $lines := list -}}
 {{- range $secretName, $key := dict "gateway-encryption" "key" "gateway-internal-secret"
     "internalSecret" -}}
@@ -632,6 +712,7 @@ where the backend reports push unavailable and the settings panel says so.
 */}}
 {{- define "logfire.webPushEnv" -}}
 {{- if .Values.webPush.enabled -}}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson -}}
 - name: WEB_PUSH_VAPID_SUBJECT
   value: {{ .Values.webPush.subject | default (printf "mailto:%s" (dig "email" "hello@example.dev" (.Values.admin | default dict))) | quote }}
 - name: WEB_PUSH_VAPID_PRIVATE_KEY
@@ -642,7 +723,7 @@ where the backend reports push unavailable and the settings panel says so.
 {{- else }}
   valueFrom:
     secretKeyRef:
-      name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret
+      name: {{ include "logfire.externalSecretName" (dict "external" $appSecret
           "secretName" "logfire-web-push-vapid-key") }}
       key: logfire-web-push-vapid-key
 {{- end }}
@@ -665,9 +746,10 @@ chart does not manage, so a reload controller restarts the workloads, as for `ex
 */}}
 {{- define "logfire.webPushChecksumAnnotation" -}}
 {{- if .Values.webPush.enabled -}}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson -}}
 {{- if include "logfire.credentialValueFrom" (dict "value" .Values.webPush.privateKey
     "path" "webPush.privateKey") -}}
-{{- else if and .Values.webPush.privateKey (not .Values.existingSecret.enabled) -}}
+{{- else if and .Values.webPush.privateKey (not (get $appSecret "enabled")) -}}
 {{- printf "checksum/logfire-web-push-vapid-key: %s" (.Values.webPush.privateKey | b64enc
     | sha256sum) -}}
 {{- else -}}

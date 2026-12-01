@@ -1,3 +1,4 @@
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-task-runner" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing" "gateway" "redis")) }}
@@ -5,7 +6,7 @@
     metadata:
       annotations:
         {{- $aiGatewayEnabled := include "logfire.aiGatewayEnabled" . }}
-        {{- $gwSecret := dig "existingSecret" dict (.Values.aiGateway | default dict) }}
+        {{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson }}
         {{- if $aiGatewayEnabled }}
         {{- if or (not (get $gwSecret "enabled")) (empty (get $gwSecret "annotations")) }}
         {{- include "logfire.gatewaySecretChecksumAnnotations" (dict "ctx" .) | nindent 8 }}
@@ -20,7 +21,7 @@
         {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "smtp.")) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-encryption-key" "logfire-unsubscribe-secret")) | nindent 8 }}
         {{- with (include "logfire.slackAppChecksumAnnotation" . | trim) }}
         {{- . | nindent 8 }}
@@ -69,7 +70,7 @@
             - name: UNSUBSCRIBE_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-unsubscribe-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-unsubscribe-secret") }}
                   key: logfire-unsubscribe-secret
             {{- with (include "logfire.appChannelEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
             {{- . | nindent 12 }}

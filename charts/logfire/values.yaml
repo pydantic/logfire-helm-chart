@@ -31,10 +31,9 @@ admin:
   #  - logfire-admin-password
   #  - logfire-admin-totp-secret
   #  - logfire-admin-totp-recovery-codes (string containing a JSON list)
+  # Setting `name` enables it automatically (recommended for Argo CD / ExternalSecrets users).
   existingSecret:
-    # -- Use an existing Secret (recommended for Argo CD users).
-    enabled: false
-    # -- Name of the Kubernetes Secret resource.
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart generate it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true`).
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
@@ -49,16 +48,17 @@ admin:
   #    secretName: logfire-automation
   #    secretKey: token
 
-# -- Client-safe API key used by the frontend to evaluate external managed variables through OFREP.
-# The key is written to the public runtime configuration, so it must only have the
-# `project:read_external_variables` scope.
-variablesApiKey: ""
-
-# -- Public write token (`pylf_v1_<region>_pub<random>`) for the chart's own browser telemetry.
-# The chart serves this token in the frontend runtime configuration, so it must carry the
-# public `pub` body marker and only the `project:write_otlp` scope. Leave empty to derive a
-# stable token from the release. Set it to pin or rotate the value. Do not use a private token.
-frontendApplicationToken: ""
+# -- Frontend runtime configuration served to browsers.
+frontend:
+  # -- Client-safe API key used by the frontend to evaluate external managed variables through OFREP.
+  # The key is written to the public runtime configuration, so it must only have the
+  # `project:read_external_variables` scope.
+  variablesApiKey: ""
+  # -- Public write token (`pylf_v1_<region>_pub<random>`) for the chart's own browser telemetry.
+  # The chart serves this token in the frontend runtime configuration, so it must carry the
+  # public `pub` body marker and only the `project:write_otlp` scope. Leave empty to derive a
+  # stable token from the release. Set it to pin or rotate the value. Do not use a private token.
+  applicationToken: ""
 
 # -- Platform release tag reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. Set this when releasing a chart built from a platform release so clients can tell which release an instance runs. When empty, workloads report their image identity, which clients treat as an unknown version.
 releaseVersion: "v2026-11-27.03"
@@ -75,11 +75,6 @@ migrations:
     ttlSecondsAfterFinished: 604800
     # -- Cron schedule of the `logfire-backend-post-deploy-migrations-retry` CronJob, which retries pending `post_deploy` migrations without an upgrade. Set it to `""` to not create the CronJob. A failed migration then runs again only on the next upgrade.
     retrySchedule: "17 3 * * *"
-
-# -- Idle keep-alive timeout for the HAProxy entry point. Keep it above the idle timeout of
-# the ingress or tunnel in front of the release; if HAProxy closes an idle connection first,
-# the client sees a 502/520 when it reuses it.
-keepAliveTimeout: 120s
 
 # Sign-in and organization access settings. The chart sets each one on `logfire-backend`. A variable of the same name in
 # `logfire-backend.env` takes precedence.
@@ -159,10 +154,14 @@ public:
   # `/health`; every other path returns `404`. Allowed in browser `connect-src`,
   # excluded from CORS origins, Dex redirect URIs, and nginx server names.
   # The first entry becomes the default intake OAuth resource
-  # (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the
+  # (`https://<first>/v1`, unless `public.intakeOauthResourceUrl` is set) and the
   # browser telemetry target.
   intake: []
   #   - ingest.example.com
+
+  # -- Public OTLP intake OAuth resource URL (RFC 8707 audience). When empty, derived from
+  # the first `public.intake` entry or primary Logfire URL (`<url>/v1`).
+  intakeOauthResourceUrl: ""
 
   # -- Public URL scheme (`true` for `https://`, `false` for `http://`).
   # Also sets the default TLS state for `ingress` and `gateway` unless
@@ -390,11 +389,10 @@ postgres:
   # advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README.
   ffSessionDsn: ""
   # -- User-provided Secret containing the `postgresDsn` and `postgresFFDsn` keys (and optionally
-  # `postgresSessionDsn` / `postgresFFSessionDsn`). Recommended for GitOps / Argo CD users.
+  # `postgresSessionDsn` / `postgresFFSessionDsn`). Setting `name` enables it automatically
+  # (recommended for GitOps / Argo CD users).
   existingSecret:
-    # -- Set to true to use an existing Secret.
-    enabled: false
-    # -- Name of the Kubernetes Secret resource.
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart manage it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true` and `dev.deployPostgres: false`).
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
@@ -405,10 +403,12 @@ postgres:
     # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgres.ffSessionDsn`.
     ffSessionDsn: false
 
-# -- Custom annotations for migration Jobs (uncomment as needed, e.g., with Argo CD hooks)
-hooksAnnotations:
-  # argocd.argoproj.io/hook: PreSync
-  # argocd.argoproj.io/hook-delete-policy: HookSucceeded
+# -- Helm hook settings (migration Jobs and pre-install/pre-upgrade hook Secrets).
+hooks:
+  # -- Custom annotations applied to Helm hook resources (for example Argo CD sync hooks).
+  annotations: {}
+  #   argocd.argoproj.io/hook: PreSync
+  #   argocd.argoproj.io/hook-delete-policy: HookSucceeded
 
 
 # ==============================================================================
@@ -907,10 +907,9 @@ aiGateway:
   # -- Existing Secret for the AI Gateway with the following keys:
   #  - key (gateway encryption key)
   #  - internalSecret (gateway internal secret)
+  # Setting `name` enables it automatically (recommended for Argo CD / ExternalSecrets users).
   existingSecret:
-    # -- Use an existing Secret (recommended for Argo CD users).
-    enabled: false
-    # -- Name of the Kubernetes Secret resource.
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart generate it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true`).
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
@@ -957,15 +956,6 @@ logfire-ai-gateway: {}
 #   pdb:
 #     maxUnavailable: 1
 #     minAvailable: 1
-
-# -- OTLP intake OAuth metadata configuration.
-# When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the first
-# `public.intake` entry, or else from the primary Logfire URL:
-#   resourceUrl = <first public.intake hostname or logfire.url>/v1
-intakeOauth:
-  # -- Public OTLP intake resource URL (RFC 8707 audience).
-  resourceUrl: ""
-
 
 # -- Source maps feature configuration. Use `logfire-source-maps` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
 # Off by default. When enabled, `logfire-source-maps` is deployed and Fusionfire ingest receives `FF_SOURCE_MAPS_URL`.
@@ -1877,8 +1867,12 @@ image:
   # @ignored
   gatewayImage: gateway
 
-# -- HAProxy image configuration (used by the service and feature-flag proxies)
+# -- HAProxy entry-point and proxy configuration (used by the service and feature-flag proxies)
 haproxy:
+  # -- Idle keep-alive timeout for the HAProxy entry point. Keep it above the idle timeout of
+  # the ingress or tunnel in front of the release; if HAProxy closes an idle connection first,
+  # the client sees a 502/520 when it reuses it.
+  keepAliveTimeout: 120s
   image:
     repository: haproxy
     tag: "3.4"
@@ -1929,11 +1923,10 @@ redis:
   #  - `usageDsn`   usage, autocomplete, and rate limiting data
   #
   # The chart reads the DSNs only from a Secret, so a password never reaches a
-  # ConfigMap or a plain env value. When `enabled` is false the chart creates its
-  # own Secret from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
+  # ConfigMap or a plain env value. Setting `name` enables it automatically; when empty,
+  # the chart creates its own Secret from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`
+  # (or inherits `secrets.existingSecret` when `secrets.shareExistingSecret: true` and `redis.bundled.enabled: false`).
   existingSecret:
-    # -- Set to true to use an existing Secret (recommended for Argo CD users).
-    enabled: false
     # -- Name of the Kubernetes Secret resource.
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
@@ -2182,6 +2175,10 @@ telemetry:
 
 # -- Existing Secret with the following keys:
 #  - logfire-dex-client-secret
+# -- Kubernetes Secret management for Logfire application tokens and shared external Secrets.
+# Recommended for Argo CD / ExternalSecrets users so Helm never generates random Secrets on sync.
+# Expected keys in `secrets.existingSecret`:
+#  - logfire-dex-client-secret
 #  - logfire-encryption-key
 #  - logfire-meta-write-token
 #  - logfire-meta-frontend-token
@@ -2195,15 +2192,20 @@ telemetry:
 #  - logfire-fleet-transport-token (only when fleet.enabled is true; at least 32 characters)
 #  - logfire-fleet-transport-rotating-token (optional, at least 32 characters; accepted alongside
 #    logfire-fleet-transport-token by logfire-fleet-control during zero-downtime rotation)
-existingSecret:
-  # -- Use an existing Secret (recommended for Argo CD users).
-  enabled: false
-  # -- Name of the Kubernetes Secret resource.
-  name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
-  annotations: {}
+secrets:
+  # -- Existing Secret for Logfire application tokens. Setting `name` enables it automatically.
+  existingSecret:
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart generate Secrets.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+  # -- Use `secrets.existingSecret` as the default existing Secret for `admin`, `aiGateway` (when
+  # enabled), external `postgres` (when `dev.deployPostgres: false`), and external `redis` (when
+  # `redis.bundled.enabled: false`), unless overridden by that subsystem's own `existingSecret.name`.
+  # Ideal for Argo CD / ExternalSecrets users who manage all Logfire keys in one Secret.
+  shareExistingSecret: false
 
 
 # ==============================================================================

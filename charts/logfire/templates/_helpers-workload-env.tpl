@@ -69,9 +69,10 @@ before the chart managed them, and a duplicate env name can fail an upgrade.
     {{- $entries = append $entries (dict "name" "INTEGRATION_PAGERDUTY_APP_ID" "value" .) -}}
   {{- end -}}
 {{- end -}}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "app") | fromJson -}}
 {{- range $name, $key := $secrets -}}
   {{- $secretName := include "logfire.externalSecretName"
-      (dict "external" $ctx.Values.existingSecret "secretName" $key) | trim -}}
+      (dict "external" $appSecret "secretName" $key) | trim -}}
   {{- $entries = append $entries (dict "name" $name "valueFrom"
       (dict "secretKeyRef" (dict "name" $secretName "key" $key))) -}}
 {{- end -}}
@@ -106,7 +107,8 @@ Rolls the workloads that hold the Slack App credentials when they change.
 */}}
 {{- define "logfire.slackAppChecksumAnnotation" -}}
 {{- if include "logfire.slackApp.enabled" . -}}
-{{- if .Values.existingSecret.enabled -}}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson -}}
+{{- if get $appSecret "enabled" -}}
 {{- $slack := .Values.integrations.slack -}}
 {{- $keys := list -}}
 {{- range $field, $key := dict "clientSecret" "logfire-slack-client-secret" "signingSecret"

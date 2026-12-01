@@ -29,7 +29,8 @@ tests:
 
   - it: uses an explicit public token in the browser configuration
     set:
-      frontendApplicationToken: pylf_v1_local_pubTEST123
+      frontend:
+        applicationToken: pylf_v1_local_pubTEST123
     templates:
       - templates/logfire-frontend-service-config.yaml
     asserts:
@@ -74,9 +75,10 @@ tests:
 
   - it: refuses a token that is not public
     set:
-      frontendApplicationToken: private-token
+      frontend:
+        applicationToken: private-token
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: frontendApplicationToken must match pylf_v1_<region>_pub<random>
+          errorPattern: frontend\.applicationToken must match pylf_v1_<region>_pub<random>

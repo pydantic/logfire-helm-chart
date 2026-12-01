@@ -1,3 +1,4 @@
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-worker" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing" "redis")) }}
@@ -16,7 +17,7 @@
         {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "smtp." "ai." "objectStore.")) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-encryption-key" "logfire-unsubscribe-secret" "logfire-jwt-secret")) | nindent 8 }}
         {{- with (include "logfire.slackAppChecksumAnnotation" . | trim) }}
         {{- . | nindent 8 }}
@@ -100,12 +101,12 @@
             - name: UNSUBSCRIBE_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-unsubscribe-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-unsubscribe-secret") }}
                   key: logfire-unsubscribe-secret
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-jwt-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-jwt-secret") }}
                   key: logfire-jwt-secret
             {{- with (include "logfire.appChannelEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
             {{- . | nindent 12 }}

@@ -18,9 +18,7 @@ render() {
   helm template checksum-test "$chart" \
     --set-string admin.email=test@example.com \
     --set-string objectStore.uri=s3://test-bucket \
-    --set existingSecret.enabled=true \
-    --set-string existingSecret.name=logfire-secrets \
-    --set postgres.existingSecret.enabled=true \
+    --set-string secrets.existingSecret.name=logfire-secrets \
     --set-string postgres.existingSecret.name=postgres-secrets \
     "$@"
 }

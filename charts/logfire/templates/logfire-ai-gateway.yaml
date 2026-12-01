@@ -1,7 +1,7 @@
 {{- if include "logfire.aiGatewayEnabled" . }}
 {{- $serviceName := "logfire-ai-gateway" }}
 {{- $gw := .Values.aiGateway | default dict }}
-{{- $gwSecret := get $gw "existingSecret" | default dict }}
+{{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson }}
 {{- $gwOauth := get $gw "oauth" | default dict }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $gatewayPort := 8788 }}

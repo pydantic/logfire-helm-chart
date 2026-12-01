@@ -716,3 +716,91 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "smtp.validate_certs was removed in chart 0.17.0. Set smtp.validateCerts instead."
+
+  - it: rejects removed top-level existingSecret
+    set:
+      existingSecret:
+        enabled: true
+        name: legacy-secret
+    asserts:
+      - failedTemplate:
+          errorPattern: "existingSecret was removed in chart 0.17.0. Set secrets.existingSecret instead."
+
+  - it: rejects removed top-level keepAliveTimeout
+    set:
+      keepAliveTimeout: 90s
+    asserts:
+      - failedTemplate:
+          errorPattern: "keepAliveTimeout was removed in chart 0.17.0. Set haproxy.keepAliveTimeout instead."
+
+  - it: rejects removed top-level intakeOauth
+    set:
+      intakeOauth:
+        resourceUrl: https://ingest.example.com/v1
+    asserts:
+      - failedTemplate:
+          errorPattern: "intakeOauth was removed in chart 0.17.0. Set public.intakeOauthResourceUrl instead."
+
+  - it: rejects removed top-level hooksAnnotations
+    set:
+      hooksAnnotations:
+        argocd.argoproj.io/hook: PreSync
+    asserts:
+      - failedTemplate:
+          errorPattern: "hooksAnnotations was removed in chart 0.17.0. Set hooks.annotations instead."
+
+  - it: rejects removed top-level variablesApiKey
+    set:
+      variablesApiKey: pylf_v1_local_vars
+    asserts:
+      - failedTemplate:
+          errorPattern: "variablesApiKey was removed in chart 0.17.0. Set frontend.variablesApiKey instead."
+
+  - it: rejects removed top-level frontendApplicationToken
+    set:
+      frontendApplicationToken: pylf_v1_local_pubABC123
+    asserts:
+      - failedTemplate:
+          errorPattern: "frontendApplicationToken was removed in chart 0.17.0. Set frontend.applicationToken instead."
+
+  - it: renders consolidated 0.17 keys (haproxy.keepAliveTimeout, public.intakeOauthResourceUrl, hooks.annotations, frontend.variablesApiKey)
+    set:
+      haproxy:
+        keepAliveTimeout: 240s
+      public:
+        intakeOauthResourceUrl: https://ingest.custom.example/v1
+      hooks:
+        annotations:
+          argocd.argoproj.io/hook: PreSync
+      frontend:
+        variablesApiKey: pylf_v1_local_vars123
+    templates:
+      - templates/logfire-service-config.yaml
+      - templates/logfire-backend.yaml
+      - templates/logfire-backend-migrations.yaml
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "timeout http-keep-alive 240s"
+        template: templates/logfire-service-config.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTAKE_OAUTH_RESOURCE_URL
+            value: https://ingest.custom.example/v1
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+          value: PreSync
+        template: templates/logfire-backend-migrations.yaml
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: 'variablesApiKey: "pylf_v1_local_vars123"'
+        template: templates/logfire-frontend-service-config.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config

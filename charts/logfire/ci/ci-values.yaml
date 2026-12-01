@@ -1,7 +1,6 @@
 admin:
   email: hello@example.dev
   existingSecret:
-    enabled: true
     name: "logfire-admin"
   apiKeys:
     - name: ci-automation
@@ -42,12 +41,11 @@ dev:
 
 postgres:
   existingSecret:
-    enabled: true
     name: "pg-dsns"
 
-existingSecret:
-  enabled: true
-  name: "logfire-tokens"
+secrets:
+  existingSecret:
+    name: "logfire-tokens"
 
 # Fleet's images are in the platform registry from v2026-11-18.01, behind the same pull secret as the
 # other platform images. The transport token is in logfire-tokens.
@@ -57,7 +55,6 @@ fleet:
 aiGateway:
   enabled: true
   existingSecret:
-    enabled: true
     name: "logfire-gateway"
 
 logfire-dex:

@@ -169,14 +169,25 @@ tests:
       - failedTemplate:
           errorPattern: 'extraPipelines must be a map'
 
-  - it: existingSecret.enabled=true with empty name fails validation
+  - it: secrets.existingSecret.enabled=true with empty name fails validation
     set:
-      existingSecret:
-        enabled: true
-        name: ""
+      secrets:
+        existingSecret:
+          enabled: true
+          name: ""
     asserts:
       - failedTemplate:
-          errorMessage: "existingSecret.name is required when existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-meta-frontend-token, logfire-jwt-secret and logfire-unsubscribe-secret keys."
+          errorPattern: secrets\.existingSecret\.name is required when secrets\.existingSecret\.enabled is true
+
+  - it: secrets.shareExistingSecret=true with empty secrets.existingSecret.name fails validation
+    set:
+      secrets:
+        shareExistingSecret: true
+        existingSecret:
+          name: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: secrets\.existingSecret\.name is required when secrets\.shareExistingSecret is true
 
   - it: rejects empty template result in production
     set:

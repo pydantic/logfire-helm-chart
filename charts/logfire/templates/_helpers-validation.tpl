@@ -120,6 +120,27 @@
 {{- if not (kindIs "invalid" (index $smtp "validate_certs")) -}}
   {{- fail "smtp.validate_certs was removed in chart 0.17.0. Set smtp.validateCerts instead." -}}
 {{- end -}}
+
+{{- $oldExisting := $values.existingSecret | default dict -}}
+{{- if or (get $oldExisting "enabled") (get $oldExisting "name") (not (empty (get $oldExisting "annotations"))) -}}
+  {{- fail "existingSecret was removed in chart 0.17.0. Set secrets.existingSecret instead." -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $values.keepAliveTimeout)) (ne ($values.keepAliveTimeout | toString) "") -}}
+  {{- fail "keepAliveTimeout was removed in chart 0.17.0. Set haproxy.keepAliveTimeout instead." -}}
+{{- end -}}
+{{- $oldIntakeOauth := $values.intakeOauth | default dict -}}
+{{- if get $oldIntakeOauth "resourceUrl" -}}
+  {{- fail "intakeOauth was removed in chart 0.17.0. Set public.intakeOauthResourceUrl instead." -}}
+{{- end -}}
+{{- if not (empty ($values.hooksAnnotations | default dict)) -}}
+  {{- fail "hooksAnnotations was removed in chart 0.17.0. Set hooks.annotations instead." -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $values.variablesApiKey)) (ne ($values.variablesApiKey | toString) "") -}}
+  {{- fail "variablesApiKey was removed in chart 0.17.0. Set frontend.variablesApiKey instead." -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $values.frontendApplicationToken)) (ne ($values.frontendApplicationToken | toString) "") -}}
+  {{- fail "frontendApplicationToken was removed in chart 0.17.0. Set frontend.applicationToken instead." -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
@@ -300,7 +321,7 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
 
 {{- if not $values.dev.deployPostgres -}}
   {{- $pg := $values.postgres | default dict -}}
-  {{- $pgSecret := get $pg "existingSecret" | default dict -}}
+  {{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson -}}
   {{- if get $pgSecret "enabled" -}}
     {{- if not (get $pgSecret "name") -}}
       {{- fail
@@ -376,9 +397,14 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
 {{- end -}}
 
 {{- $slackApp := include "logfire.slackApp.enabled" . -}}
-{{- if and $values.existingSecret.enabled (not $values.existingSecret.name) -}}
+{{- $secretsCfg := $values.secrets | default dict -}}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson -}}
+{{- if and (get $secretsCfg "shareExistingSecret") (not (get $appSecret "name")) -}}
+  {{- fail "secrets.existingSecret.name is required when secrets.shareExistingSecret is true. Provide the name of the Kubernetes Secret shared across Logfire subsystems." -}}
+{{- end -}}
+{{- if and (get $appSecret "enabled") (not (get $appSecret "name")) -}}
   {{- $msg :=
-      "existingSecret.name is required when existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-meta-frontend-token, logfire-jwt-secret and logfire-unsubscribe-secret keys." -}}
+      "secrets.existingSecret.name is required when secrets.existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-meta-frontend-token, logfire-jwt-secret and logfire-unsubscribe-secret keys." -}}
   {{- if $values.webPush.enabled -}}
     {{- $msg = printf "%s It must also hold a logfire-web-push-vapid-key key when webPush.enabled, unless webPush.privateKey sets valueFrom."
         $msg -}}
@@ -413,14 +439,14 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
     {{- fail (printf "fleet.drainSeconds must be an integer between 5 and 600, got %v." $rawDrain) -}}
   {{- end -}}
 {{- end -}}
-{{- $gatewaySecret := dig "existingSecret" dict ($values.aiGateway | default dict) -}}
+{{- $gatewaySecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson -}}
 {{- if and (include "logfire.aiGatewayEnabled" .) (get $gatewaySecret "enabled")
     (not (get $gatewaySecret "name")) -}}
   {{- fail
       "aiGateway.existingSecret.name is required when aiGateway.existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." -}}
 {{- end -}}
 {{- $admin := $values.admin | default dict -}}
-{{- $adminSecret := get $admin "existingSecret" | default dict -}}
+{{- $adminSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "admin") | fromJson -}}
 {{- if and (get $adminSecret "enabled") (not (get $adminSecret "name")) -}}
   {{- fail
       "admin.existingSecret.name is required when admin.existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." -}}
@@ -459,7 +485,7 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
 {{- end -}}
 
 {{- $redis := $values.redis | default dict -}}
-{{- $redisSecret := get $redis "existingSecret" | default dict -}}
+{{- $redisSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "redis") | fromJson -}}
 {{- if and (get $redisSecret "enabled") (not (get $redisSecret "name")) -}}
   {{- fail
       "redis.existingSecret.name is required when redis.existingSecret.enabled is true. Set it to a Secret that holds the sharedDsn, tailDsn, tokenDsn and usageDsn keys." -}}
@@ -573,11 +599,11 @@ fails. */ -}}
 {{- end -}}
 
 {{- /* The chart cannot generate the Slack App credentials. */ -}}
-{{- if and $slackApp (not $values.existingSecret.enabled)
+{{- if and $slackApp (not (get $appSecret "enabled"))
     (or (not $values.integrations.slack.clientSecret) (not
     $values.integrations.slack.signingSecret)) -}}
   {{- fail
-      "integrations.slack.clientSecret and integrations.slack.signingSecret are required with integrations.slack.clientId, unless existingSecret holds logfire-slack-client-secret and logfire-slack-signing-secret." -}}
+      "integrations.slack.clientSecret and integrations.slack.signingSecret are required with integrations.slack.clientId, unless secrets.existingSecret holds logfire-slack-client-secret and logfire-slack-signing-secret." -}}
 {{- end -}}
 
 {{- /* nginx rejects other worker counts only when the frontend pod starts. */ -}}
@@ -590,10 +616,10 @@ fails. */ -}}
 {{- end -}}
 
 {{- /* The chart serves this token to browsers. Only a public token is safe. */ -}}
-{{- $token := $values.frontendApplicationToken | default "" -}}
+{{- $token := dig "applicationToken" "" ($values.frontend | default dict) -}}
 {{- if and $token (not (regexMatch "^pylf_v1_[a-z]+_pub[a-zA-Z0-9]+$" $token)) -}}
   {{- fail
-      (printf "frontendApplicationToken must match pylf_v1_<region>_pub<random>, got %q. The chart serves this token to browsers, so a private token would expose more than telemetry writes."
+      (printf "frontend.applicationToken must match pylf_v1_<region>_pub<random>, got %q. The chart serves this token to browsers, so a private token would expose more than telemetry writes."
       $token) -}}
 {{- end -}}
 {{- end -}}

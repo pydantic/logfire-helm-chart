@@ -1,4 +1,5 @@
 {{- if include "logfire.mcpEnabled" . }}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-remote-mcp" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $servicePort := 8005 }}
@@ -15,7 +16,7 @@
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-jwt-secret")) | nindent 8 }}
         {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
@@ -79,7 +80,7 @@
           - name: JWT_SECRET
             valueFrom:
               secretKeyRef:
-                name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-jwt-secret") }}
+                name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-jwt-secret") }}
                 key: logfire-jwt-secret
           - name: REDIS_DSN
             {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "sharedDsn") | nindent 12 }}

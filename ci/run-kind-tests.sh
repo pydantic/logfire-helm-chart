@@ -90,12 +90,12 @@ elif [[ -n "$baseline_chart" ]]; then
 else
   helm repo add pydantic https://charts.pydantic.dev/ --force-update
   helm repo update pydantic
-  helm pull pydantic/logfire --version 0.16.0 --destination "$tmp_dir"
-  baseline_chart="$tmp_dir/logfire-0.16.0.tgz"
+  helm pull pydantic/logfire --version 0.16.2 --destination "$tmp_dir"
+  baseline_chart="$tmp_dir/logfire-0.16.2.tgz"
 fi
 baseline_version=$(helm show chart "$baseline_chart" | awk '/^version:/ { gsub(/"/, "", $2); print $2; exit }')
-if [[ "$baseline_version" != 0.16.0 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
-  echo "The baseline archive must contain chart version 0.16.0" >&2
+if [[ "$baseline_version" != 0.16.2 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
+  echo "The baseline archive must contain chart version 0.16.2" >&2
   exit 1
 fi
 
@@ -174,16 +174,21 @@ if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" == true ]]; then
 fi
 
 echo "Installing the $baseline_version baseline in $context/$namespace"
+# 0.16.2 still uses top-level `existingSecret` and requires `enabled: true` on each existingSecret block.
 helm upgrade --install "$release" "$baseline_chart" \
   --kube-context "$context" --namespace "$namespace" \
   --reset-values "${values[@]}" --set logfire-ff-query-worker.enabled=false \
+  --set existingSecret.enabled=true --set existingSecret.name=logfire-tokens \
+  --set admin.existingSecret.enabled=true \
+  --set postgres.existingSecret.enabled=true \
+  --set aiGateway.existingSecret.enabled=true \
   --wait --wait-for-jobs --timeout 10m
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py seed "$state_file"
 
-echo "Upgrading to the current chart with reused values in combined query mode"
+echo "Upgrading to the current chart with 0.17 values in combined query mode"
 stop_forwards
-upgrade_current false --reuse-values
+upgrade_current false --reset-values
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py check "$state_file"
 run_integration_suite
