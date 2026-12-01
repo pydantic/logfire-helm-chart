@@ -27,11 +27,9 @@ jobs:
       - name: Detect prerelease
         id: prerelease
         # SemVer prereleases carry a hyphen in the version, e.g. 0.13.24-rc.1.
-        # When the chart version is a prerelease, we adjust the GitHub Release flags
-        # so the RC does not become "latest".
+        # chart-releaser marks such a release as a prerelease, so the RC does not become "latest".
         run: |
           version=$(sed -nE 's/^version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' charts/logfire/Chart.yaml | head -1)
-          echo "tag=logfire-${version}" >> "$GITHUB_OUTPUT"
           if [[ -n "$version" && "$version" == *-* ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
           else
@@ -49,38 +47,16 @@ jobs:
           git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
 
       - name: Run chart-releaser
-        uses: helm/chart-releaser-action@v1.7.0
+        # The repository has immutable releases, so chart-releaser must be 1.9.0 or later. Those
+        # versions upload the package to a draft release and then publish the release.
+        uses: helm/chart-releaser-action@v1.9.0
         env:
           CR_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
+          CR_PRE_RELEASE: ${{ steps.prerelease.outputs.is_prerelease }}
         with:
+          version: v1.10.1
           skip_existing: true
           mark_as_latest: ${{ steps.prerelease.outputs.is_prerelease != 'true' }}
-
-      - name: Flag GitHub release as prerelease
-        if: steps.prerelease.outputs.is_prerelease == 'true'
-        uses: actions/github-script@v7
-        with:
-          github-token: "${{ secrets.GITHUB_TOKEN }}"
-          script: |
-            const tag = '${{ steps.prerelease.outputs.tag }}';
-            const { owner, repo } = context.repo;
-            try {
-              const { data: release } = await github.rest.repos.getReleaseByTag({ owner, repo, tag });
-              await github.rest.repos.updateRelease({
-                owner,
-                repo,
-                release_id: release.id,
-                prerelease: true,
-                make_latest: 'false',
-              });
-              core.info(`Marked ${tag} as prerelease`);
-            } catch (error) {
-              if (error?.status === 404) {
-                core.info(`No GitHub release found for tag ${tag}; nothing to flag.`);
-                return;
-              }
-              throw error;
-            }
 
       - name: Update release notes from PR body
         uses: actions/github-script@v7
@@ -89,6 +65,16 @@ jobs:
           script: |
             const fs = require('fs');
 
+            const readYamlScalar = (content, key) => {
+              const pattern = new RegExp(
+                `^${key}:\\s*(?:"([^"]*)"|'([^']*)'|([^\\s#]+(?:[ \\t]+[^\\s#]+)*))\\s*(?:#.*)?$`,
+                'm',
+              );
+              const match = content.match(pattern);
+              if (!match) return '';
+              return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+            };
+
             const chartYaml = fs.readFileSync('charts/logfire/Chart.yaml', 'utf8');
             const versionMatch = chartYaml.match(/^version:\s*([0-9]+\.[0-9]+\.[0-9]+(?:[-+][^\s]+)?)\s*$/m);
             if (!versionMatch) {
@@ -96,9 +82,18 @@ jobs:
               return;
             }
 
+            const version = versionMatch[1];
+            const isPrerelease = version.includes('-');
+            const appVersion = readYamlScalar(chartYaml, 'appVersion');
+            const chartDescription = readYamlScalar(chartYaml, 'description');
+            const valuesYaml = fs.existsSync('charts/logfire/values.yaml')
+              ? fs.readFileSync('charts/logfire/values.yaml', 'utf8')
+              : '';
+            const releaseVersion = readYamlScalar(valuesYaml, 'releaseVersion');
+
             const owner = context.repo.owner;
             const repo = context.repo.repo;
-            const tag = `logfire-${versionMatch[1]}`;
+            const tag = `logfire-${version}`;
             core.info(`Updating release notes for ${owner}/${repo}@${tag}`);
 
             let release;
@@ -141,6 +136,71 @@ jobs:
               return;
             }
 
+            const updateFence = (fence, line) => {
+              if (!fence) {
+                const open = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+                if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+                  return { char: open[1][0], len: open[1].length };
+                }
+                return null;
+              }
+              const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+              if (close && close[1][0] === fence.char && close[1].length >= fence.len) {
+                return null;
+              }
+              return fence;
+            };
+
+            const stripEmptySubheadings = (markdown) => {
+              let lines = markdown.split('\n');
+              let changed = true;
+              while (changed) {
+                changed = false;
+                let fence = null;
+                const headingAt = lines.map((line) => {
+                  const wasInFence = fence !== null;
+                  fence = updateFence(fence, line);
+                  if (wasInFence || fence !== null) return 0;
+                  const m = line.match(/^(#{3,6})\s+\S/);
+                  return m ? m[1].length : 0;
+                });
+                const kept = [];
+                for (let i = 0; i < lines.length; i += 1) {
+                  const level = headingAt[i];
+                  if (level > 0) {
+                    let j = i + 1;
+                    while (j < lines.length && lines[j].trim() === '') j += 1;
+                    if (j === lines.length || (headingAt[j] > 0 && headingAt[j] <= level)) {
+                      changed = true;
+                      continue;
+                    }
+                  }
+                  kept.push(lines[i]);
+                }
+                lines = kept;
+              }
+              let fence = null;
+              const normalized = [];
+              let prevBlankOutside = false;
+              for (const line of lines) {
+                const wasInFence = fence !== null;
+                fence = updateFence(fence, line);
+                if (wasInFence || fence !== null) {
+                  normalized.push(line);
+                  prevBlankOutside = false;
+                } else if (line.trim() === '') {
+                  if (!prevBlankOutside) {
+                    normalized.push(line);
+                    prevBlankOutside = true;
+                  }
+                } else {
+                  normalized.push(line);
+                  prevBlankOutside = false;
+                }
+              }
+              return normalized.join('\n').trim();
+            };
+
             const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const extractSection = (body, heading) => {
               const pattern = new RegExp(
@@ -149,17 +209,23 @@ jobs:
               );
               const match = body.match(pattern);
               if (!match) return '';
-              return match[1].replace(/<!--[\s\S]*?-->/g, '').trim();
+              return stripEmptySubheadings(match[1].replace(/<!--[\s\S]*?-->/g, '').trim());
             };
 
             const summary = extractSection(prBody, 'Summary');
             let upgradeNotes = extractSection(prBody, 'Upgrade notes');
+            const deprecationsLegacy = extractSection(prBody, 'Deprecations');
             const breakingChangesLegacy = extractSection(prBody, 'Breaking changes');
 
-            if (!upgradeNotes && breakingChangesLegacy) {
-              upgradeNotes = `### Breaking changes\n${breakingChangesLegacy}`;
-            } else if (upgradeNotes && breakingChangesLegacy) {
-              upgradeNotes = `${upgradeNotes}\n\n### Breaking changes\n${breakingChangesLegacy}`;
+            if (deprecationsLegacy) {
+              upgradeNotes = upgradeNotes
+                ? `${upgradeNotes}\n\n### Deprecations\n${deprecationsLegacy}`
+                : `### Deprecations\n${deprecationsLegacy}`;
+            }
+            if (breakingChangesLegacy) {
+              upgradeNotes = upgradeNotes
+                ? `${upgradeNotes}\n\n### Breaking changes\n${breakingChangesLegacy}`
+                : `### Breaking changes\n${breakingChangesLegacy}`;
             }
 
             if (!summary && !upgradeNotes) {
@@ -167,15 +233,86 @@ jobs:
               return;
             }
 
-            const curated = [];
+            const parseSemver = (v) => {
+              const m = String(v || '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+              if (!m) return null;
+              return {
+                major: Number(m[1]),
+                minor: Number(m[2]),
+                patch: Number(m[3]),
+                pre: m[4] ? m[4].split('.') : [],
+              };
+            };
+            const compareSemver = (a, b) => {
+              if (a.major !== b.major) return a.major - b.major;
+              if (a.minor !== b.minor) return a.minor - b.minor;
+              if (a.patch !== b.patch) return a.patch - b.patch;
+              if (a.pre.length === 0 && b.pre.length === 0) return 0;
+              if (a.pre.length === 0) return 1;
+              if (b.pre.length === 0) return -1;
+              const len = Math.max(a.pre.length, b.pre.length);
+              for (let i = 0; i < len; i += 1) {
+                if (i >= a.pre.length) return -1;
+                if (i >= b.pre.length) return 1;
+                const ai = a.pre[i];
+                const bi = b.pre[i];
+                if (ai === bi) continue;
+                const aNum = /^\d+$/.test(ai);
+                const bNum = /^\d+$/.test(bi);
+                if (aNum && bNum) return Number(ai) - Number(bi);
+                if (aNum) return -1;
+                if (bNum) return 1;
+                return ai < bi ? -1 : 1;
+              }
+              return 0;
+            };
+
+            let previousTag = '';
+            const currentSemver = parseSemver(version);
+            if (currentSemver && typeof github.rest.repos.listReleases === 'function') {
+              try {
+                const { data: releases } = await github.rest.repos.listReleases({
+                  owner,
+                  repo,
+                  per_page: 50,
+                });
+                const candidates = releases
+                  .filter(
+                    (r) =>
+                      !r.draft &&
+                      r.tag_name &&
+                      r.tag_name.startsWith('logfire-') &&
+                      (isPrerelease || !r.prerelease),
+                  )
+                  .map((r) => ({ tag: r.tag_name, semver: parseSemver(r.tag_name.slice('logfire-'.length)) }))
+                  .filter((item) => item.semver && compareSemver(item.semver, currentSemver) < 0)
+                  .sort((a, b) => compareSemver(b.semver, a.semver));
+                if (candidates.length > 0) previousTag = candidates[0].tag;
+              } catch (error) {
+                core.info(`Could not list previous releases for compare link: ${error?.message || error}`);
+              }
+            }
+
+            const metadata = [`**Chart:** \`${version}\``];
+            if (appVersion) metadata.push(`**App version:** \`${appVersion}\``);
+            if (releaseVersion) metadata.push(`**Platform release:** \`${releaseVersion}\``);
+
+            const curated = [metadata.join(' | ')];
             if (summary) curated.push('## Summary', summary);
             if (upgradeNotes) curated.push('## Upgrade notes', upgradeNotes);
-            curated.push(`PR: ${fullPr.html_url}`);
+
+            const links = [`PR: ${fullPr.html_url}`];
+            if (previousTag) {
+              links.push(`Full changelog: https://github.com/${owner}/${repo}/compare/${previousTag}...${tag}`);
+            }
+            curated.push(links.join('\n'));
 
             const markerStart = '<!-- BEGIN PR NOTES -->';
             const markerEnd = '<!-- END PR NOTES -->';
             const curatedBlock = `${markerStart}\n${curated.join('\n\n')}\n${markerEnd}`;
-            const existingBody = (release.body || '').trim();
+            const rawExistingBody = (release.body || '').trim();
+            const existingBody =
+              chartDescription && rawExistingBody === chartDescription ? '' : rawExistingBody;
 
             let finalBody;
             if (existingBody.includes(markerStart) && existingBody.includes(markerEnd)) {

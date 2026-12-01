@@ -53,9 +53,76 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
   {{- end -}}
 {{- end -}}
 
+{{- $public := $values.public | default dict -}}
+{{- $publicAliases := $public.aliases | default list -}}
+{{- $publicHostname := $public.hostname | default "" -}}
+{{- $routedByK8s := or $values.ingress.enabled $values.gateway.enabled -}}
+{{- $bareDnsRegex := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" -}}
+{{- $bareDnsOrPortRegex := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]+)?$" -}}
+{{- $wildcardOrDnsRegex := "^(\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" -}}
+{{- $wildcardOrDnsOrPortRegex := "^(\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*(:[0-9]+)?$" -}}
+
+{{- if and $publicAliases (not $publicHostname) -}}
+  {{- fail "public.aliases requires public.hostname to be set as the canonical hostname." -}}
+{{- end -}}
+
+{{- if $publicHostname -}}
+  {{- if not (kindIs "string" $public.hostname) -}}
+    {{- fail (printf "public.hostname must be a string, got %v. Quote the hostname." $public.hostname) -}}
+  {{- end -}}
+  {{- $primaryRegex := ternary $bareDnsRegex $bareDnsOrPortRegex $routedByK8s -}}
+  {{- if not (regexMatch $primaryRegex $public.hostname) -}}
+    {{- fail
+        (printf "public.hostname %q is not a valid canonical hostname. Set a bare lowercase hostname such as logfire.example.com, without a scheme, a wildcard or a path%s." $public.hostname (ternary ", and without a port when Ingress or Gateway is enabled" "" $routedByK8s)) -}}
+  {{- end -}}
+  {{- if not (empty $values.gateway.hostnames) -}}
+    {{- fail "Set hostnames under public.hostname/public.aliases or gateway.hostnames, not both." -}}
+  {{- end -}}
+  {{- $ingressHosts := $values.ingress.hostnames | default list -}}
+  {{- if and (not (empty $ingressHosts)) (not (and (eq (len $ingressHosts) 1) (eq (toString (first $ingressHosts)) "logfire.example.com"))) -}}
+    {{- fail "Set hostnames under public.hostname/public.aliases or ingress.hostnames, not both." -}}
+  {{- end -}}
+  {{- $aliasRegex := ternary $wildcardOrDnsRegex $wildcardOrDnsOrPortRegex $routedByK8s -}}
+  {{- range $index, $alias := $publicAliases -}}
+    {{- if not (kindIs "string" $alias) -}}
+      {{- fail (printf "public.aliases[%d] must be a string, got %v. Quote the hostname." $index $alias) -}}
+    {{- end -}}
+    {{- if not (regexMatch $aliasRegex $alias) -}}
+      {{- fail
+          (printf "public.aliases[%d] %q is not a valid hostname. List a bare lowercase hostname such as alt.example.com, without a scheme or a path%s." $index $alias (ternary ", and without a port when Ingress or Gateway is enabled" "" $routedByK8s)) -}}
+    {{- end -}}
+    {{- if eq $alias $public.hostname -}}
+      {{- fail (printf "public.aliases[%d] %q repeats public.hostname. List each hostname once." $index $alias) -}}
+    {{- end -}}
+    {{- if has $alias (slice $publicAliases 0 $index) -}}
+      {{- fail (printf "public.aliases[%d] %q repeats an earlier entry. List each alias once." $index $alias) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- if and (not (kindIs "invalid" $public.tls)) (not $public.tls) -}}
+  {{- if and $values.ingress.enabled (not (kindIs "invalid" $values.ingress.tls)) $values.ingress.tls -}}
+    {{- fail "public.tls is false, so ingress.tls cannot be true. Set public.tls=true, or leave ingress.tls unset." -}}
+  {{- end -}}
+  {{- if and $values.gateway.enabled (not (kindIs "invalid" $values.gateway.tls)) $values.gateway.tls -}}
+    {{- fail "public.tls is false, so gateway.tls cannot be true. Set public.tls=true, or leave gateway.tls unset." -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if not (include "logfire.effective_hostnames" . | fromJson).hosts -}}
   {{- fail
-      "At least one hostname is required for Logfire. Set gateway.hostnames or ingress.hostnames so the chart can generate public URLs and CORS settings." -}}
+      "At least one hostname is required for Logfire. Set public.hostname (or legacy gateway.hostnames / ingress.hostnames) so the chart can generate public URLs and CORS settings." -}}
+{{- end -}}
+
+{{- /* Strict host enforcement compares the request Host literally. A wildcard never matches, so every
+UI request would get 421. */ -}}
+{{- if $public.strictHost -}}
+  {{- range (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
+    {{- if hasPrefix "*" . -}}
+      {{- fail
+          (printf "public.strictHost needs literal hostnames, but %q is a wildcard that never matches a request, so the UI would answer 421 on every host. List each hostname explicitly, or turn public.strictHost off." .) -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
 
 {{- if and $values.gateway.enabled $values.gateway.create (not $values.gateway.gatewayClassName) -}}
@@ -71,18 +138,81 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
       "Both ingress.enabled and gateway.enabled are true. Enable only one of Ingress or Gateway API to avoid routing conflicts. Set ingress.enabled=false to use Gateway API, or gateway.enabled=false to use Ingress." -}}
 {{- end -}}
 
-{{- if not $values.dev.deployPostgres -}}
-  {{- if $values.postgresSecret.enabled -}}
-    {{- if not $values.postgresSecret.name -}}
-      {{- fail
-          "postgresSecret.name is required when postgresSecret.enabled is true. Provide the name of your Kubernetes Secret containing 'postgresDsn' and 'postgresFFDsn' keys." -}}
+{{- /* An HTTPRoute lists at most 16 hostnames. The Gateway that the chart creates has a listener per hostname,
+and a Gateway is invalid when two listeners have one port and hostname. */ -}}
+{{- if $values.gateway.enabled -}}
+  {{- $uiHosts := (include "logfire.effective_hostnames" . | fromJson).hosts -}}
+  {{- $uiList := ternary "public.hostname/public.aliases" (ternary "gateway.hostnames" "ingress.hostnames" (not (empty $values.gateway.hostnames))) (not (empty $publicHostname)) -}}
+  {{- if gt (len $uiHosts) 16 -}}
+    {{- fail (printf "%s lists %d hostnames, but an HTTPRoute lists at most 16." $uiList (len $uiHosts)) -}}
+  {{- end -}}
+  {{- range $index, $host := $uiHosts -}}
+    {{- if and $values.gateway.create (has $host (slice $uiHosts 0 $index)) -}}
+      {{- fail (printf "%s[%d] %q repeats an earlier entry. The Gateway that the chart creates has one listener per hostname, so list each hostname once." $uiList $index $host) -}}
     {{- end -}}
-  {{- else if not $values.postgresDsn -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* An ingest-only hostname is written into HAProxy ACLs, so it must be a lowercase RFC 1123 name. A
+repeated hostname gives the Gateway two listeners with one hostname, and the Gateway is invalid. The frontend
+hostnames are the URL hostnames and the hostnames that an enabled Ingress renders. */ -}}
+{{- $frontendHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
+{{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{- if and $values.gateway.enabled (gt (len $intakeHosts) 16) -}}
+  {{- fail (printf "public.intake lists %d hostnames, but an HTTPRoute lists at most 16." (len $intakeHosts)) -}}
+{{- end -}}
+{{- range $index, $host := $intakeHosts -}}
+  {{- if not (kindIs "string" $host) -}}
     {{- fail
-        "postgresDsn is required when not using dev.deployPostgres or postgresSecret. Provide a PostgreSQL DSN for the crud database." -}}
-  {{- else if not $values.postgresFFDsn -}}
+        (printf "public.intake[%d] must be a string, got %v. Quote the hostname." $index $host) -}}
+  {{- end -}}
+  {{- if not (regexMatch $bareDnsRegex (toString $host)) -}}
     {{- fail
-        "postgresFFDsn is required when not using dev.deployPostgres or postgresSecret. Provide a PostgreSQL DSN for the ff database." -}}
+        (printf "public.intake[%d] %q is not a valid hostname. List a bare lowercase hostname, such as ingest.example.com, without a scheme, a port, a wildcard or a path." $index $host) -}}
+  {{- end -}}
+  {{- if has $host (slice $intakeHosts 0 $index) -}}
+    {{- fail
+        (printf "public.intake[%d] %q repeats an earlier entry. List each ingest-only hostname once." $index $host) -}}
+  {{- end -}}
+  {{- if has $host $frontendHosts -}}
+    {{- fail
+        (printf "public.intake[%d] %q is also a UI hostname. An ingest-only hostname serves no UI, so remove it from public.hostname/public.aliases (or gateway.hostnames/ingress.hostnames), or from public.intake." $index $host) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* MailDev hostname conflicts and overlap guard. */ -}}
+{{- $maildevCfg := $values.maildev | default dict -}}
+{{- if $maildevCfg.hostname -}}
+  {{- if and $values.ingress.enabled $values.ingress.maildevHostname (ne $maildevCfg.hostname $values.ingress.maildevHostname) -}}
+    {{- fail "Set the MailDev hostname under maildev.hostname or ingress.maildevHostname, not both." -}}
+  {{- end -}}
+  {{- if and $values.gateway.enabled $values.gateway.maildevHostname (ne $maildevCfg.hostname $values.gateway.maildevHostname) -}}
+    {{- fail "Set the MailDev hostname under maildev.hostname or gateway.maildevHostname, not both." -}}
+  {{- end -}}
+{{- end -}}
+{{- $maildevHost := lower (include "logfire.maildev_hostname" . | trim) -}}
+{{- if and $intakeHosts $values.dev.deployMaildev $routedByK8s $maildevHost (or (has $maildevHost $frontendHosts) (has $maildevHost $intakeHosts)) -}}
+  {{- fail (printf "MailDev hostname %q is also a UI or ingest-only hostname. Use a hostname of its own." $maildevHost) -}}
+{{- end -}}
+
+{{- include "logfire.validateValuesConsolidation" . -}}
+
+{{- if not $values.dev.deployPostgres -}}
+  {{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
+  {{- $pgDsn := include "logfire.postgres.dsn" . -}}
+  {{- $pgFFDsn := include "logfire.postgres.ffDsn" . -}}
+  {{- if get $pgSecret "enabled" -}}
+    {{- if not (get $pgSecret "name") -}}
+      {{- $keyName := ternary "postgres.existingSecret.name" "postgresSecret.name" (dig "existingSecret" "enabled" false ($values.postgres | default dict)) -}}
+      {{- fail
+          (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing 'postgresDsn' and 'postgresFFDsn' keys." $keyName (replace ".name" ".enabled" $keyName)) -}}
+    {{- end -}}
+  {{- else if not $pgDsn -}}
+    {{- fail
+        "postgres.dsn / postgresDsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the crud database." -}}
+  {{- else if not $pgFFDsn -}}
+    {{- fail
+        "postgres.ffDsn / postgresFFDsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the ff database." -}}
   {{- end -}}
   {{- $dexStorage := dig "config" "storage" dict (index $values "logfire-dex" | default dict) -}}
   {{- if and (eq (dig "type" "" $dexStorage) "postgres")
@@ -159,36 +289,53 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
         "%s It must also hold logfire-slack-client-secret and logfire-slack-signing-secret keys when integrations.slack.clientId is set, unless those values set valueFrom."
         $msg -}}
   {{- end -}}
+  {{- if (include "logfire.fleet.enabled" . | eq "true") -}}
+    {{- $msg = printf
+        "%s It must also hold a logfire-fleet-transport-token key of at least 32 characters when fleet.enabled."
+        $msg -}}
+  {{- end -}}
   {{- fail $msg -}}
 {{- end -}}
-{{- $gatewaySecret := get $values "existingGatewaySecret" | default dict -}}
-{{- if and (index $values "logfire-ai-gateway" "enabled") (get $gatewaySecret "enabled")
-    (not (get $gatewaySecret "name")) -}}
-  {{- fail
-      "existingGatewaySecret.name is required when existingGatewaySecret.enabled is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." -}}
+{{- if (include "logfire.fleet.enabled" . | eq "true") -}}
+  {{- $fleetUrl := include "logfire.fleet.opampUrl" . | trim -}}
+  {{- if not (regexMatch "^wss?://[^/@#?]+/v1/opamp$" $fleetUrl) -}}
+    {{- fail (printf "fleet.opampUrl must be a ws:// or wss:// URL whose path is /v1/opamp, got %q." $fleetUrl) -}}
+  {{- end -}}
 {{- end -}}
-{{- if and $values.adminSecret.enabled (not $values.adminSecret.name) -}}
+{{- $gatewaySecret := include "logfire.aiGateway.existingSecret" . | fromJson -}}
+{{- if and (include "logfire.aiGateway.enabled" .) (get $gatewaySecret "enabled")
+    (not (get $gatewaySecret "name")) -}}
+  {{- $gwKeyName := ternary "aiGateway.existingSecret.name" "existingGatewaySecret.name" (dig "existingSecret" "enabled" false ($values.aiGateway | default dict)) -}}
   {{- fail
-      "adminSecret.name is required when adminSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." -}}
+      (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." $gwKeyName (replace ".name" ".enabled" $gwKeyName)) -}}
+{{- end -}}
+{{- $adminSecret := include "logfire.admin.existingSecret" . | fromJson -}}
+{{- if and (get $adminSecret "enabled") (not (get $adminSecret "name")) -}}
+  {{- $adminKeyName := ternary "admin.existingSecret.name" "adminSecret.name" (dig "existingSecret" "enabled" false ($values.admin | default dict)) -}}
+  {{- fail
+      (printf "%s is required when %s is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." $adminKeyName (replace ".name" ".enabled" $adminKeyName)) -}}
 {{- end -}}
 
-{{- if not $values.adminEmail -}}
-  {{- fail "adminEmail is required. Provide an email address for the initial admin user." -}}
+{{- $adminEmail := include "logfire.admin.email" . -}}
+{{- if not $adminEmail -}}
+  {{- fail "admin.email / adminEmail is required. Provide an email address for the initial admin user." -}}
 {{- end -}}
-{{- if not (regexMatch "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" $values.adminEmail) -}}
-  {{- fail (printf "adminEmail '%s' does not appear to be a valid email address."
-      $values.adminEmail) -}}
+{{- if not (regexMatch "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" $adminEmail) -}}
+  {{- fail (printf "admin.email / adminEmail '%s' does not appear to be a valid email address."
+      $adminEmail) -}}
 {{- end -}}
-{{- range $index, $apiKey := $values.adminApiKeys -}}
+{{- $adminApiKeysRes := include "logfire.admin.apiKeys" . | fromJson -}}
+{{- $adminApiKeysPath := get $adminApiKeysRes "key" -}}
+{{- range $index, $apiKey := get $adminApiKeysRes "items" -}}
   {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9 ._-]*$" (toString (default "" $apiKey.name))) -}}
     {{- fail
-        (printf "adminApiKeys[%d].name is required and may contain only letters, digits, spaces, dots, underscores, and dashes."
-        $index) -}}
+        (printf "%s[%d].name is required and may contain only letters, digits, spaces, dots, underscores, and dashes."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
   {{- if or (not $apiKey.secretName) (not $apiKey.secretKey) -}}
     {{- fail
-        (printf "adminApiKeys[%d] needs secretName and secretKey. Provide the Kubernetes Secret and the key that hold the token."
-        $index) -}}
+        (printf "%s[%d] needs secretName and secretKey. Provide the Kubernetes Secret and the key that hold the token."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
   {{- $badScopes := or (not (kindIs "slice" $apiKey.scopes)) (not $apiKey.scopes) -}}
   {{- range kindIs "slice" $apiKey.scopes | ternary $apiKey.scopes (list) -}}
@@ -198,20 +345,21 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
   {{- end -}}
   {{- if $badScopes -}}
     {{- fail
-        (printf "adminApiKeys[%d].scopes must list at least one scope, and each scope looks like instance:admin."
-        $index) -}}
+        (printf "%s[%d].scopes must list at least one scope, and each scope looks like instance:admin."
+        $adminApiKeysPath $index) -}}
   {{- end -}}
 {{- end -}}
 
-{{- $redisSecret := $values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" . | fromJson -}}
 {{- if and (get $redisSecret "enabled") (not (get $redisSecret "name")) -}}
+  {{- $rKeyName := ternary "redis.existingSecret.name" "redisSecret.name" (dig "existingSecret" "enabled" false ($values.redis | default dict)) -}}
   {{- fail
-      "redisSecret.name is required when redisSecret.enabled is true. Set it to a Secret that holds the sharedDsn, tailDsn, tokenDsn and usageDsn keys." -}}
+      (printf "%s is required when %s is true. Set it to a Secret that holds the sharedDsn, tailDsn, tokenDsn and usageDsn keys." $rKeyName (replace ".name" ".enabled" $rKeyName)) -}}
 {{- end -}}
-{{- if and (not (get $redisSecret "enabled")) (not (dig "enabled" true
-    (index $values "logfire-redis" | default dict))) (not $values.redisDsn) -}}
+{{- $redisDsn := include "logfire.redis.dsn" . -}}
+{{- if and (not (get $redisSecret "enabled")) (not (include "logfire.redis.bundledEnabled" .)) (not $redisDsn) -}}
   {{- fail
-      "redisDsn is required when logfire-redis.enabled is false and redisSecret is not in use. Provide a Redis DSN for your external Redis instance, or set redisSecret.name to a Secret that holds the Redis DSNs." -}}
+      "redis.dsn / redisDsn is required when redis.bundled.enabled is false and redis.existingSecret is not in use. Provide a Redis DSN for your external Redis instance, or set redis.existingSecret.name to a Secret that holds the Redis DSNs." -}}
 {{- end -}}
 
 {{- /* The platform does not send email as pydantic.dev from a self-hosted install, and the task
@@ -233,10 +381,13 @@ before any workload rolls out. With dev.deployMaildev the workloads get a placeh
     (dig "existingSecret" "name" "" $smtpCaBundle) -}}
   {{- fail "smtp.caBundle: specify only one of existingConfigMap.name or existingSecret.name" -}}
 {{- end -}}
-{{- if and (include "logfire.smtp.caBundle.source" .) (eq (toString (get $smtp "validate_certs"))
+{{- $vcRes := include "logfire.smtp.validateCerts" . | fromJson -}}
+{{- $vcVal := index $vcRes "value" -}}
+{{- $vcKey := get $vcRes "key" -}}
+{{- if and (include "logfire.smtp.caBundle.source" .) (not (kindIs "invalid" $vcVal)) (eq (toString $vcVal)
     "false") -}}
   {{- fail
-      "smtp.caBundle is set but smtp.validate_certs is false, so the bundle would never be used. Remove smtp.validate_certs to verify the SMTP server against the bundle." -}}
+      (printf "smtp.caBundle is set but %s is false, so the bundle would never be used. Remove %s to verify the SMTP server against the bundle." $vcKey $vcKey) -}}
 {{- end -}}
 {{- $trustedCaBundle := $values.trustedCaBundle | default dict -}}
 {{- if and (dig "existingConfigMap" "name" "" $trustedCaBundle)
@@ -325,7 +476,7 @@ fails. */ -}}
 {{- end -}}
 
 {{- /* nginx rejects other worker counts only when the frontend pod starts. */ -}}
-{{- $workers := dig "nginx" "workerProcesses" "auto" (index $values "logfire-frontend-service"
+{{- $workers := dig "nginx" "workerProcesses" "1" (index $values "logfire-frontend-service"
     | default dict) | toString -}}
 {{- if not (regexMatch "^(auto|[1-9][0-9]*)$" $workers) -}}
   {{- fail

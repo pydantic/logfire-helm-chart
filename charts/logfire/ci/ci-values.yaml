@@ -37,6 +37,11 @@ existingSecret:
   enabled: true
   name: "logfire-tokens"
 
+# Fleet's images are in the platform registry from v2026-11-18.01, behind the same pull secret as the
+# other platform images. The transport token is in logfire-tokens.
+fleet:
+  enabled: true
+
 adminSecret:
   enabled: true
   name: "logfire-admin"

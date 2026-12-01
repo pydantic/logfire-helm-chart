@@ -41,9 +41,11 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresFFDsn") | nindent 8 }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresDsn") | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresFFDsn") | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresDsn") | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
@@ -82,8 +84,7 @@ spec:
             {{- include "logfire.ffReadinessProbe" (dict "port" 8011) | nindent 12 }}
           startupProbe:
             {{- include "logfire.ffStartupProbe" (dict "port" 8011) | nindent 12 }}
-          lifecycle:
-            {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 12 }}
+          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5 "probe" true) | nindent 10 }}
           envFrom:
             - configMapRef:
                 name: logfire-ff-base-config
@@ -93,6 +94,7 @@ spec:
                 name: logfire-ff-write-config
           env:
             {{- include "logfire.ffRedisEnv" . | nindent 12 }}
+            {{- include "logfire.ffShutdownEnv" (dict "preStopSeconds" 5) | nindent 12 }}
             - name: PG_DSN
               valueFrom:
                 secretKeyRef:

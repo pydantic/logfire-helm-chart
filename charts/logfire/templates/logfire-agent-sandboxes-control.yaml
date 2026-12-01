@@ -67,7 +67,7 @@ spec:
           {{- if eq $name "monty-admission" }}
           command: [/usr/local/bin/logfire-monty-admission]
           {{- else }}
-          command: [python, -m, logfire_monty_control.controller]
+          command: [/usr/local/bin/logfire-monty-controller]
           {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -91,8 +91,10 @@ spec:
             timeoutSeconds: 3
           env:
             {{- include "logfire.trustedCa.env" (dict "ctx" $root "serviceName" $name) | nindent 12 }}
-            - name: MONTY_SHUTDOWN_GRACE_SECONDS
+            - name: SHUTDOWN_GRACE_SECONDS
               value: "100"
+            - name: SHUTDOWN_LAME_DUCK_SECONDS
+              value: "5"
             {{- include "logfire.agentSandboxes.pythonEnv" (dict "root" $root "service" $name) | nindent 12 }}
             {{- if ne $name "monty-admission" }}
             {{- include "logfire.agentSandboxes.controllerEnv" $root | nindent 12 }}

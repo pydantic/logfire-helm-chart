@@ -336,6 +336,13 @@ tests:
     set:
       inClusterTls.enabled: false
     asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: [/usr/local/bin/logfire-monty-controller]
+        template: templates/logfire-agent-sandboxes-control.yaml
+        documentSelector:
+          path: spec.template.metadata.labels.app
+          value: monty-controller
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: MONTY_CONTROLLER_STATE_URL, value: "http://monty-admission.customer.svc.cluster.local:8080/state"}
@@ -870,7 +877,9 @@ tests:
     set:
       ingress.enabled: true
       ingress.ingressClassName: nginx
-      ingress.hostnames: [logfire.example.test]
+      ingress.secretName: logfire-certificate
+      public.hostname: logfire.example.test
+      public.tls: true
     asserts:
       - matchRegex:
           path: stringData["haproxy.cfg"]
@@ -884,6 +893,11 @@ tests:
       - equal:
           path: metadata.annotations["nginx.ingress.kubernetes.io/backend-protocol"]
           value: GRPCS
+        template: templates/logfire-api-ingress.yaml
+        documentSelector: {path: metadata.name, value: logfire-ingress-grpc}
+      - equal:
+          path: spec.tls
+          value: [{secretName: logfire-certificate, hosts: [logfire.example.test]}]
         template: templates/logfire-api-ingress.yaml
         documentSelector: {path: metadata.name, value: logfire-ingress-grpc}
 

@@ -23,8 +23,39 @@ topologySpreadConstraints: []
 # -- Kubernetes cluster domain for service discovery.
 clusterDomain: cluster.local
 
-# -- Starter admin email address
-adminEmail: hello@example.dev
+# -- Initial admin account, credentials Secret, and bootstrap API keys.
+admin:
+  # -- Starter admin email address
+  email: hello@example.dev
+  # -- Existing Secret with the following keys:
+  #  - logfire-admin-password
+  #  - logfire-admin-totp-secret
+  #  - logfire-admin-totp-recovery-codes (string containing a JSON list)
+  existingSecret:
+    # -- Use an existing Secret (recommended for Argo CD users).
+    enabled: false
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+  # -- API keys that the backend creates in the `logfire-meta` organization at startup, for
+  # automation that runs before anyone signs in. Each key reads its token from a Secret in the
+  # release namespace. See [Admin API keys](#admin-api-keys) for scopes, token rules, and rotation.
+  apiKeys: []
+  #  - name: automation
+  #    scopes: ["instance:admin", "instance:scim"]
+  #    secretName: logfire-automation
+  #    secretKey: token
+
+# -- @deprecated Use `admin.email` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `admin.email`)
+adminEmail:
+
+# -- @deprecated Use `auth.allowOrganizationCreation` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `auth.allowOrganizationCreation`)
+allowOrganizationCreation: null
 
 # -- Client-safe API key used by the frontend to evaluate external managed variables through OFREP.
 # The key is written to the public runtime configuration, so it must only have the
@@ -38,7 +69,7 @@ variablesApiKey: ""
 frontendApplicationToken: ""
 
 # -- Platform release tag reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. Set this when releasing a chart built from a platform release so clients can tell which release an instance runs. When empty, workloads report their image identity, which clients treat as an unknown version.
-releaseVersion: "v2026-11-24.02"
+releaseVersion: "v2026-11-27.03"
 
 # -- CRUD database migration Job settings.
 migrations:
@@ -58,21 +89,10 @@ migrations:
 # the client sees a 502/520 when it reuses it.
 keepAliveTimeout: 120s
 
-# -- Grant Logfire organization and project roles to members of identity-provider groups when they sign in
+# -- @deprecated Use `auth.groupOrganizationMapping` instead (will be removed in 0.17.0).
 groupOrganizationMapping: []
-#  - group_id: "example-group-id"
-#    organization_roles:
-#      - organization_name: "org-1"
-#        role: "admin"
-#      - organization_name: "org-2"
-#        role: "member"
-#      - organization_name: "org-3"
-#        role: "guest"
-#        project_roles:
-#          - project_name: "admin-project"
-#            role: "admin"
 
-# Sign-in settings. The chart sets each one on `logfire-backend`. A variable of the same name in
+# Sign-in and organization access settings. The chart sets each one on `logfire-backend`. A variable of the same name in
 # `logfire-backend.env` takes precedence.
 auth:
   # -- Let users sign in with an email address and a password. Set to false when users sign in only through
@@ -89,23 +109,96 @@ auth:
   # -- Let a person with a verified email address that has no account create one without a password.
   # It needs email delivery through `smtp.*` or `dev.deployMaildev`.
   passwordlessEmailSignup: false
+  # -- (bool) Override Allow Organization Creation. Leave unset to use the setting in Platform Admin.
+  allowOrganizationCreation: null
+  # -- Grant Logfire organization and project roles to members of identity-provider groups when they sign in
+  groupOrganizationMapping: []
+  #  - group_id: "example-group-id"
+  #    organization_roles:
+  #      - organization_name: "org-1"
+  #        role: "admin"
+  #      - organization_name: "org-2"
+  #        role: "member"
+  #      - organization_name: "org-3"
+  #        role: "guest"
+  #        project_roles:
+  #          - project_name: "admin-project"
+  #            role: "admin"
 
 # -- Workload sizing preset. Leave empty to skip preset sizing, or set to `large`, `standard`, `small`, or `tiny` to apply built-in customer sizing defaults.
 sizingPreset: ""
 
-# -- Also write Fusionfire telemetry to the container console in addition to sending it through OTLP.
-fusionfireForceConsoleLogging: false
+# -- Fusionfire engine settings shared across Fusionfire services.
+fusionfire:
+  # -- Also write Fusionfire telemetry to the container console in addition to sending it through OTLP.
+  forceConsoleLogging: false
+  # -- Materialized-view creation policy shared by all Fusionfire services.
+  materializedViews:
+    # -- Maximum source-history window to materialize when a new view is created. Set to `0s` to opt into a full-history initial backfill. Existing views retain the floor stamped when they were created.
+    initialBackfillWindow: 1d
+    # -- Minimum source data written over the trailing seven days required to materialize a new view. Set to `0` to disable the source-volume floor.
+    minSourceBytes: 5gb
+    # -- Create a 1 hour and a 1 day derived view for each eligible aggregating view. The derived views are refreshed by `derived_mv_refresh` jobs.
+    derivedMembers: false
+    # -- Read whole hours and days from the derived views when the requested bucket width allows. Requires `derivedMembers`.
+    derivedBaseReads: false
 
-# -- Materialized-view creation policy shared by all Fusionfire services.
-fusionfireMaterializedViews:
-  # -- Maximum source-history window to materialize when a new view is created. Set to `0s` to opt into a full-history initial backfill. Existing views retain the floor stamped when they were created.
-  initialBackfillWindow: 1d
-  # -- Minimum source data written over the trailing seven days required to materialize a new view. Set to `0` to disable the source-volume floor.
-  minSourceBytes: 5gb
-  # -- Create a 1 hour and a 1 day derived view for each eligible aggregating view. The derived views are refreshed by `derived_mv_refresh` jobs.
-  derivedMembers: false
-  # -- Read whole hours and days from the derived views when the requested bucket width allows. Requires `derivedMembers`.
-  derivedBaseReads: false
+# -- @deprecated Use `fusionfire.forceConsoleLogging` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `fusionfire.forceConsoleLogging`)
+fusionfireForceConsoleLogging:
+
+# -- @deprecated Use `fusionfire.materializedViews` instead (will be removed in 0.17.0).
+fusionfireMaterializedViews: {}
+
+# ==============================================================================
+# Public Hostnames & Exposure
+# ==============================================================================
+
+# -- Public addressing for Logfire: canonical hostname, UI aliases, ingest-only
+# hostnames, URL scheme, and optional strict host enforcement.
+# Used by the app (URLs, OAuth, Dex, CORS, CSP), HAProxy, and whichever
+# Kubernetes exposure resource is enabled (`ingress`, `gateway`, or an external
+# proxy/tunnel when both are disabled).
+#
+# Existing installs that set `ingress.hostnames` / `ingress.tls` or
+# `gateway.hostnames` / `gateway.tls` continue to work unchanged when
+# `public.hostname` and `public.tls` are left unset.
+public:
+  # -- Canonical public hostname for Logfire (bare lowercase DNS name without a
+  # scheme or wildcard, e.g. `logfire.example.com`). Owns the primary UI URL,
+  # OAuth issuer, Dex callback, emails, passkeys, and MCP/AI gateway audiences.
+  # When empty, falls back to legacy `gateway.hostnames` / `ingress.hostnames`.
+  hostname: ""
+
+  # -- Additional UI/API hostnames (aliases). Routed alongside `public.hostname`
+  # and allowed in CORS, CSP, Dex redirect URIs, and MCP `ALLOWED_HOSTS`.
+  # Requires `public.hostname`.
+  aliases: []
+  #   - alt.example.com
+
+  # -- Ingest-only hostnames: hosts that receive telemetry and serve no UI
+  # (e.g. `ingest.example.com`). Routed only for OTLP paths, intake OAuth
+  # metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info`, and
+  # `/health`; every other path returns `404`. Allowed in browser `connect-src`,
+  # excluded from CORS origins, Dex redirect URIs, and nginx server names.
+  # The first entry becomes the default intake OAuth resource
+  # (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the
+  # browser telemetry target.
+  intake: []
+  #   - ingest.example.com
+
+  # -- Public URL scheme (`true` for `https://`, `false` for `http://`).
+  # Also sets the default TLS state for `ingress` and `gateway` unless
+  # overridden by `ingress.tls` or `gateway.tls`.
+  # @default -- nil (falls back to legacy gateway.tls / ingress.tls, default false)
+  tls:
+
+  # -- Refuse UI requests (`/`, `/ui-api`, `/auth-api`) on unlisted `Host`
+  # headers with `421 Misdirected Request`. Internal callers (`logfire-service`,
+  # IP addresses, `localhost`, or empty `Host`) and non-UI backends (OTLP,
+  # `/v2/query`, `/mcp`, `/proxy`, `/integrations`, `/health`, `/.well-known`)
+  # still answer. Requires literal (non-wildcard) UI hostnames.
+  strictHost: false
 
 # ==============================================================================
 # Ingress
@@ -113,15 +206,17 @@ fusionfireMaterializedViews:
 
 ingress:
   # -- Enable the Ingress resource.
-  # If you are NOT using an ingress resource, you still need to set `tls` and `hostnames`
-  # via either `ingress.*` or `gateway.*` so the application can generate correct URLs/CORS.
   enabled: true
 
-  # -- Enable TLS/HTTPS. Required for correct CORS behavior.
-  tls: false
+  # -- Enable TLS on the Ingress resource (`spec.tls`).
+  # Inherits `public.tls` when unset (default `false`). Set explicitly to `false`
+  # with `public.tls: true` when TLS is terminated upstream of the Ingress.
+  # @default -- nil (inherits public.tls, default false)
+  tls:
 
-  # -- Hostname(s) for Pydantic Logfire.
-  # Preferred method. Supports one or more hostnames; put the primary domain first.
+  # -- Legacy hostname(s) for Pydantic Logfire.
+  # Prefer `public.hostname` and `public.aliases` for new installs.
+  # Supports one or more hostnames; put the primary domain first.
   hostnames:
     - logfire.example.com
 
@@ -135,7 +230,6 @@ ingress:
   # some controllers require an explicit annotation. For example, F5 NGINX
   # Ingress Controller uses `nginx.org/websocket-services: logfire-service`.
   annotations: {}
-
 
 # ==============================================================================
 # Gateway API
@@ -161,16 +255,16 @@ gateway:
   # Common values: istio, cilium, nginx, envoy-gateway, gke-l7-rilb, gke-l7-global-external-managed
   gatewayClassName: ""
 
-  # -- Hostname(s) for the Gateway listener and HTTPRoute.
-  # If not set, falls back to ingress.hostnames for backward compatibility.
-  # These hostnames also override the app's URL/CORS hostnames whenever set.
+  # -- Legacy hostname(s) for the Gateway listener and HTTPRoute.
+  # Prefer `public.hostname` and `public.aliases` for new installs.
+  # When `public.hostname` is empty, overrides `ingress.hostnames` whenever set.
   hostnames: []
   #   - logfire.example.com
 
-  # -- Enable TLS/HTTPS for the Gateway listener.
-  # If not set, falls back to ingress.tls for backward compatibility.
-  # Also overrides the app's public URL scheme/CORS behavior (http vs https URLs) whenever set.
-  # @default -- nil (uses ingress.tls)
+  # -- Enable TLS/HTTPS on the Gateway listener.
+  # Inherits `public.tls` when unset, falling back to `ingress.tls` (default `false`).
+  # Set explicitly to `false` with `public.tls: true` when TLS is terminated upstream.
+  # @default -- nil (inherits public.tls, then ingress.tls, default false)
   tls:
 
   # -- TLS Secret name for the Gateway listener certificate.
@@ -196,7 +290,13 @@ gateway:
   #         - name: logfire-tls-cert
 
   # -- Section name within the Gateway to attach the HTTPRoute to (optional).
-  # Use this when the Gateway has multiple listeners.
+  # Use this when the Gateway has multiple listeners. For a Gateway that the chart does not create
+  # (`create: false`), it is used as given. A Gateway that the chart creates has one listener per hostname,
+  # named `<name>`, `<name>-1`, `<name>-2`, ..., where `<name>` is `https` with TLS, `http` without, or
+  # each `gateway.listeners[].name`. Empty attaches the route to the whole Gateway, `<name>` attaches it to
+  # the listener of each of its hostnames, and the name of one listener, such as `https-1`, attaches it to
+  # that listener only, unless `public.intake` is set, which needs empty or `<name>`. Any other name
+  # fails the render.
   sectionName: ""
 
   # -- Gateway addresses (optional, only used when create is true).
@@ -231,8 +331,11 @@ gateway:
   #   request: 60s
   #   backendRequest: 30s
 
-  # -- Hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true).
-  # If not set, no hostname filter is applied to the maildev HTTPRoute.
+  # -- Legacy hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true).
+  # Prefer `maildev.hostname` for new installs.
+  # If neither is set, no hostname filter is applied to the maildev HTTPRoute. A Gateway that the
+  # chart creates gets a listener for it, after the UI and ingest listeners, unless another hostname
+  # is the same.
   maildevHostname: ""
 
 
@@ -309,18 +412,48 @@ inClusterTls:
 
 # -- User-provided Secret containing database credentials
 # Must include `postgresDsn` and `postgresFFDsn` keys.
+# ==============================================================================
+# PostgreSQL
+# ==============================================================================
+
+# -- PostgreSQL database configuration.
+postgres:
+  # -- Postgres DSN used for the `crud` database. Ignored when `postgres.existingSecret.enabled` is true.
+  dsn: "postgresql://postgres:postgres@logfire-postgres:5432/crud"
+  # -- Postgres DSN used for the `ff` database. Ignored when `postgres.existingSecret.enabled` is true.
+  ffDsn: "postgresql://postgres:postgres@logfire-postgres:5432/ff"
+  # -- Optional session DSN for the `crud` database: a session-mode pool or a direct connection to PostgreSQL.
+  # Set it when `postgres.dsn` points at a transaction-mode pool. `logfire-backend-migrations` then uses it,
+  # because migrations need session state: advisory locks, `SET`, and concurrent index DDL.
+  # See "Connection poolers" in the README.
+  sessionDsn: ""
+  # -- Optional session DSN for the `ff` database: a session-mode pool or a direct connection to PostgreSQL.
+  # Set it when `postgres.ffDsn` points at a transaction-mode pool. `logfire-ff-migrations` and the
+  # index rebuilds of `logfire-ff-maintenance-scheduler` then use it, because they need session state:
+  # advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README.
+  ffSessionDsn: ""
+  # -- User-provided Secret containing the `postgresDsn` and `postgresFFDsn` keys (and optionally
+  # `postgresSessionDsn` / `postgresFFSessionDsn`). Recommended for GitOps / Argo CD users.
+  existingSecret:
+    # -- Set to true to use an existing Secret.
+    enabled: false
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+    # -- Set to true when the Secret also has a `postgresSessionDsn` key. See `postgres.sessionDsn`.
+    sessionDsn: false
+    # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgres.ffSessionDsn`.
+    ffSessionDsn: false
+
+# -- @deprecated Use `postgres.existingSecret` instead (will be removed in 0.17.0).
 postgresSecret:
-  # -- Set to true to use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
-  # -- Set to true when the Secret also has a `postgresSessionDsn` key. See `postgresSessionDsn`.
   sessionDsn: false
-  # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgresFFSessionDsn`.
   ffSessionDsn: false
 
 # -- Custom annotations for migration Jobs (uncomment as needed, e.g., with Argo CD hooks)
@@ -328,25 +461,21 @@ hooksAnnotations:
   # argocd.argoproj.io/hook: PreSync
   # argocd.argoproj.io/hook-delete-policy: HookSucceeded
 
-# -- NOTE: The DSNs below are ignored if `postgresSecret.enabled` is true.
+# -- @deprecated Use `postgres.dsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.dsn`)
+postgresDsn:
 
-# -- Postgres DSN used for the `crud` database
-postgresDsn: "postgresql://postgres:postgres@logfire-postgres:5432/crud"
+# -- @deprecated Use `postgres.ffDsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.ffDsn`)
+postgresFFDsn:
 
-# -- Postgres DSN used for the `ff` database
-postgresFFDsn: "postgresql://postgres:postgres@logfire-postgres:5432/ff"
+# -- @deprecated Use `postgres.sessionDsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.sessionDsn`)
+postgresSessionDsn:
 
-# -- Optional session DSN for the `crud` database: a session-mode pool or a direct connection to PostgreSQL.
-# Set it when `postgresDsn` points at a transaction-mode pool. `logfire-backend-migrations` then uses it,
-# because migrations need session state: advisory locks, `SET`, and concurrent index DDL.
-# See "Connection poolers" in the README.
-postgresSessionDsn: ""
-
-# -- Optional session DSN for the `ff` database: a session-mode pool or a direct connection to PostgreSQL.
-# Set it when `postgresFFDsn` points at a transaction-mode pool. `logfire-ff-migrations` and the
-# index rebuilds of `logfire-ff-maintenance-scheduler` then use it, because they need session state:
-# advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README.
-postgresFFSessionDsn: ""
+# -- @deprecated Use `postgres.ffSessionDsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `postgres.ffSessionDsn`)
+postgresFFSessionDsn:
 
 
 # ==============================================================================
@@ -363,8 +492,14 @@ smtp:
   # -- SMTP password. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`.
   password:
   # -- Use implicit TLS from the first byte, for SMTPS ports such as 465. If it is false, Logfire connects in plaintext and upgrades with STARTTLS whenever the server offers it, which is what a port 25 or 587 relay expects.
-  use_tls: false
+  useTls: false
   # -- (bool) Verify the SMTP server certificate. If it is not set, Logfire verifies it. Setting it to false sends email, including password reset links, over a connection open to interception. Prefer `smtp.caBundle` for a relay signed by an internal CA.
+  validateCerts:
+  # -- @deprecated Use `smtp.useTls` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `smtp.useTls`)
+  use_tls:
+  # -- @deprecated Use `smtp.validateCerts` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `smtp.validateCerts`)
   validate_certs:
   # -- CA bundle (PEM) that verifies the SMTP server certificate, for a relay signed by an internal CA. Provide exactly one of existingConfigMap or existingSecret, in the release namespace. `logfire-task-runner` and `logfire-worker` trust these certificates in addition to the system trust store. `trustedCaBundle` does the same for these and the other workloads that connect to Redis, so prefer it for new installs.
   caBundle:
@@ -827,13 +962,43 @@ logfire-ff-maintenance-scheduler:
 #   # -- Additional environment variables
 #   env: []
 
-# -- Autoscaling & resources for the `logfire-ai-gateway` pod
-# @default -- disabled
-logfire-ai-gateway:
+# -- AI Gateway feature configuration. Use `logfire-ai-gateway` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
+aiGateway:
   # -- Enable the AI gateway service
   enabled: false
   # -- HAProxy inactivity timeout for public `/proxy` requests to the AI gateway.
   proxyTimeout: 600s
+  # -- AI gateway OAuth metadata configuration.
+  # If left empty, the chart derives self-hosted defaults from the primary Logfire URL:
+  #   resourceUrl = <logfire.url>/proxy
+  #   issuer      = <logfire.url>
+  oauth:
+    # -- Public AI gateway resource URL (RFC 8707 audience).
+    resourceUrl: ""
+    # -- OAuth authorization server issuer URL used by the AI gateway.
+    issuer: ""
+  # -- Existing Secret for the AI Gateway with the following keys:
+  #  - key (gateway encryption key)
+  #  - internalSecret (gateway internal secret)
+  existingSecret:
+    # -- Use an existing Secret (recommended for Argo CD users).
+    enabled: false
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+
+# -- Autoscaling & resources for the `logfire-ai-gateway` pod
+# @default -- disabled
+logfire-ai-gateway:
+  # -- @deprecated Use `aiGateway.enabled` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `aiGateway.enabled`)
+  enabled:
+  # -- @deprecated Use `aiGateway.proxyTimeout` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `aiGateway.proxyTimeout`)
+  proxyTimeout:
 #   # -- Workload labels
 #   labels: {}
 #   # -- Workload annotations
@@ -873,31 +1038,65 @@ logfire-ai-gateway:
 #     maxUnavailable: 1
 #     minAvailable: 1
 
-# -- AI gateway OAuth metadata configuration.
-# If left empty, the chart derives self-hosted defaults from the primary Logfire URL:
-#   resourceUrl = <logfire.url>/proxy
-#   issuer      = <logfire.url>
+# -- @deprecated Use `aiGateway.oauth` instead (will be removed in 0.17.0).
 aiGatewayOauth:
-  # -- Public AI gateway resource URL (RFC 8707 audience).
   resourceUrl: ""
-  # -- OAuth authorization server issuer URL used by the AI gateway.
   issuer: ""
 
 # -- OTLP intake OAuth metadata configuration.
-# When `resourceUrl` is empty, the chart derives the self-hosted resource URL
-# from the primary Logfire URL:
-#   resourceUrl = <logfire.url>/v1
+# When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the first
+# `public.intake` entry, or else from the primary Logfire URL:
+#   resourceUrl = <first public.intake hostname or logfire.url>/v1
 intakeOauth:
   # -- Public OTLP intake resource URL (RFC 8707 audience).
   resourceUrl: ""
 
 
-# -- Autoscaling & resources for the `logfire-remote-mcp` pod
-logfire-remote-mcp:
+# -- Source maps feature configuration. Use `logfire-source-maps` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
+# Off by default. When enabled, `logfire-source-maps` is deployed and Fusionfire ingest receives `FF_SOURCE_MAPS_URL`.
+sourceMaps:
+  # -- Enable the source-maps service.
+  enabled: false
+
+# -- Fleet: manage OpenTelemetry Collectors, Logfire SDKs and the Kubernetes Operator from Logfire
+# over OpAMP. Enabling it deploys `logfire-opamp` and `logfire-fleet-control`, routes the
+# `/v1/opamp` WebSocket to `logfire-opamp`, and turns on the Fleet pages and API. Set `replicas`,
+# `resources`, `autoscaling` and scheduling under `logfire-opamp` and `logfire-fleet-control` as
+# for any workload.
+fleet:
+  # -- Deploy Fleet.
+  enabled: false
+  # -- The OpAMP URL agents connect to. Defaults to `wss://<primary hostname>/v1/opamp`
+  # (`ws://` when the hostname has no TLS). Set it when agents reach Logfire through another
+  # hostname. The path must be `/v1/opamp`.
+  opampUrl: ""
+# logfire-opamp:
+#   # -- Number of replicas. Each pod holds up to 10,000 agent WebSockets.
+#   replicas: 2
+#   resources:
+#     requests:
+#       cpu: "250m"
+#       memory: "256Mi"
+# logfire-fleet-control:
+#   # -- Number of replicas
+#   replicas: 2
+#   resources:
+#     requests:
+#       cpu: "500m"
+#       memory: "512Mi"
+
+# -- Remote MCP feature configuration. Use `logfire-remote-mcp` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
+mcp:
   # -- Enable the remote MCP service. When disabled, the deployment is not
   # rendered and the `/mcp` and `/.well-known/oauth-protected-resource/mcp`
   # haproxy routes are removed.
   enabled: true
+
+# -- Autoscaling & resources for the `logfire-remote-mcp` pod
+logfire-remote-mcp:
+  # -- @deprecated Use `mcp.enabled` instead (will be removed in 0.17.0).
+  # @default -- nil (falls back to `mcp.enabled`)
+  enabled:
 # logfire-remote-mcp:
 #   # -- Workload labels
 #   labels: {}
@@ -1006,10 +1205,10 @@ logfire-remote-mcp:
 #     # -- Service annotations
 #     annotations: {}
 #   nginx:
-#     # -- Number of nginx worker processes, `auto` or a positive integer. `auto`
-#     # starts one worker per node CPU and ignores the CPU limit. Each worker adds
-#     # memory, so set a number on large nodes to stay under the memory limit.
-#     workerProcesses: auto
+#     # -- Number of nginx worker processes, `auto` or a positive integer. Defaults
+#     # to `1` so a pod with a small CPU limit does not spawn one worker per node
+#     # CPU; increase if a single worker becomes CPU-bound.
+#     workerProcesses: 1
 #   replicas: 1
 #   resources:
 #     cpu: "100m"
@@ -1738,11 +1937,17 @@ image:
   # @ignored
   authImage: logfire-auth-prod
   # @ignored
+  sourceMapsImage: logfire-source-maps-prod
+  # @ignored
   taskRunnerImage: logfire-task-runner-prod
   # @ignored
   alertRunnerImage: logfire-alert-runner-prod
   # @ignored
   remoteMcpImage: logfire-remote-mcp-prod
+  # @ignored
+  opampImage: logfire-opamp
+  # @ignored
+  fleetControlImage: logfire-fleet-control-prod
   # @ignored
   frontendImage: frontend
   # @ignored
@@ -1777,136 +1982,156 @@ haproxy:
 # Redis
 # ==============================================================================
 
-logfire-redis:
-  # -- Deploy Redis as part of this chart.
-  # Disable to use an external Redis instance.
+# -- Redis configuration (DSNs, external Secret, and optional bundled single-node Redis).
+redis:
+  # -- Redis DSN for the shared role and live-tail DSN. Ignored when `redis.existingSecret.enabled` is true.
+  # Change if using an external Redis instance.
+  dsn: redis://logfire-redis:6379
+
+  # -- Redis settings for auth token caches. Empty DSN falls back to `redis.dsn`.
+  # Use a prefix only when sharing one Redis instance with other data.
+  token:
+    # -- Redis DSN for auth token caches.
+    dsn: ""
+    # -- Key prefix for auth token cache keys.
+    prefix: ""
+
+  # -- Redis settings for usage, autocomplete, and rate limiting data. Empty DSN falls back to `redis.dsn`.
+  # Use a prefix only when sharing one Redis instance with other data.
+  usage:
+    # -- Redis DSN for usage, autocomplete, and rate limiting data.
+    dsn: ""
+    # -- Key prefix for usage keys.
+    prefix: ""
+
+  # -- User-provided Secret containing the Redis DSNs, one key per role:
   #
-  # The bundled Redis is a single-node instance intended for development, evaluation,
-  # and simple self-contained installs. It is not highly available, and upgrades that
-  # change its pod template cause a brief interruption while Redis is replaced.
-  # For production, disable this and set redisDsn to a managed Redis endpoint.
-  enabled: true
-
-  # -- Redis image configuration
-  image:
-    # -- Redis image repository
-    repository: redis
-    # -- Redis image tag
-    tag: "7.2"
-    # -- Redis image pull policy
-    pullPolicy: IfNotPresent
-
-  # -- Resource requests/limits.
-  # Supports the chart shorthand, for example:
-  #   cpu: "100m"
-  #   memory: "128Mi"
-  # or native requests/limits.
-  resources: {}
-
-  # -- Pod SecurityContext for the bundled Redis pod. Merged over the chart-wide
-  # `podSecurityContext` and a default of `fsGroup: 999` with `fsGroupChangePolicy:
-  # OnRootMismatch`, so the non-root Redis user can write a fresh data volume.
-  podSecurityContext: {}
-  # -- Container SecurityContext for the bundled Redis container. Merged over the chart-wide
-  # `securityContext` and the image defaults: uid and gid 999, all capabilities dropped, no
-  # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root.
-  securityContext: {}
-
-  # -- Redis liveness probe. Override or set to null to disable.
-  livenessProbe:
-    tcpSocket:
-      port: redis
-    initialDelaySeconds: 30
-    periodSeconds: 10
-    timeoutSeconds: 1
-
-  # -- Redis readiness probe. Override or set to null to disable.
-  readinessProbe:
-    tcpSocket:
-      port: redis
-    initialDelaySeconds: 5
-    periodSeconds: 10
-    timeoutSeconds: 1
-
-  # -- Redis startup probe. Override or set to null to disable.
-  startupProbe:
-    tcpSocket:
-      port: redis
-    failureThreshold: 30
-    periodSeconds: 10
-    timeoutSeconds: 1
-
-  # -- Persistence for the bundled Redis data directory.
-  # This improves recovery across pod restarts but does not make Redis highly available.
-  persistence:
+  #  - `sharedDsn`  shared caches, the generic `REDIS_DSN` of every service, and
+  #                 the arq queues (`WORKER_REDIS_DSN`, `BACKEND_REDIS_DSN`)
+  #  - `tailDsn`    Fusionfire live-tail registration (`FF_REDIS_TAIL_DSN`)
+  #  - `tokenDsn`   auth token caches
+  #  - `usageDsn`   usage, autocomplete, and rate limiting data
+  #
+  # The chart reads the DSNs only from a Secret, so a password never reaches a
+  # ConfigMap or a plain env value. When `enabled` is false the chart creates its
+  # own Secret from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
+  existingSecret:
+    # -- Set to true to use an existing Secret (recommended for Argo CD users).
     enabled: false
-    existingClaim: ""
-    # Empty uses the cluster default StorageClass.
-    storageClassName: ""
-    accessModes:
-      - ReadWriteOnce
-    size: 1Gi
+    # -- Name of the Kubernetes Secret resource.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
     annotations: {}
 
-  # -- Node selector for the bundled Redis pod.
-  nodeSelector: {}
-  # -- Affinity for the bundled Redis pod.
-  affinity: {}
-  # -- Tolerations for the bundled Redis pod.
-  tolerations: []
-  # -- Topology spread constraints for the bundled Redis pod.
-  topologySpreadConstraints: []
-  # -- Pod annotations for the bundled Redis pod.
-  # Example:
-  #   cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
-  podAnnotations: {}
-  # -- PodDisruptionBudget override for the bundled Redis pod.
-  # Defaults to minAvailable: 1 when empty.
-  # Example:
-  #   maxUnavailable: 0
-  pdb: {}
+  # -- Bundled single-node Redis instance (intended for development, evaluation, and simple
+  # self-contained installs; disable and set `redis.dsn` or `redis.existingSecret` for production).
+  # Keep defaults in sync with `logfire.redis.bundledDefaults` in `templates/_helpers-values.tpl`.
+  bundled:
+    # -- Deploy Redis as part of this chart.
+    enabled: true
 
-# -- User-provided Secret containing the Redis DSNs, one key per role:
-#
-#  - `sharedDsn`  shared caches, the generic `REDIS_DSN` of every service, and
-#                 the arq queues (`WORKER_REDIS_DSN`, `BACKEND_REDIS_DSN`)
-#  - `tailDsn`    Fusionfire live-tail registration (`FF_REDIS_TAIL_DSN`)
-#  - `tokenDsn`   auth token caches
-#  - `usageDsn`   usage, autocomplete, and rate limiting data
-#
-# The chart reads the DSNs only from a Secret, so a password never reaches a
-# ConfigMap or a plain env value. When `enabled` is false the chart creates its
-# own Secret from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
+    # -- Redis image configuration
+    image:
+      # -- Redis image repository
+      repository: redis
+      # -- Redis image tag
+      tag: "7.2"
+      # -- Redis image pull policy
+      pullPolicy: IfNotPresent
+
+    # -- Resource requests/limits.
+    # Supports the chart shorthand, for example:
+    #   cpu: "100m"
+    #   memory: "128Mi"
+    # or native requests/limits.
+    resources: {}
+
+    # -- Pod SecurityContext for the bundled Redis pod. Merged over the chart-wide
+    # `podSecurityContext` and a default of `fsGroup: 999` with `fsGroupChangePolicy:
+    # OnRootMismatch`, so the non-root Redis user can write a fresh data volume.
+    podSecurityContext: {}
+    # -- Container SecurityContext for the bundled Redis container. Merged over the chart-wide
+    # `securityContext` and the image defaults: uid and gid 999, all capabilities dropped, no
+    # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root.
+    securityContext: {}
+
+    # -- Redis liveness probe. Override or set to null to disable.
+    livenessProbe:
+      tcpSocket:
+        port: redis
+      initialDelaySeconds: 30
+      periodSeconds: 10
+      timeoutSeconds: 1
+
+    # -- Redis readiness probe. Override or set to null to disable.
+    readinessProbe:
+      tcpSocket:
+        port: redis
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      timeoutSeconds: 1
+
+    # -- Redis startup probe. Override or set to null to disable.
+    startupProbe:
+      tcpSocket:
+        port: redis
+      failureThreshold: 30
+      periodSeconds: 10
+      timeoutSeconds: 1
+
+    # -- Persistence for the bundled Redis data directory.
+    # This improves recovery across pod restarts but does not make Redis highly available.
+    persistence:
+      enabled: false
+      existingClaim: ""
+      # Empty uses the cluster default StorageClass.
+      storageClassName: ""
+      accessModes:
+        - ReadWriteOnce
+      size: 1Gi
+      annotations: {}
+
+    # -- Node selector for the bundled Redis pod.
+    nodeSelector: {}
+    # -- Affinity for the bundled Redis pod.
+    affinity: {}
+    # -- Tolerations for the bundled Redis pod.
+    tolerations: []
+    # -- Topology spread constraints for the bundled Redis pod.
+    topologySpreadConstraints: []
+    # -- Pod annotations for the bundled Redis pod.
+    # Example:
+    #   cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    podAnnotations: {}
+    # -- PodDisruptionBudget override for the bundled Redis pod.
+    # Defaults to minAvailable: 1 when empty.
+    # Example:
+    #   maxUnavailable: 0
+    pdb: {}
+
+# -- @deprecated Use `redis.bundled` instead (will be removed in 0.17.0).
+logfire-redis: {}
+
+# -- @deprecated Use `redis.existingSecret` instead (will be removed in 0.17.0).
 redisSecret:
-  # -- Set to true to use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- NOTE: The DSNs below are ignored if `redisSecret.enabled` is true.
+# -- @deprecated Use `redis.dsn` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `redis.dsn`)
+redisDsn:
 
-# -- Redis DSN for the shared role, and the live-tail DSN.
-# Change if using an external Redis instance.
-redisDsn: redis://logfire-redis:6379
-
-# -- Redis settings for auth token caches. Empty DSN falls back to `redisDsn`.
-# Use a prefix only when sharing one Redis instance with other data.
+# -- @deprecated Use `redis.token` instead (will be removed in 0.17.0).
 tokenRedis:
-  # -- Redis DSN for auth token caches.
   dsn: ""
-  # -- Key prefix for auth token cache keys.
   prefix: ""
 
-# -- Redis settings for usage, autocomplete, and rate limiting data. Empty DSN falls back to `redisDsn`.
-# Use a prefix only when sharing one Redis instance with other data.
+# -- @deprecated Use `redis.usage` instead (will be removed in 0.17.0).
 usageRedis:
-  # -- Redis DSN for usage, autocomplete, and rate limiting data.
   dsn: ""
-  # -- Key prefix for usage keys.
   prefix: ""
 
 # ==============================================================================
@@ -1933,128 +2158,148 @@ trustedCaBundle:
 
 
 # ==============================================================================
-# OpenTelemetry Collector
+# Internal Telemetry & OpenTelemetry Collector
 # ==============================================================================
 
-# -- Additional OTEL resource attributes to stamp onto internal telemetry emitted by Logfire workloads.
-# These are merged on top of the chart defaults and can override them.
-# Example:
-#   deployment.environment.name: prod
-#   service.namespace: logfire
-otelResourceAttributes: {}
-# -- Fraction of new traces that the high-volume workloads keep, from 0 to 1. Spans of a kept
-# trace are all kept. Applies to `logfire-worker`, `logfire-alert-runner`, and the Fusionfire
-# ingest and bcache workloads.
-otelTraceSampleRatio: 0.05
+# -- Internal telemetry configuration for Logfire workloads and the bundled OpenTelemetry Collector.
+# Use `logfire-otel-collector` for per-workload Kubernetes overrides (replicas, resources, env, etc.).
+telemetry:
+  # -- Additional OTEL resource attributes to stamp onto internal telemetry emitted by Logfire workloads.
+  # These are merged on top of the chart defaults and can override them.
+  # Example:
+  #   deployment.environment.name: prod
+  #   service.namespace: logfire
+  resourceAttributes: {}
+  # -- Fraction of new traces that the high-volume workloads keep, from 0 to 1. Spans of a kept
+  # trace are all kept. Applies to `logfire-worker`, `logfire-alert-runner`, and the Fusionfire
+  # ingest and bcache workloads.
+  traceSampleRatio: 0.05
+  # -- OpenTelemetry Collector configuration.
+  # Keep defaults in sync with `logfire.telemetry.collectorDefaults` in `templates/_helpers-values.tpl`.
+  collector:
+    serviceAccount:
+      # -- Annotations for the collector's ServiceAccount, for example a Workload Identity binding.
+      annotations: {}
+    # -- Additional collector exporters. Chart-owned component names are reserved. The chart writes
+    # them into the collector ConfigMap as given, so reference credentials as `${env:VAR}` and set
+    # `VAR` in `logfire-otel-collector.env` with a `valueFrom`. See "External secrets and automatic
+    # reloads" in the README.
+    extraExporters: {}
+    # -- Additional collector processors. These only run in pipelines that reference them.
+    extraProcessors: {}
+    # -- Additional collector pipelines. The chart's existing telemetry pipelines stay unchanged.
+    extraPipelines: {}
+    # -- Disk-backed OTLP queues on a per-pod emptyDir. Survives container restarts,
+    # but not pod replacement, rollouts, or eviction. Disable to use memory queues.
+    # Storage exhaustion can still lose already-acknowledged records.
+    queueStorage:
+      enabled: true
+      sizeLimit: 4Gi
+      # -- Scheduling reservation for node-local storage, including logs.
+      # Explicit logfire-otel-collector.resources ephemeral-storage settings take precedence.
+      ephemeralStorageRequest: 512Mi
+      # -- Container limit for node-local storage, including queues, compaction, and logs.
+      ephemeralStorageLimit: 5Gi
+      # -- Force each database write to stable storage. Off by default, like upstream:
+      # process-restart recovery uses the live node filesystem; unclean host failure can lose
+      # unsynced writes or corrupt the database. Enabling this adds substantial disk I/O cost.
+      fsync: false
+      # -- Per-database limit. There are three signal databases. Keep the volume large enough
+      # for all three plus their temporary compaction copies (at least 6x this value).
+      # Byte queues require at least 4x payload capacity per database for page/index overhead;
+      # this headroom minimum is not a guarantee for arbitrary request shapes or disk failure.
+      maxSizeBytes: 536870912
+    debug:
+      # -- Emit per-request summaries to collector logs. Enable for troubleshooting; disabled
+      # by default to avoid logging every incoming telemetry request.
+      enabled: false
+    # -- Byte size of the OTLP/HTTP exporter sending queue. The sizing presets set this per
+    # profile; this value applies when no sizing preset is used.
+    sendingQueueBytes: 67108864
+    # -- Port for the collector's own Prometheus self-metrics. Must differ from `prometheus.port`
+    # (the application exporter), or the collector cannot bind both and fails to start.
+    selfMetricsPort: 8888
+    selfMetrics:
+      # -- Forward collector queue, delivery, and receiver metrics to the configured OTLP exporter
+      # every 60 seconds. Each pod scrapes only itself. Independent external monitoring is still
+      # needed to detect a collector or destination outage.
+      enabled: true
+    # -- exporter configuration for the otlp_http exporter
+    # Override these to send telemetry data to a different OTLP-compatible destination.
+    exporter:
+      endpoint: http://logfire-ff-ingest:8012
+      tls:
+        insecure: true
+      # -- Exporter headers. The chart moves each string value to the Secret
+      # `logfire-otel-collector-exporter-headers`, and the config reads it from an environment
+      # variable. These stay in the collector ConfigMap as written: a list of headers, values that
+      # are not strings, values that contain `$`, and integers too large for int64. Quote numeric
+      # credentials. To keep a value out of the chart values, give the header a Kubernetes
+      # `valueFrom`, for example
+      # `Authorization: {valueFrom: {secretKeyRef: {name: my-secret, key: authorization}}}`.
+      headers: {}
+      # -- Exporter queue overrides. Batching here keeps queue rejection synchronous with OTLP
+      # ingestion, so senders can retry refused data. Queue limits measure serialized bytes.
+      # The queue capacity still comes from the sizing preset or sendingQueueBytes unless
+      # queue_size is explicitly overridden here. Each signal has its own queue and consumers.
+      sending_queue:
+        batch:
+          sizer: bytes
+          min_size: 1048576
+          max_size: 4194304
+          flush_timeout: 1s
+    image:
+      repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
+      tag: "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"
+      pullPolicy: IfNotPresent
+    prometheus:
+      enabled: false
+      port: 9090
+      endpoint: "0.0.0.0"
+      send_timestamp: true
+      metric_expiration: 180m
+      enable_open_metrics: true
+      add_metric_suffixes: false
+      # -- Override the Prometheus exporter `translation_strategy`. When empty it is derived from
+      # `add_metric_suffixes`: `UnderscoreEscapingWithoutSuffixes` when false, and
+      # `UnderscoreEscapingWithSuffixes` when true. The exporter no longer emits `add_metric_suffixes`
+      # (deprecated and ignored by recent collectors); this value drives `translation_strategy`.
+      translation_strategy: ""
+      # -- Convert delta metrics to cumulative for Prometheus with the alpha `delta_to_cumulative` processor.
+      # Runs only when `telemetry.collector.prometheus.enabled` is true.
+      # The OTLP pipeline keeps delta metrics unchanged.
+      # Each stream must reach the same collector replica.
+      # Cumulative state resets when that replica is replaced.
+      # Set false to pass metrics through unchanged.
+      delta_to_cumulative: true
+      # -- Retention of inactive delta-to-cumulative streams. Independent of metric_expiration.
+      max_stale: 5m
+      # -- Cap on the delta-to-cumulative stream map. The in-pipeline `memory_limiter` bounds ingress
+      # but cannot evict this processor's state, so an unbounded cap lets high-cardinality attributes
+      # grow until the collector refuses telemetry. Streams past the cap are dropped, so raise this
+      # for high-cardinality scrapes.
+      max_streams: 10000
+      # -- OpenTelemetry resource attributes exposed as Prometheus metric labels. Review this
+      # deprecated option when upgrading the collector to use resource_constant_labels instead.
+      resource_to_telemetry_conversion:
+        enabled: true
 
-# -- otel-collector configuration
+# -- @deprecated Use `telemetry.resourceAttributes` instead (will be removed in 0.17.0).
+otelResourceAttributes: {}
+
+# -- @deprecated Use `telemetry.traceSampleRatio` instead (will be removed in 0.17.0).
+# @default -- nil (falls back to `telemetry.traceSampleRatio`)
+otelTraceSampleRatio:
+
+# -- @deprecated Use `telemetry.collector` instead (will be removed in 0.17.0).
+# `image` stays populated with the default collector image in 0.16.x for downstream templates
+# (such as extraObjects) that read `.Values.otel_collector.image`.
+# Keep `image` in sync with `telemetry.collector.image` and `logfire.telemetry.collectorDefaults`.
 otel_collector:
-  serviceAccount:
-    # -- Annotations for the collector's ServiceAccount, for example a Workload Identity binding.
-    annotations: {}
-  # -- Additional collector exporters. Chart-owned component names are reserved. The chart writes
-  # them into the collector ConfigMap as given, so reference credentials as `${env:VAR}` and set
-  # `VAR` in `logfire-otel-collector.env` with a `valueFrom`. See "External secrets and automatic
-  # reloads" in the README.
-  extraExporters: {}
-  # -- Additional collector processors. These only run in pipelines that reference them.
-  extraProcessors: {}
-  # -- Additional collector pipelines. The chart's existing telemetry pipelines stay unchanged.
-  extraPipelines: {}
-  # -- Disk-backed OTLP queues on a per-pod emptyDir. Survives container restarts,
-  # but not pod replacement, rollouts, or eviction. Disable to use memory queues.
-  # Storage exhaustion can still lose already-acknowledged records.
-  queueStorage:
-    enabled: true
-    sizeLimit: 4Gi
-    # -- Scheduling reservation for node-local storage, including logs.
-    # Explicit logfire-otel-collector.resources ephemeral-storage settings take precedence.
-    ephemeralStorageRequest: 512Mi
-    # -- Container limit for node-local storage, including queues, compaction, and logs.
-    ephemeralStorageLimit: 5Gi
-    # -- Force each database write to stable storage. Off by default, like upstream:
-    # process-restart recovery uses the live node filesystem; unclean host failure can lose
-    # unsynced writes or corrupt the database. Enabling this adds substantial disk I/O cost.
-    fsync: false
-    # -- Per-database limit. There are three signal databases. Keep the volume large enough
-    # for all three plus their temporary compaction copies (at least 6x this value).
-    # Byte queues require at least 4x payload capacity per database for page/index overhead;
-    # this headroom minimum is not a guarantee for arbitrary request shapes or disk failure.
-    maxSizeBytes: 536870912
-  debug:
-    # -- Emit per-request summaries to collector logs. Enable for troubleshooting; disabled
-    # by default to avoid logging every incoming telemetry request.
-    enabled: false
-  # -- Byte size of the OTLP/HTTP exporter sending queue. The sizing presets set this per
-  # profile; this value applies when no sizing preset is used.
-  sendingQueueBytes: 67108864
-  # -- Port for the collector's own Prometheus self-metrics. Must differ from `prometheus.port`
-  # (the application exporter), or the collector cannot bind both and fails to start.
-  selfMetricsPort: 8888
-  selfMetrics:
-    # -- Forward collector queue, delivery, and receiver metrics to the configured OTLP exporter
-    # every 60 seconds. Each pod scrapes only itself. Independent external monitoring is still
-    # needed to detect a collector or destination outage.
-    enabled: true
-  # -- exporter configuration for the otlp_http exporter
-  # Override these to send telemetry data to a different OTLP-compatible destination.
-  exporter:
-    endpoint: http://logfire-ff-ingest:8012
-    tls:
-      insecure: true
-    # -- Exporter headers. The chart moves each string value to the Secret
-    # `logfire-otel-collector-exporter-headers`, and the config reads it from an environment
-    # variable. These stay in the collector ConfigMap as written: a list of headers, values that
-    # are not strings, values that contain `$`, and integers too large for int64. Quote numeric
-    # credentials. To keep a value out of the chart values, give the header a Kubernetes
-    # `valueFrom`, for example
-    # `Authorization: {valueFrom: {secretKeyRef: {name: my-secret, key: authorization}}}`.
-    headers: {}
-    # -- Exporter queue overrides. Batching here keeps queue rejection synchronous with OTLP
-    # ingestion, so senders can retry refused data. Queue limits measure serialized bytes.
-    # The queue capacity still comes from the sizing preset or sendingQueueBytes unless
-    # queue_size is explicitly overridden here. Each signal has its own queue and consumers.
-    sending_queue:
-      batch:
-        sizer: bytes
-        min_size: 1048576
-        max_size: 4194304
-        flush_timeout: 1s
   image:
     repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
     tag: "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"
     pullPolicy: IfNotPresent
-  prometheus:
-    enabled: false
-    port: 9090
-    endpoint: "0.0.0.0"
-    send_timestamp: true
-    metric_expiration: 180m
-    enable_open_metrics: true
-    add_metric_suffixes: false
-    # -- Override the Prometheus exporter `translation_strategy`. When empty it is derived from
-    # `add_metric_suffixes`: `UnderscoreEscapingWithoutSuffixes` when false, and
-    # `UnderscoreEscapingWithSuffixes` when true. The exporter no longer emits `add_metric_suffixes`
-    # (deprecated and ignored by recent collectors); this value drives `translation_strategy`.
-    translation_strategy: ""
-    # -- Convert delta metrics to cumulative for Prometheus with the alpha `delta_to_cumulative` processor.
-    # Runs only when `otel_collector.prometheus.enabled` is true.
-    # The OTLP pipeline keeps delta metrics unchanged.
-    # Each stream must reach the same collector replica.
-    # Cumulative state resets when that replica is replaced.
-    # Set false to pass metrics through unchanged.
-    delta_to_cumulative: true
-    # -- Retention of inactive delta-to-cumulative streams. Independent of metric_expiration.
-    max_stale: 5m
-    # -- Cap on the delta-to-cumulative stream map. The in-pipeline `memory_limiter` bounds ingress
-    # but cannot evict this processor's state, so an unbounded cap lets high-cardinality attributes
-    # grow until the collector refuses telemetry. Streams past the cap are dropped, so raise this
-    # for high-cardinality scrapes.
-    max_streams: 10000
-    # -- OpenTelemetry resource attributes exposed as Prometheus metric labels. Review this
-    # deprecated option when upgrading the collector to use resource_constant_labels instead.
-    resource_to_telemetry_conversion:
-      enabled: true
 
 
 # ==============================================================================
@@ -2073,6 +2318,7 @@ otel_collector:
 #    not set valueFrom)
 #  - logfire-slack-client-secret and logfire-slack-signing-secret (only when
 #    integrations.slack.clientId is set, for each one that does not set valueFrom)
+#  - logfire-fleet-transport-token (only when fleet.enabled is true; at least 32 characters)
 existingSecret:
   # -- Use an existing Secret (recommended for Argo CD users).
   enabled: false
@@ -2083,41 +2329,20 @@ existingSecret:
   #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- Existing Secret for the AI Gateway with the following keys:
-#  - key (gateway encryption key)
-#  - internalSecret (gateway internal secret)
+# -- @deprecated Use `aiGateway.existingSecret` instead (will be removed in 0.17.0).
 existingGatewaySecret:
-  # -- Use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- Existing Secret with the following keys:
-#  - logfire-admin-password
-#  - logfire-admin-totp-secret
-#  - logfire-admin-totp-recovery-codes (string containing a JSON list)
+# -- @deprecated Use `admin.existingSecret` instead (will be removed in 0.17.0).
 adminSecret:
-  # -- Use an existing Secret (recommended for Argo CD users).
   enabled: false
-  # -- Name of the Kubernetes Secret resource.
   name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
   annotations: {}
 
-# -- API keys that the backend creates in the `logfire-meta` organization at startup, for
-# automation that runs before anyone signs in. Each key reads its token from a Secret in the
-# release namespace. See [Admin API keys](#admin-api-keys) for scopes, token rules, and rotation.
+# -- @deprecated Use `admin.apiKeys` instead (will be removed in 0.17.0).
 adminApiKeys: []
-#  - name: automation
-#    scopes: ["instance:admin", "instance:scim"]
-#    secretName: logfire-automation
-#    secretKey: token
 
 
 # ==============================================================================
@@ -2142,6 +2367,9 @@ cert-manager:
 
 # -- MailDev configuration (only used when `dev.deployMaildev` is true)
 maildev:
+  # -- Hostname for the MailDev Ingress or HTTPRoute (overrides legacy
+  # `ingress.maildevHostname` / `gateway.maildevHostname`).
+  hostname: ""
   image:
     repository: maildev/maildev
     tag: "3.0.0"
@@ -2169,7 +2397,7 @@ devPostgres:
     tag: "17"
     pullPolicy: IfNotPresent
   auth:
-    # -- Password for the `postgres` superuser. Update `postgresDsn` and `postgresFFDsn` when you change it.
+    # -- Password for the `postgres` superuser. Update `postgres.dsn` and `postgres.ffDsn` when you change it.
     # An existing volume keeps the old database password.
     postgresPassword: "postgres"
   initdb:
@@ -2329,6 +2557,7 @@ sizingPresets:
         requests:
           cpu: "500m"
           memory: "1Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 32
@@ -2371,6 +2600,29 @@ sizingPresets:
       autoscaling:
         minReplicas: 1
         maxReplicas: 3
+        hpa:
+          enabled: true
+          cpuAverage: 60
+      pdb:
+        maxUnavailable: 1
+    # Fleet (only when fleet.enabled). Each logfire-opamp pod holds its agents' WebSockets, and a
+    # scale-down closes them, so it runs a fixed count rather than an autoscaler.
+    logfire-opamp:
+      replicas: 1
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+      pdb:
+        maxUnavailable: 1
+    logfire-fleet-control:
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "512Mi"
+      autoscaling:
+        minReplicas: 1
+        maxReplicas: 2
         hpa:
           enabled: true
           cpuAverage: 60
@@ -2660,6 +2912,7 @@ sizingPresets:
         requests:
           cpu: "500m"
           memory: "1Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 32
@@ -2723,6 +2976,31 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
+    # Fleet (only when fleet.enabled). Each logfire-opamp pod holds its agents' WebSockets, and a
+    # scale-down closes them, so it runs a fixed count rather than an autoscaler.
+    logfire-opamp:
+      replicas: 2
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+      pdb:
+        maxUnavailable: 1
+      spreadAcrossZones: true
+    logfire-fleet-control:
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "512Mi"
+      autoscaling:
+        minReplicas: 2
+        maxReplicas: 4
+        hpa:
+          enabled: true
+          cpuAverage: 60
+      pdb:
+        maxUnavailable: 1
+      spreadAcrossZones: true
     logfire-ff-query-api:
       spreadAcrossZones: true
       resources:
@@ -3035,6 +3313,7 @@ sizingPresets:
         requests:
           cpu: "2"
           memory: "4Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 32
@@ -3164,6 +3443,55 @@ sizingPresets:
           labelSelector:
             matchLabels:
               app.kubernetes.io/component: logfire-remote-mcp
+    # Fleet (only when fleet.enabled). Each logfire-opamp pod holds its agents' WebSockets, and a
+    # scale-down closes them, so it runs a fixed count rather than an autoscaler.
+    logfire-opamp:
+      replicas: 2
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+      pdb:
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-opamp
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-opamp
+    logfire-fleet-control:
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "512Mi"
+      autoscaling:
+        minReplicas: 2
+        maxReplicas: 6
+        hpa:
+          enabled: true
+          cpuAverage: 60
+      pdb:
+        maxUnavailable: 1
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-fleet-control
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: logfire-fleet-control
     logfire-ff-query-api:
       resources:
         requests:
@@ -3423,6 +3751,7 @@ sizingPresets:
         requests:
           cpu: "4"
           memory: "4Gi"
+          ephemeral-storage: "4Gi"
       autoscaling:
         maxReplicas: 32
     logfire-ff-query-api:

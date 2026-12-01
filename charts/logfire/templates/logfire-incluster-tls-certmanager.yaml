@@ -23,11 +23,18 @@
   (dict "serviceName" "logfire-ff-query-api")
   (dict "serviceName" "logfire-ff-query-worker")
 -}}
-{{- if dig "enabled" true (index .Values "logfire-remote-mcp" | default dict) }}
+{{- if (include "logfire.sourceMaps.enabled" .) }}
+{{- $certServices = append $certServices (dict "serviceName" "logfire-source-maps") }}
+{{- end -}}
+{{- if (include "logfire.mcp.enabled" .) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-remote-mcp") }}
 {{- end -}}
-{{- if (index .Values "logfire-ai-gateway" "enabled") }}
+{{- if (include "logfire.aiGateway.enabled" .) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-ai-gateway") }}
+{{- end -}}
+{{- if (include "logfire.fleet.enabled" . | eq "true") }}
+{{- $certServices = append $certServices (dict "serviceName" "logfire-opamp") }}
+{{- $certServices = append $certServices (dict "serviceName" "logfire-fleet-control") }}
 {{- end -}}
 
 {{- if (.Values.agentSandboxes | default dict).enabled }}

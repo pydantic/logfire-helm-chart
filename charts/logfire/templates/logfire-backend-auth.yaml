@@ -48,8 +48,8 @@ spec:
         {{- if (.Values.agentSandboxes | default dict).enabled }}
         checksum/monty-stores: {{ include "logfire.agentSandboxes.storesChecksum" . }}
         {{- end }}
-        {{- if or (not .Values.postgresSecret.enabled) (empty .Values.postgresSecret.annotations) }}
-        {{- include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
         {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
@@ -71,8 +71,7 @@ spec:
           command: ["python", "-m", "logfire_auth.main"]
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
-          lifecycle:
-            {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 12 }}
+          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           ports:
             - containerPort: {{ $servicePort }}
               protocol: TCP
@@ -141,11 +140,16 @@ spec:
               value: {{ include "logfire.emailsEnabled" . | quote }}
             - name: FRONTEND_HOST
               value: {{ include "logfire.url" . | quote }}
+            {{- if (include "logfire.fleet.enabled" . | eq "true") }}
+            # Resolves the credentials agents connect to logfire-opamp with.
+            - name: FLEET_MANAGEMENT_ENABLED
+              value: "true"
+            {{- end }}
             {{- with (include "logfire.intakeOauthResourceUrl" . | trim) }}
             - name: INTAKE_OAUTH_RESOURCE_URL
               value: {{ . | quote }}
             {{- end }}
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if (include "logfire.aiGateway.enabled" .) }}
             - name: GATEWAY_OAUTH_RESOURCE_URL
               value: {{ include "logfire.gatewayOauthResourceUrl" . | trim | quote }}
             {{- end }}

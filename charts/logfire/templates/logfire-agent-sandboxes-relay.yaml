@@ -127,9 +127,9 @@ spec:
             {{- else }}
             - name: MONTY_BROKER_BIND
               value: 0.0.0.0:8081
-            - name: MONTY_BROKER_SHUTDOWN_SECONDS
+            - name: SHUTDOWN_GRACE_SECONDS
               value: "125"
-            - name: MONTY_BROKER_DRAIN_SECONDS
+            - name: SHUTDOWN_LAME_DUCK_SECONDS
               value: "90"
             - name: MONTY_BROKER_RESOLVER_URL
               value: {{ include "logfire.agentSandboxes.controlUrl" (dict "root" $root "service" "monty-controller" "port" 8080 "path" "/resolve") | quote }}

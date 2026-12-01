@@ -17,7 +17,7 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/component: logfire-backend}
       ports: [{protocol: TCP, port: 8000}]
-    {{- if dig "enabled" true (index .Values "logfire-remote-mcp" | default dict) }}
+    {{- if include "logfire.mcp.enabled" . }}
     - from:
         - podSelector:
             matchLabels: {app.kubernetes.io/component: logfire-remote-mcp}
@@ -67,7 +67,7 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/component: logfire-backend}
       ports: [{protocol: TCP, port: {{ include "logfire.port" (dict "root" . "port" 8080) }}}]
-    {{- if dig "enabled" true (index .Values "logfire-remote-mcp" | default dict) }}
+    {{- if include "logfire.mcp.enabled" . }}
     - from:
         - podSelector:
             matchLabels: {app.kubernetes.io/component: logfire-remote-mcp}

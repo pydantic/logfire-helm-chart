@@ -1283,3 +1283,154 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "integrations.slack.clientSecret and integrations.slack.signingSecret are required"
+
+  - it: rejects a Fleet OpAMP URL off the /v1/opamp path
+    set:
+      fleet:
+        enabled: true
+        opampUrl: wss://agents.example.com/opamp
+    asserts:
+      - failedTemplate:
+          errorPattern: "fleet.opampUrl must be a ws:// or wss:// URL whose path is /v1/opamp"
+
+  - it: rejects public.aliases without public.hostname
+    set: {public: {aliases: [alt.example.com]}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.aliases requires public.hostname"}
+
+  - it: rejects a wildcard in public.hostname
+    set: {public: {hostname: "*.example.com"}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.hostname .* is not a valid canonical hostname"}
+
+  - it: rejects a port in public.hostname when Ingress or Gateway is enabled
+    set: {public: {hostname: "app.example.com:8443"}, ingress: {enabled: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.hostname .* is not a valid canonical hostname"}
+
+  - it: accepts a port in public.hostname when neither Ingress nor Gateway is enabled
+    set: {public: {hostname: "localhost:8080"}, ingress: {enabled: false}, gateway: {enabled: false}}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: rejects setting both public.hostname and legacy gateway.hostnames
+    set:
+      public: {hostname: app.example.com}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: false, name: shared, hostnames: [other.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "Set hostnames under public.hostname/public.aliases or gateway.hostnames, not both"}
+
+  - it: rejects setting both public.hostname and non-default legacy ingress.hostnames
+    set:
+      public: {hostname: app.example.com}
+      ingress: {enabled: true, hostnames: [other.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "Set hostnames under public.hostname/public.aliases or ingress.hostnames, not both"}
+
+  - it: rejects a public.aliases entry that repeats public.hostname
+    set: {public: {hostname: app.example.com, aliases: [app.example.com]}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.aliases\\[0\\] .* repeats public.hostname"}
+
+  - it: rejects contradictory public.tls=false with ingress.tls=true
+    set: {public: {hostname: app.example.com, tls: false}, ingress: {enabled: true, tls: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.tls is false, so ingress.tls cannot be true"}
+
+  - it: rejects a gateway.sectionName that is not a listener of the Gateway that the chart creates
+    set:
+      public: {hostname: app.example.com, tls: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: other}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.sectionName .* is not a listener of the Gateway that the chart creates"}
+
+  # A Gateway is invalid when two listeners have one hostname, and the Gateway API CRD limits an HTTPRoute to
+  # 16 hostnames.
+  - it: rejects a legacy UI hostname that repeats an earlier one on a Gateway that the chart creates
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: [app.example.com, app.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.hostnames\\[1\\] .* repeats an earlier entry"}
+
+  - it: rejects more than 16 UI hostnames on a Gateway
+    set:
+      public: {hostname: a1.example.com, aliases: [a2.example.com, a3.example.com, a4.example.com, a5.example.com, a6.example.com, a7.example.com, a8.example.com, a9.example.com, a10.example.com, a11.example.com, a12.example.com, a13.example.com, a14.example.com, a15.example.com, a16.example.com, a17.example.com]}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: false, name: shared}
+    asserts:
+      - failedTemplate: {errorPattern: "lists 17 hostnames, but an HTTPRoute lists at most 16"}
+
+  - it: rejects a public.intake entry that is not a lowercase hostname
+    set: {public: {intake: ["ingest.example.com:4318"]}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.intake\\[0\\] .* is not a valid hostname"}
+
+  - it: rejects a public.intake entry that is not a string
+    set: {public: {intake: [123]}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.intake\\[0\\] must be a string"}
+
+  - it: rejects more than 16 intake hostnames on a Gateway
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: false, name: shared}
+      public: {intake: [i1.example.com, i2.example.com, i3.example.com, i4.example.com, i5.example.com, i6.example.com, i7.example.com, i8.example.com, i9.example.com, i10.example.com, i11.example.com, i12.example.com, i13.example.com, i14.example.com, i15.example.com, i16.example.com, i17.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "public.intake lists 17 hostnames, but an HTTPRoute lists at most 16"}
+
+  # The UI route and the ingest-only route attach to the listeners of their own hostnames.
+  - it: rejects a gateway.sectionName that names one listener when public.intake is set
+    set:
+      public: {hostname: app.example.com, aliases: [www.example.com], intake: [ingest.example.com], tls: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https-1}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.sectionName .* names one listener, but with public.intake"}
+
+  - it: rejects an intake hostname that is also a UI hostname
+    set:
+      public: {hostname: app.example.com, aliases: [ingest.example.com], intake: [ingest.example.com]}
+    asserts:
+      - failedTemplate: {errorPattern: "is also a UI hostname"}
+
+  - it: rejects a maildev hostname that is also an intake hostname
+    set:
+      dev: {deployMaildev: true}
+      maildev: {hostname: ingest.example.com}
+      public: {hostname: app.example.com, intake: [ingest.example.com]}
+      ingress: {enabled: true}
+    asserts:
+      - failedTemplate: {errorPattern: "MailDev hostname .* is also a UI or ingest-only hostname"}
+
+  - it: rejects conflicting maildev.hostname and legacy ingress.maildevHostname
+    set:
+      dev: {deployMaildev: true}
+      maildev: {hostname: mail1.example.com}
+      ingress: {enabled: true, maildevHostname: mail2.example.com}
+    asserts:
+      - failedTemplate: {errorPattern: "Set the MailDev hostname under maildev.hostname or ingress.maildevHostname, not both"}
+
+  # Two Gateway listeners with one hostname make the Gateway invalid.
+  - it: rejects an intake hostname that repeats an earlier entry
+    set: {public: {intake: [ingest.example.com, other.example.com, ingest.example.com]}}
+    asserts:
+      - failedTemplate: {errorPattern: "public.intake\\[2\\] .* repeats an earlier entry"}
+
+  # A wildcard never matches the host of a request, so every UI request would get 421.
+  - it: rejects public.strictHost with a wildcard UI hostname
+    set:
+      public: {hostname: app.example.com, aliases: ["*.example.com"], strictHost: true}
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio}
+    asserts:
+      - failedTemplate: {errorPattern: "public.strictHost needs literal hostnames, but \"\\*.example.com\" is a wildcard"}
+
+  - it: accepts a wildcard UI hostname while public.strictHost is off
+    set:
+      ingress: {enabled: false}
+      gateway: {enabled: true, create: true, gatewayClassName: istio, hostnames: ["*.example.com"]}
+    asserts:
+      - notFailedTemplate: {}

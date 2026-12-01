@@ -1,13 +1,15 @@
 {{- define "logfire.redisPrefixFor" -}}
-{{- get (get .root.Values .valuesKey | default dict) "prefix" | default "" -}}
+{{- $role := eq .valuesKey "tokenRedis" | ternary "token" "usage" -}}
+{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
+{{- get $cfg "prefix" | default "" -}}
 {{- end -}}
 
 {{/*
-The user's Secret when `redisSecret.enabled` is true, otherwise the Secret the
-chart creates from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
+The user's Secret when `redis.existingSecret.enabled` (or legacy `redisSecret.enabled`) is true,
+otherwise the Secret the chart creates from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
 */}}
 {{- define "logfire.redisSecretName" -}}
-{{- $redisSecret := .Values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" . | fromJson -}}
 {{- if get $redisSecret "enabled" -}}
 {{- get $redisSecret "name" -}}
 {{- else -}}
@@ -16,16 +18,17 @@ chart creates from `redisDsn`, `tokenRedis.dsn` and `usageRedis.dsn`.
 {{- end -}}
 
 {{/*
-The live-tail role shares `redisDsn` with the shared role, as it does everywhere
+The live-tail role shares `redis.dsn` with the shared role, as it does everywhere
 else in the values.
 */}}
 {{- define "logfire.redisDsnValue" -}}
-{{- $values := .root.Values -}}
-{{- $valuesKey := get (dict "tokenDsn" "tokenRedis" "usageDsn" "usageRedis") .key -}}
-{{- if $valuesKey -}}
-{{- get (get $values $valuesKey | default dict) "dsn" | default $values.redisDsn -}}
+{{- $baseDsn := include "logfire.redis.dsn" .root -}}
+{{- $role := get (dict "tokenDsn" "token" "usageDsn" "usage") .key -}}
+{{- if $role -}}
+{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
+{{- get $cfg "dsn" | default $baseDsn -}}
 {{- else -}}
-{{- $values.redisDsn -}}
+{{- $baseDsn -}}
 {{- end -}}
 {{- end -}}
 
@@ -302,19 +305,80 @@ resources:
 {{- end -}}
 
 {{/*
-Prefers gateway.hostnames over ingress.hostnames. Wrapped as {"hosts": [...]} because fromJson
-cannot return a top-level array.
+UI/API hostnames as {"hosts": [...]} (wrapped because fromJson cannot return a top-level array).
+Uses `public.hostname` + `public.aliases` when `public.hostname` is set, otherwise falls back to
+legacy `gateway.hostnames` then `ingress.hostnames`.
 */}}
 {{- define "logfire.effective_hostnames" -}}
-{{- dict "hosts" (.Values.gateway.hostnames | default .Values.ingress.hostnames | default list)
-    | toJson -}}
+{{- $public := .Values.public | default dict -}}
+{{- if $public.hostname -}}
+  {{- dict "hosts" (concat (list $public.hostname) ($public.aliases | default list)) | toJson -}}
+{{- else -}}
+  {{- dict "hosts" (.Values.gateway.hostnames | default .Values.ingress.hostnames | default list) | toJson -}}
+{{- end -}}
 {{- end -}}
 
+{{/*
+UI hostnames rendered on the Ingress resource, as {"hosts": [...]}.
+When `public.hostname` is set, the Ingress uses `public.hostname` + `public.aliases`.
+Otherwise falls back to legacy `ingress.hostnames`.
+*/}}
+{{- define "logfire.ingress_hostnames" -}}
+{{- $public := .Values.public | default dict -}}
+{{- if $public.hostname -}}
+  {{- include "logfire.effective_hostnames" . -}}
+{{- else -}}
+  {{- dict "hosts" (.Values.ingress.hostnames | default list) | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Public URL scheme (`true` = https, `false` = http).
+Precedence: `public.tls` > legacy `gateway.tls` > legacy `ingress.tls` > `false`.
+*/}}
 {{- define "logfire.effective_tls" -}}
+{{- $public := .Values.public | default dict -}}
+{{- if not (kindIs "invalid" $public.tls) -}}
+  {{- $public.tls -}}
+{{- else if not (kindIs "invalid" .Values.gateway.tls) -}}
+  {{- .Values.gateway.tls -}}
+{{- else if not (kindIs "invalid" .Values.ingress.tls) -}}
+  {{- .Values.ingress.tls -}}
+{{- else -}}
+  {{- false -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Whether the Ingress resource itself renders `spec.tls`.
+Explicit `ingress.tls` wins (e.g. `public.tls: true` with `ingress.tls: false` for upstream TLS
+termination); otherwise inherits `public.tls` (default `false`).
+*/}}
+{{- define "logfire.ingress_tls" -}}
+{{- $public := .Values.public | default dict -}}
+{{- if not (kindIs "invalid" .Values.ingress.tls) -}}
+  {{- .Values.ingress.tls -}}
+{{- else if not (kindIs "invalid" $public.tls) -}}
+  {{- $public.tls -}}
+{{- else -}}
+  {{- false -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Whether the chart-created Gateway uses HTTPS listeners.
+Explicit `gateway.tls` wins; otherwise inherits `public.tls`, then legacy `ingress.tls` (default `false`).
+*/}}
+{{- define "logfire.gateway_tls" -}}
+{{- $public := .Values.public | default dict -}}
 {{- if not (kindIs "invalid" .Values.gateway.tls) -}}
   {{- .Values.gateway.tls -}}
+{{- else if not (kindIs "invalid" $public.tls) -}}
+  {{- $public.tls -}}
+{{- else if not (kindIs "invalid" .Values.ingress.tls) -}}
+  {{- .Values.ingress.tls -}}
 {{- else -}}
-  {{- .Values.ingress.tls | default false -}}
+  {{- false -}}
 {{- end -}}
 {{- end -}}
 
@@ -334,16 +398,148 @@ cannot return a top-level array.
 {{- end -}}
 {{- end -}}
 
+{{/*
+MailDev hostname: prefers `maildev.hostname`, falling back to legacy `gateway.maildevHostname`
+or `ingress.maildevHostname` for the enabled exposure resource.
+*/}}
+{{- define "logfire.maildev_hostname" -}}
+{{- $maildev := .Values.maildev | default dict -}}
+{{- if $maildev.hostname -}}
+  {{- $maildev.hostname -}}
+{{- else if .Values.gateway.enabled -}}
+  {{- .Values.gateway.maildevHostname | default "" -}}
+{{- else if .Values.ingress.enabled -}}
+  {{- .Values.ingress.maildevHostname | default "" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The hostnames of the listeners that the Gateway created by the chart has, as {"hosts": [...]}: the UI hostnames,
+the ingest-only hostnames, then the maildev hostname with `dev.deployMaildev`, unless another hostname is the
+same, because two listeners with one port and hostname conflict. The listener of the hostname at index `i` is named `<base>`, `<base>-<i>`.
+*/}}
+{{- define "logfire.gateway_listener_hostnames" -}}
+{{- $hosts := concat (include "logfire.effective_hostnames" . | fromJson).hosts (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{- $maildev := include "logfire.maildev_hostname" . | trim -}}
+{{- if and .Values.dev.deployMaildev $maildev (not (has $maildev $hosts)) -}}
+  {{- $hosts = append $hosts $maildev -}}
+{{- end -}}
+{{- dict "hosts" $hosts | toJson -}}
+{{- end -}}
+
+{{/*
+The parentRefs of an HTTPRoute, as YAML list items.
+- `gateway.create: false`: the listeners are the customer's, so `gateway.sectionName` is used as given.
+- `gateway.create: true` and no sectionName: one parentRef for the whole Gateway.
+- `gateway.create: true` and a sectionName: the chart creates one listener per hostname, `<base>`, `<base>-1`, ...,
+  where the base is `https` or `http`, or each `gateway.listeners[].name`. A sectionName that is a base gets a
+  parentRef to the listener of each hostname of the route. The name of one listener, such as `<base>-1`, is used
+  as given, unless `public.intake` is set, because the route of the ingest-only hostnames could not attach to
+  the listener of a UI hostname. Any other name fails.
+Input: dict "ctx" <root> "hosts" <the hostnames of the route>.
+*/}}
+{{- define "logfire.gateway_parent_refs" -}}
+{{- $gateway := .ctx.Values.gateway -}}
+{{- $sections := list ($gateway.sectionName | default "") -}}
+{{- if and $gateway.create $gateway.sectionName -}}
+  {{- $listenerHosts := (include "logfire.gateway_listener_hostnames" .ctx | fromJson).hosts -}}
+  {{- $bases := list -}}
+  {{- range $gateway.listeners -}}
+    {{- $bases = append $bases .name -}}
+  {{- end -}}
+  {{- $bases = $bases | default (list (ternary "https" "http" (include "logfire.gateway_tls" .ctx | eq "true"))) -}}
+  {{- $names := list -}}
+  {{- range $base := $bases -}}
+    {{- range $index := until (int (max 1 (len $listenerHosts))) -}}
+      {{- $names = append $names (ternary $base (printf "%s-%d" $base $index) (eq $index 0)) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if has $gateway.sectionName $bases -}}
+    {{- $sections = list -}}
+    {{- range $host := .hosts -}}
+      {{- $index := 0 -}}
+      {{- range $i, $listenerHost := $listenerHosts -}}
+        {{- if eq (toString $listenerHost) (toString $host) -}}{{- $index = $i -}}{{- end -}}
+      {{- end -}}
+      {{- $sections = append $sections (ternary $gateway.sectionName (printf "%s-%d" $gateway.sectionName $index) (eq $index 0)) -}}
+    {{- end -}}
+  {{- else if and (has $gateway.sectionName $names) (include "logfire.intake_hostnames" .ctx | fromJson).hosts -}}
+    {{- fail (printf "gateway.sectionName %q names one listener, but with public.intake the UI route and the ingest-only route attach to different listeners. Use one of: %s, or leave it empty." $gateway.sectionName (join ", " $bases)) -}}
+  {{- else if not (has $gateway.sectionName $names) -}}
+    {{- fail (printf "gateway.sectionName %q is not a listener of the Gateway that the chart creates. Use one of: %s, or leave it empty." $gateway.sectionName (join ", " $bases)) -}}
+  {{- end -}}
+{{- end -}}
+{{- range $sections }}
+- name: {{ $gateway.name | default "logfire-gateway" }}
+  {{- if and (not $gateway.create) $gateway.namespace }}
+  namespace: {{ $gateway.namespace }}
+  {{- end }}
+  {{- if . }}
+  sectionName: {{ . }}
+  {{- end }}
+{{- end }}
+{{- end -}}
+
+{{/* The paths that an ingest-only hostname serves: the ones that `logfire-service` sends to the ingest
+backend, the intake OAuth metadata, the SDK's token check and the health check. Space separated. */}}
+{{- define "logfire.intake_paths" -}}
+/v1/traces /v1/metrics /v1/logs /v1/firehose/logs /v1development/profiles /.well-known/oauth-protected-resource/v1 /v1/info /health
+{{- end -}}
+
+{{/* The ingest-only hostnames, as {"hosts": [...]}, empty when `public` or `public.intake` is null. */}}
+{{- define "logfire.intake_hostnames" -}}
+{{- dict "hosts" ((.Values.public | default dict).intake | default list) | toJson -}}
+{{- end -}}
+
+{{/* Every hostname that serves the UI, lowercase and deduplicated, as {"hosts": [...]}. */}}
+{{- define "logfire.frontend_hostnames" -}}
+{{- $hosts := list -}}
+{{- range (include "logfire.effective_hostnames" . | fromJson).hosts -}}
+  {{- $h := lower (toString .) -}}
+  {{- if not (has $h $hosts) -}}
+    {{- $hosts = append $hosts $h -}}
+  {{- end -}}
+{{- end -}}
+{{- if .Values.ingress.enabled -}}
+  {{- range (include "logfire.ingress_hostnames" . | fromJson).hosts -}}
+    {{- $h := lower (toString .) -}}
+    {{- if not (has $h $hosts) -}}
+      {{- $hosts = append $hosts $h -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- dict "hosts" $hosts | toJson -}}
+{{- end -}}
+
+{{/* Where SDKs and browsers send telemetry: the first ingest-only hostname, else the Logfire URL. */}}
+{{- define "logfire.intake_base_url" -}}
+{{- with (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{ include "logfire.effective_tls" $ | eq "true" | ternary "https" "http" }}://{{ first . }}
+{{- else -}}
+{{ include "logfire.url" . | trim }}
+{{- end -}}
+{{- end -}}
+
+{{/* A regex for HAProxy that matches any hostname in the list. Input: a list of hostnames. */}}
+{{- define "logfire.host_regex" -}}
+{{- $quoted := list -}}
+{{- range . -}}
+  {{- $quoted = append $quoted (regexQuoteMeta (lower (toString .))) -}}
+{{- end -}}
+({{ join "|" $quoted }})
+{{- end -}}
+
 {{/* Public OTLP intake resource URL (RFC 8707 audience). */}}
 {{- define "logfire.intakeOauthResourceUrl" -}}
-{{- .Values.intakeOauth.resourceUrl | default (printf "%s/v1" (include "logfire.url" . | trim)) -}}
+{{- .Values.intakeOauth.resourceUrl | default (printf "%s/v1" (include "logfire.intake_base_url" . | trim)) -}}
 {{- end -}}
 
 {{/* Public AI gateway resource URL (RFC 8707 audience). */}}
 {{- define "logfire.gatewayOauthResourceUrl" -}}
-{{- if .Values.aiGatewayOauth.resourceUrl -}}
-{{- .Values.aiGatewayOauth.resourceUrl -}}
-{{- else if (index .Values "logfire-ai-gateway" "enabled") -}}
+{{- $gwOauth := include "logfire.aiGateway.oauth" . | fromJson -}}
+{{- if get $gwOauth "resourceUrl" -}}
+{{- get $gwOauth "resourceUrl" -}}
+{{- else if (include "logfire.aiGateway.enabled" .) -}}
 {{- printf "%s/proxy" (include "logfire.url" . | trim) -}}
 {{- end -}}
 {{- end -}}
@@ -399,7 +595,10 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
 {{- $moved := dict -}}
 {{- $secret := dict -}}
 {{- $valueFrom := dict -}}
-{{- $exporter := (.Values.otel_collector | default dict).exporter | default dict -}}
+{{- $collectorRes := include "logfire.telemetry.collector" . | fromJson -}}
+{{- $collector := get $collectorRes "config" | default dict -}}
+{{- $collectorKey := get $collectorRes "key" -}}
+{{- $exporter := get $collector "exporter" | default dict -}}
 {{- $headers := dict -}}
 {{- if kindIs "map" $exporter }}{{ $headers = $exporter.headers }}{{ end -}}
 {{- if kindIs "map" $headers -}}
@@ -411,21 +610,21 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
     {{- $literal := and (kindIs "string" $value) $value (not (contains "$" $value)) (not (regexMatch "^[-+]?([0-9]{19,}|0[xX][0-9a-fA-F]{16,}|0[oO][0-7]{21,}|0[bB][01]{63,})$" (replace "_" "" $value))) -}}
     {{- $reference := and (kindIs "map" $value) (hasKey $value "valueFrom") -}}
     {{- if and $reference (or (ne (len $value) 1) (not (kindIs "map" $value.valueFrom)) (ne (len $value.valueFrom) 1)) -}}
-      {{- fail (printf "otel_collector.exporter.headers %q: set only valueFrom, with exactly one source such as secretKeyRef." $name) -}}
+      {{- fail (printf "%s.exporter.headers %q: set only valueFrom, with exactly one source such as secretKeyRef." $collectorKey $name) -}}
     {{- end -}}
     {{- if $reference -}}
       {{- $source := $value.valueFrom.secretKeyRef | default $value.valueFrom.configMapKeyRef -}}
       {{- if not (and (kindIs "map" $source) $source.name $source.key) -}}
-        {{- fail (printf "otel_collector.exporter.headers %q: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key." $name) -}}
+        {{- fail (printf "%s.exporter.headers %q: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key." $collectorKey $name) -}}
       {{- end -}}
     {{- end -}}
     {{- if or $literal $reference -}}
       {{- $env := printf "LOGFIRE_EXPORTER_HEADER_%s_%s" (regexReplaceAll "[^A-Z0-9]" (upper $name) "_" | trunc 64) (sha256sum $name | trunc 8) -}}
       {{- if has $env $userEnv -}}
-        {{- fail (printf "logfire-otel-collector.env sets %s, which the chart sets for otel_collector.exporter.headers %q. Remove it from logfire-otel-collector.env." $env $name) -}}
+        {{- fail (printf "logfire-otel-collector.env sets %s, which the chart sets for %s.exporter.headers %q. Remove it from logfire-otel-collector.env." $env $collectorKey $name) -}}
       {{- end -}}
       {{- if has $env (values $moved) -}}
-        {{- fail (printf "otel_collector.exporter.headers %q maps to the same environment variable as another header. Rename one of them." $name) -}}
+        {{- fail (printf "%s.exporter.headers %q maps to the same environment variable as another header. Rename one of them." $collectorKey $name) -}}
       {{- end -}}
       {{- $_ := set $moved $name $env -}}
       {{- if $literal }}{{ $_ := set $secret $env $value }}{{ else }}{{ $_ := set $valueFrom $env $value.valueFrom }}{{ end -}}
@@ -490,7 +689,7 @@ fall back to default.
 {{- with .codeWorkDir }}
   {{- $_ := set $attrs "logfire.code.work_dir" . -}}
 {{- end }}
-{{- $attrs = mergeOverwrite $attrs ((get .root.Values "otelResourceAttributes") | default dict) -}}
+{{- $attrs = mergeOverwrite $attrs (include "logfire.telemetry.resourceAttributes" .root | fromJson) -}}
 {{- include "logfire.renderOtelResourceAttributes" $attrs -}}
 {{- end -}}
 
@@ -792,8 +991,9 @@ Create dex config secret name
 {{- end -}}
 
 {{- define "logfire.postgresSecretName" -}}
-{{- if .Values.postgresSecret.enabled }}
-{{- .Values.postgresSecret.name }}
+{{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
+{{- if get $pgSecret "enabled" }}
+{{- get $pgSecret "name" }}
 {{- else }}
 {{- include "logfire.fullname" . }}-pg
 {{- end }}
@@ -809,16 +1009,16 @@ The Secret key that holds the session DSN of a database, given its runtime key:
 
 {{/*
 Renders "true" when the database of the runtime key `.key` has a session DSN.
-The chart cannot read an existing Secret, so with `postgresSecret` a flag declares the key.
+The chart cannot read an existing Secret, so with `postgres.existingSecret` (or legacy `postgresSecret`) a flag declares the key.
 */}}
 {{- define "logfire.postgresHasSessionDsn" -}}
 {{- $ctx := .ctx -}}
 {{- $key := .key -}}
-{{- $secret := $ctx.Values.postgresSecret | default dict -}}
+{{- $secret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
 {{- if get $secret "enabled" -}}
 {{- if get $secret (eq $key "postgresFFDsn" | ternary "ffSessionDsn"
     "sessionDsn") -}}true{{- end -}}
-{{- else if get $ctx.Values (include "logfire.postgresSessionDsnKey" $key) -}}true
+{{- else if include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" (include "logfire.postgresSessionDsnKey" $key)) -}}true
 {{- end -}}
 {{- end -}}
 
@@ -1000,8 +1200,10 @@ platform falls back to its own local directory otherwise.
 {{- end -}}
 
 {{- define "isPrometheusExporterEnabled" -}}
-{{- with (.Values.otel_collector | default dict).prometheus -}}
-  {{- dig "enabled" false . | eq true -}}
+{{- $collector := (include "logfire.telemetry.collector" . | fromJson).config | default dict -}}
+{{- $prom := index $collector "prometheus" -}}
+{{- if kindIs "map" $prom -}}
+  {{- dig "enabled" false $prom | eq true -}}
 {{- else -}}
   false
 {{- end -}}
@@ -1105,16 +1307,22 @@ per-workload annotations have final precedence.
 */}}
 {{- define "logfire.workloadAnnotations" -}}
 {{- $values := .Values -}}
+{{- $ctx := dict "Values" $values -}}
 {{- $merged := dict -}}
-{{- $valuesKeys := dict
-    "postgres" "postgresSecret"
-    "existing" "existingSecret"
-    "gateway" "existingGatewaySecret"
-    "admin" "adminSecret"
-    "redis" "redisSecret" -}}
 {{- range .secretSources | default list }}
-  {{- $secret := get $values (get $valuesKeys .) | default dict -}}
-  {{- $gatewayOff := and (eq . "gateway") (not (index $values "logfire-ai-gateway" "enabled")) -}}
+  {{- $secret := dict -}}
+  {{- if eq . "postgres" -}}
+    {{- $secret = include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "redis" -}}
+    {{- $secret = include "logfire.redis.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "existing" -}}
+    {{- $secret = get $values "existingSecret" | default dict -}}
+  {{- else if eq . "gateway" -}}
+    {{- $secret = include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
+  {{- else if eq . "admin" -}}
+    {{- $secret = include "logfire.admin.existingSecret" $ctx | fromJson -}}
+  {{- end -}}
+  {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGateway.enabled" $ctx)) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}
     {{- $merged = mergeOverwrite $merged (get $secret "annotations") -}}
   {{- end -}}
@@ -1171,16 +1379,19 @@ default-checksum
 {{- $key := .key | default "postgresDsn" -}}
 {{- $annotationKey := .annotationKey | default (eq $key "postgresFFDsn"
     | ternary "checksum/logfire-postgres-ff-dsn" "checksum/logfire-postgres-dsn") -}}
-{{- if $ctx.Values.postgresSecret.enabled -}}
-{{- /* Without a name there is no Secret to checksum. Stay silent so logfire.validate.postgres
-       reports the missing postgresSecret.name. */ -}}
+{{- $pgSecret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+{{- if get $pgSecret "enabled" -}}
+{{- if empty (get $pgSecret "annotations") -}}
+{{- /* Without a name there is no Secret to checksum. Stay silent so validation
+       reports the missing secret name. */ -}}
 {{- with include "logfire.postgresSecretName" $ctx | trim -}}
 {{- include "logfire.secretChecksumAnnotation" (dict "ctx" $ctx "annotationKey" $annotationKey
     "name" . "key" $key) -}}
 {{- end -}}
+{{- end -}}
 {{- else -}}
 {{- /* Each Secret key has a value of the same name. */ -}}
-{{- printf "%s: %s" $annotationKey (get $ctx.Values $key | default "" | b64enc | sha256sum) -}}
+{{- printf "%s: %s" $annotationKey (include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" $key) | b64enc | sha256sum) -}}
 {{- end -}}
 {{- end -}}
 
@@ -1191,12 +1402,12 @@ roles are read together by the workloads that consume them, and a DSN change is
 deliberate and rare, so one annotation covers the whole Secret instead of one
 per role.
 
-An upgrade from a release whose values predate `redisSecret` leaves the value
-unset, so every read here tolerates a missing key.
+An upgrade from a release whose values predate `redis.existingSecret` / `redisSecret`
+leaves the value unset, so every read here tolerates a missing key.
 */}}
 {{- define "logfire.redisSecretChecksumAnnotation" -}}
 {{- $ctx := .ctx -}}
-{{- $redisSecret := $ctx.Values.redisSecret | default dict -}}
+{{- $redisSecret := include "logfire.redis.existingSecret" $ctx | fromJson -}}
 {{- $external := get $redisSecret "enabled" -}}
 {{- $keys := list "sharedDsn" "tailDsn" "tokenDsn" "usageDsn" -}}
 {{- $parts := list -}}
@@ -1207,8 +1418,8 @@ unset, so every read here tolerates a missing key.
 {{- end -}}
 {{- printf "checksum/logfire-redis-dsns: %s" (join "|" $parts | b64enc | sha256sum) -}}
 {{- else if not (get $redisSecret "annotations") -}}
-{{- /* Without a name there is no Secret to checksum. Stay silent so logfire.validate.redis
-       reports the missing redisSecret.name. */ -}}
+{{- /* Without a name there is no Secret to checksum. Stay silent so validation
+       reports the missing redis.existingSecret.name / redisSecret.name. */ -}}
 {{- with include "logfire.redisSecretName" $ctx | trim -}}
 {{- $name := . -}}
 {{- range $key := $keys -}}
@@ -1236,11 +1447,12 @@ unset, so every read here tolerates a missing key.
 
 {{- define "logfire.gatewaySecretChecksumAnnotations" -}}
 {{- $ctx := .ctx -}}
+{{- $gwSecret := include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
 {{- $lines := list -}}
 {{- range $secretName, $key := dict "gateway-encryption" "key" "gateway-internal-secret"
     "internalSecret" -}}
   {{- $name := include "logfire.externalSecretName" (dict
-      "external" $ctx.Values.existingGatewaySecret "secretName" $secretName) | trim -}}
+      "external" $gwSecret "secretName" $secretName) | trim -}}
   {{- $lines = append $lines (include "logfire.secretChecksumAnnotation"
       (dict "ctx" $ctx "annotationKey" (printf "checksum/%s" $secretName) "name" $name
       "key" $key)) -}}
@@ -1352,9 +1564,10 @@ contract tests keep the image `USER` and these numbers in step.
   {{- $id = 33 -}}
 {{- else if not (has $serviceName (list
     "monty-admission" "monty-controller" "monty-reconciler" "monty-relay" "monty-broker"
-    "logfire-monty-migrations" "logfire-backend" "logfire-backend-auth" "logfire-backend-migrations"
+    "logfire-monty-migrations" "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-backend-migrations"
     "logfire-backend-post-deploy-migrations" "logfire-worker" "logfire-task-runner"
-    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-ff-ingest"
+    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-fleet-control"
+    "logfire-opamp" "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"
     "logfire-ff-crud-api" "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
     "logfire-ff-compaction-worker" "logfire-ff-bcache" "logfire-ff-migrations")) -}}
@@ -1481,7 +1694,7 @@ where the backend reports push unavailable and the settings panel says so.
 {{- define "logfire.webPushEnv" -}}
 {{- if .Values.webPush.enabled -}}
 - name: WEB_PUSH_VAPID_SUBJECT
-  value: {{ .Values.webPush.subject | default (printf "mailto:%s" .Values.adminEmail) | quote }}
+  value: {{ .Values.webPush.subject | default (printf "mailto:%s" (include "logfire.admin.email" .)) | quote }}
 - name: WEB_PUSH_VAPID_PRIVATE_KEY
 {{- with include "logfire.credentialValueFrom" (dict "value" .Values.webPush.privateKey
     "path" "webPush.privateKey") }}
@@ -1575,7 +1788,7 @@ true
 
 {{/* The SMTP CA bundle reaches the client through `logfire.trustedCa.env`. */}}
 {{- define "logfire.smtp.tlsEnv" -}}
-{{- $validateCerts := (.Values.smtp | default dict).validate_certs -}}
+{{- $validateCerts := index (include "logfire.smtp.validateCerts" . | fromJson) "value" -}}
 {{- if and (not .Values.dev.deployMaildev) (not (kindIs "invalid" $validateCerts)) }}
 - name: SMTP_VALIDATE_CERTS
   value: {{ $validateCerts | toString | quote }}
@@ -1605,8 +1818,9 @@ The other in-cluster TLS clients are unaffected. They trust `LOGFIRE_CA_PATH` ex
 {{- $trusted := $ctx.Values.trustedCaBundle | default dict -}}
 {{- if and (has .serviceName (list
     "monty-admission" "monty-controller" "monty-reconciler" "monty-relay" "monty-broker"
-    "logfire-monty-migrations" "logfire-backend" "logfire-backend-auth" "logfire-worker" "logfire-task-runner"
-    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-ff-ingest"
+    "logfire-monty-migrations" "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-worker" "logfire-task-runner"
+    "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-fleet-control"
+    "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"
     "logfire-ff-crud-api" "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
     "logfire-ff-compaction-worker"))
@@ -1689,6 +1903,41 @@ server {{ .name }}
 {{- if
     $tls }} ssl verify required ca-file /usr/local/etc/haproxy/ca/ca.crt sni str({{ $certificateHost }}) verifyhost {{ $certificateHost }}
 {{- if hasKey . "checkSsl" | ternary .checkSsl true }} check-ssl{{ end }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fleet: "true" when `fleet.enabled` is set. The OpAMP server and Fleet control render, `/v1/opamp`
+routes to the OpAMP server, and the backend and auth services turn their Fleet routes on.
+*/}}
+{{- define "logfire.fleet.enabled" -}}
+{{- dig "enabled" false (.Values.fleet | default dict) -}}
+{{- end -}}
+
+{{/* The OpAMP server's public listener port: the in-cluster HTTPS port with in-cluster TLS. */}}
+{{- define "logfire.fleet.opampPort" -}}
+{{- include "logfire.port" (dict "port" 4320 "root" .) -}}
+{{- end -}}
+
+{{/* Fleet control's plain HTTP port. With in-cluster TLS it also serves `inClusterTls.httpsPort`. */}}
+{{- define "logfire.fleet.controlPort" -}}
+4322
+{{- end -}}
+
+{{/*
+Where agents connect: `fleet.opampUrl`, or `/v1/opamp` on the primary hostname, `wss://` when the
+public hostname serves TLS. The backend hands this URL out in setup commands and enrollment, and
+the OpAMP server only accepts credentials issued for it.
+*/}}
+{{- define "logfire.fleet.opampUrl" -}}
+{{- $fleet := .Values.fleet | default dict -}}
+{{- if get $fleet "opampUrl" -}}
+{{- get $fleet "opampUrl" -}}
+{{- else -}}
+{{- $host := include "logfire.primary_hostname" . | trim -}}
+{{- if $host -}}
+{{- printf "%s://%s/v1/opamp" (ternary "wss" "ws" (include "logfire.effective_tls" . | eq "true")) $host -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -1881,13 +2130,13 @@ The post-deploy migrations Job name hashes this output, so keep its whitespace s
 {{- end -}}
 {{- $trustedCa := include "logfire.trustedCa.enabled" (dict "ctx" $ctx "serviceName" $serviceName) -}}
 {{- $devInit := and $ctx.Values.dev.deployPostgres (not (has "check-db-ready" $userNames))
-    (has $serviceName (list "logfire-backend" "logfire-backend-auth" "logfire-worker"
+    (has $serviceName (list "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-worker"
         "logfire-task-runner" "logfire-alert-runner" "logfire-dex" "logfire-backend-migrations"
         "logfire-monty-migrations" "logfire-backend-post-deploy-migrations" "logfire-ff-migrations" "logfire-ff-crud-api"
         "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
         "logfire-ff-compaction-worker" "logfire-ff-query-api" "logfire-ff-query-worker"
         "logfire-ff-ingest" "logfire-ff-ingest-processor" "logfire-ai-gateway"
-        "logfire-remote-mcp")) -}}
+        "logfire-remote-mcp" "logfire-fleet-control")) -}}
 {{- $absurdInit := and (eq $serviceName "logfire-task-runner")
     (not (has "wait-for-absurd-schema" $userNames)) -}}
 {{- if or $trustedCa $devInit $userInit $absurdInit -}}
@@ -1991,21 +2240,35 @@ initContainers:
 {{- end -}}
 
 {{/*
-The preStop hook that delays container shutdown, so endpoint removal reaches the load balancers
-before the process stops. Kubernetes 1.30 and later run the native `sleep` action, which needs no
-`sleep` binary in the image. Older clusters run `sleep` from the image.
+The source-maps object store. When the source-maps service is enabled, the backend stores
+uploads there, the worker deletes from it, and Fusionfire ingest reads from it. So it lives
+under the shared object store, not on one pod's disk. Empty when the service is disabled.
+*/}}
+{{- define "logfire.sourceMapsObjectStoreUri" -}}
+{{- if (include "logfire.sourceMaps.enabled" .) -}}
+{{- printf "%s/_source_maps" (include "logfire.objectStoreUri" .) -}}
+{{- end -}}
+{{- end -}}
 
-Pass (dict "ctx" $ "seconds" N).
+{{/*
+The container lifecycle with a preStop hook that delays shutdown, so endpoint removal reaches the
+load balancers before the process stops. It uses the native `sleep` action, so the image needs no
+`sleep` binary. Kubernetes enables that action by default from 1.30. On older clusters, an image
+that ships `container-probe` runs `container-probe sleep` in its place. Other images get no hook,
+and the container stops as soon as Kubernetes sends SIGTERM.
+
+Pass (dict "ctx" $ "seconds" N), and add "probe" true for an image that ships `container-probe`.
 */}}
 {{- define "logfire.preStopSleep" -}}
-preStop:
-{{- if semverCompare ">=1.30-0" .ctx.Capabilities.KubeVersion.Version }}
-  sleep:
-    seconds: {{ .seconds }}
-{{- else }}
-  exec:
-    command:
-      - "sleep"
-      - {{ .seconds | quote }}
+{{- if semverCompare ">=1.30-0" .ctx.Capabilities.KubeVersion.Version -}}
+lifecycle:
+  preStop:
+    sleep:
+      seconds: {{ .seconds }}
+{{- else if .probe -}}
+lifecycle:
+  preStop:
+    exec:
+      command: ["container-probe", "sleep", {{ .seconds | quote }}]
 {{- end }}
 {{- end -}}

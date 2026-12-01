@@ -297,7 +297,7 @@ The chart routes the path to the gRPC port from the resources it manages:
   Redirect routes retain their original matches and have no backend references or timeouts.
 - `ingress.enabled`: the chart adds the `logfire-ingress-grpc` Ingress with the main
   Ingress's annotations. For NGINX classes it sets `backend-protocol` to `GRPC`, or `GRPCS` with in-cluster TLS.
-  ingress-nginx serves gRPC only on TLS listeners, so it needs `ingress.tls`.
+  ingress-nginx serves gRPC only on TLS listeners. Set `public.tls: true` and supply the Ingress certificate Secret.
 
 The edge must reach the port over HTTP/2 and keep long-lived streams open.
 Gateway controllers that need explicit backend TLS settings, such as a `BackendTLSPolicy`, need them with in-cluster TLS.

@@ -77,8 +77,7 @@ spec:
               mountPath: /tmp
             {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "volumeName" "logfire-frontend-tls" "mountPath" "/etc/nginx/tls") | nindent 12 }}
             {{- include "logfire.inClusterTls.caBundle.volumeMount" (dict "ctx" . "volumeName" "logfire-frontend-ca" "mountPath" "/etc/nginx/ca") | nindent 12 }}
-          lifecycle:
-            {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 12 }}
+          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           ports:
             - name: http
               containerPort: 8080
@@ -114,14 +113,10 @@ spec:
               value: ""
             - name: OTEL_SERVICE_NAME
               value: {{ $serviceName }}
-            {{- if (index .Values "logfire-ai-gateway" "enabled") }}
+            {{- if (include "logfire.aiGateway.enabled" .) }}
             - name: PUBLIC_GATEWAY_HOST
               value: {{ (urlParse (include "logfire.gatewayOauthResourceUrl" . | trim)).host | quote }}
             {{- end }}
-            {{ if eq (.Values.ingress.tls | default false) false }}
-            - name: E2E
-              value: "true"
-            {{ end }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end}}

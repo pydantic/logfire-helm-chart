@@ -2,7 +2,6 @@
 {{- $result := include "logfire.effective_hostnames" . | fromJson -}}
 {{- $hosts := $result.hosts -}}
 {{- $hasHosts := gt (len $hosts) 0 -}}
-{{- $gatewayName := .Values.gateway.name | default "logfire-gateway" -}}
 {{- $redirect := false -}}
 {{- range .Values.gateway.filters | default list -}}
 {{- if eq .type "RequestRedirect" -}}
@@ -24,13 +23,7 @@ metadata:
   {{- end }}
 spec:
   parentRefs:
-    - name: {{ $gatewayName }}
-      {{- if and (not .Values.gateway.create) .Values.gateway.namespace }}
-      namespace: {{ .Values.gateway.namespace }}
-      {{- end }}
-      {{- with .Values.gateway.sectionName }}
-      sectionName: {{ . }}
-      {{- end }}
+    {{- include "logfire.gateway_parent_refs" (dict "ctx" . "hosts" $hosts) | trim | nindent 4 }}
   {{- $backendPort := 8080 -}}
   {{- if (include "logfire.inClusterTls.enabled" . | eq "true") -}}
   {{- $backendPort = .Values.inClusterTls.httpsPort -}}

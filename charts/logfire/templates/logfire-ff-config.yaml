@@ -1,5 +1,5 @@
 {{- $maintenanceValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" "logfire-ff-maintenance-worker") | fromJson -}}
-{{- $materializedViews := .Values.fusionfireMaterializedViews | default dict -}}
+{{- $materializedViews := include "logfire.fusionfire.materializedViews" . | fromJson -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -11,7 +11,7 @@ data:
   RUST_BACKTRACE: "full"
   RUST_LOG: "info"
   FF_SEND_TO_LOGFIRE: "true"
-  FF_FORCE_CONSOLE_LOGGING: {{ .Values.fusionfireForceConsoleLogging | quote }}
+  FF_FORCE_CONSOLE_LOGGING: {{ include "logfire.fusionfire.forceConsoleLogging" . | quote }}
   FRONTEND_HOST: {{ include "logfire.url" . | quote }}
   FF_MV_INITIAL_BACKFILL_WINDOW: {{ dig "initialBackfillWindow" "1d" $materializedViews | quote }}
   FF_MV_MIN_SOURCE_BYTES: {{ dig "minSourceBytes" "5gb" $materializedViews | quote }}
@@ -98,6 +98,11 @@ metadata:
 data:
   FF_BACKEND_SERVICE_URL: "{{ include "logfire.scheme" . }}://logfire-backend-auth:{{ include "logfire.port" (dict "port" 8000 "root" .) }}"
   FF_FAILOVER_OBJECT_STORE_URI: {{ printf "%s/_ingest_failover" (include "logfire.objectStoreUri" .) | quote }}
+  {{- if (include "logfire.sourceMaps.enabled" .) }}
+  FF_SOURCE_MAPS_ENABLED: "true"
+  FF_SOURCE_MAPS_URL: "{{ include "logfire.scheme" . }}://logfire-source-maps:{{ include "logfire.port" (dict "port" 8003 "root" .) }}"
+  FF_SOURCE_MAPS_OBJECT_STORE_URI: {{ include "logfire.sourceMapsObjectStoreUri" . | quote }}
+  {{- end }}
   FF_INGEST_MAX_TIME_SKEW: "120s"
   FF_INGEST_MAX_FUTURE_TIME_DRIFT: "1h"
   FF_INGEST_MAX_PAST_TIME_DRIFT: "24h"
