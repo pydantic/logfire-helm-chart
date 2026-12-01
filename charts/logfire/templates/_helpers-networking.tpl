@@ -218,6 +218,15 @@ backend, the intake OAuth metadata, the SDK's token check and the health check. 
 {{- end -}}
 {{- end -}}
 
+{{/* Dedicated OTLP base URL written to frontend `window.appConfig.otlpBaseUrl`.
+Set only when `public.intake` is configured, so single-host installs, UI aliases,
+and `kubectl port-forward` keep using `window.location.host`. */}}
+{{- define "logfire.frontend_otlp_base_url" -}}
+{{- if (include "logfire.intake_hostnames" . | fromJson).hosts -}}
+{{ include "logfire.intake_base_url" . | trim }}
+{{- end -}}
+{{- end -}}
+
 {{/* A regex for HAProxy that matches any hostname in the list. Input: a list of hostnames. */}}
 {{- define "logfire.host_regex" -}}
 {{- $quoted := list -}}
