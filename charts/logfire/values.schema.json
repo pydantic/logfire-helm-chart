@@ -1,0 +1,1708 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Pydantic Logfire Helm Chart Values (0.17)",
+  "description": "JSON Schema (Draft-07) for charts/logfire/values.yaml. Enforces strict keys on chart-owned configuration blocks while allowing Kubernetes passthrough specs and per-workload `logfire-*` overrides.",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "stringMap": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    },
+    "credentialValue": {
+      "description": "Plain string value, null/false (unset), or a Kubernetes EnvVar valueFrom object (e.g. secretKeyRef).",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean",
+          "enum": [
+            false
+          ]
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "required": [
+            "valueFrom"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "valueFrom": {
+              "type": "object"
+            }
+          }
+        }
+      ]
+    },
+    "existingSecret": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Optional explicit toggle. Setting `name` activates the existing Secret automatically unless `enabled` is explicitly false."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name of the Kubernetes Secret resource in the release namespace."
+        },
+        "annotations": {
+          "$ref": "#/definitions/stringMap"
+        }
+      }
+    },
+    "caBundleSource": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "existingConfigMap": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "existingSecret": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "key": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "imageRef": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pullPolicy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "",
+            "Always",
+            "IfNotPresent",
+            "Never",
+            null
+          ]
+        }
+      }
+    },
+    "workloadOverride": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Per-workload Kubernetes overrides (replicas, resources, autoscaling, pdb, env, scheduling, labels/annotations, probes, etc.).",
+      "additionalProperties": true
+    }
+  },
+  "patternProperties": {
+    "^logfire-": {
+      "$ref": "#/definitions/workloadOverride"
+    }
+  },
+  "properties": {
+    "global": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "nameOverride": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "fullnameOverride": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "logfireRegion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "dexDynamicRedirect": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "imagePullSecrets": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "description": "Image pull secret names or LocalObjectReference objects used by all pods.",
+      "items": {
+        "type": [
+          "string",
+          "object"
+        ]
+      }
+    },
+    "defaultStorageClassName": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "nodeSelector": {
+      "$ref": "#/definitions/stringMap"
+    },
+    "affinity": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "tolerations": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object"
+      }
+    },
+    "topologySpreadConstraints": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object"
+      }
+    },
+    "clusterDomain": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "annotations": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "priorityClassName": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "revisionHistoryLimit": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "podSecurityContext": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "securityContext": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "releaseVersion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sizingPreset": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sizingPresets": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "extraObjects": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": [
+          "object",
+          "string"
+        ]
+      }
+    },
+    "admin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "existingSecret": {
+          "$ref": "#/definitions/existingSecret"
+        },
+        "apiKeys": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scopes": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "secretName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "secretKey": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "frontend": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variablesApiKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "applicationToken": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "migrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "activeDeadlineSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "postDeploy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "activeDeadlineSeconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "ttlSecondsAfterFinished": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "retrySchedule": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "annotations": {
+          "$ref": "#/definitions/stringMap"
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "passwordLogin": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "passkeys": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sessionMaxLifetime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "passwordlessEmailSignup": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "allowOrganizationCreation": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "groupOrganizationMapping": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean",
+              "enum": [
+                false
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "fusionfire": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "forceConsoleLogging": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "materializedViews": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "initialBackfillWindow": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "minSourceBytes": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "derivedMembers": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "derivedBaseReads": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "public": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aliases": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "intake": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "intakeOauthResourceUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tls": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "strictHost": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tls": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ingressClassName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secretName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "annotations": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "hostnames": {},
+        "maildevHostname": {}
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "create": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayClassName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tls": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tlsSecretName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayAnnotations": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "gatewayLabels": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "listeners": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        },
+        "sectionName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "addresses": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        },
+        "annotations": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "labels": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "matches": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        },
+        "filters": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        },
+        "timeouts": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "hostnames": {},
+        "maildevHostname": {}
+      }
+    },
+    "inClusterTls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "httpsPort": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "waitImage": {
+          "$ref": "#/definitions/imageRef"
+        },
+        "caBundle": {
+          "$ref": "#/definitions/caBundleSource"
+        },
+        "secretNamePrefix": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "certs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "existingSecrets",
+                "certManager",
+                null
+              ]
+            },
+            "certManager": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "issuerRef": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "group": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "duration": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "renewBefore": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "privateKey": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dsn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ffDsn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionDsn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ffSessionDsn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "existingSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "annotations": {
+              "$ref": "#/definitions/stringMap"
+            },
+            "sessionDsn": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "ffSessionDsn": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "redis": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dsn": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dsn": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prefix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dsn": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prefix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "existingSecret": {
+          "$ref": "#/definitions/existingSecret"
+        },
+        "bundled": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "image": {
+              "$ref": "#/definitions/imageRef"
+            },
+            "resources": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "podSecurityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "securityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "persistence": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "smtp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "$ref": "#/definitions/credentialValue"
+        },
+        "password": {
+          "$ref": "#/definitions/credentialValue"
+        },
+        "useTls": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "validateCerts": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "caBundle": {
+          "$ref": "#/definitions/caBundleSource"
+        },
+        "fromAddress": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fromName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "use_tls": {},
+        "validate_certs": {}
+      }
+    },
+    "webPush": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "subject": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "privateKey": {
+          "$ref": "#/definitions/credentialValue"
+        }
+      }
+    },
+    "integrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "slack": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "clientId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clientSecret": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "signingSecret": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "pagerduty": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "appId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "ai": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chatModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "llmJudgeModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "openAi": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "apiKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "baseUrl": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "vertexAi": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "region": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "multiRegionLocation": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "anthropicProjectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "anthropicBaseUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "azureOpenAi": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "apiKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "apiVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "aiGateway": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "proxyTimeout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oauth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resourceUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "issuer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "existingSecret": {
+          "$ref": "#/definitions/existingSecret"
+        }
+      }
+    },
+    "sourceMaps": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "fleet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "opampUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "drainSeconds": {
+          "description": "Seconds logfire-opamp spends draining connected agents on shutdown (5..600)."
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "objectStore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionReplayUri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "visualTestsUri": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sseCKeyB64": {
+          "$ref": "#/definitions/credentialValue"
+        },
+        "env": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "volumeMounts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        },
+        "volumes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pullPolicy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "",
+            "Always",
+            "IfNotPresent",
+            "Never",
+            null
+          ]
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workerImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "backendImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sourceMapsImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "taskRunnerImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "alertRunnerImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remoteMcpImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "opampImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fleetControlImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frontendImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fusionfireImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bcacheImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dexImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayRepository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayImage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "haproxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keepAliveTimeout": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image": {
+          "$ref": "#/definitions/imageRef"
+        },
+        "securityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "podSecurityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "trustedCaBundle": {
+      "$ref": "#/definitions/caBundleSource"
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resourceAttributes": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "traceSampleRatio": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "collector": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "$ref": "#/definitions/existingSecret"
+        },
+        "shareExistingSecret": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "dev": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deployMaildev": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deployPostgres": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deployRustfs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deployCertManager": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "deployMinio": {}
+      }
+    },
+    "cert-manager": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "maildev": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image": {
+          "$ref": "#/definitions/imageRef"
+        },
+        "podSecurityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "securityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "devPostgres": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "fullnameOverride": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image": {
+          "$ref": "#/definitions/imageRef"
+        },
+        "auth": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "initdb": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "persistence": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "podSecurityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "securityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "resources": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "rustfs": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "image": {
+          "$ref": "#/definitions/imageRef"
+        },
+        "auth": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "bucket": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "persistence": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "resources": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "podSecurityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "securityContext": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "serviceAccountName": {},
+    "adminEmail": {},
+    "adminSecret": {},
+    "adminApiKeys": {},
+    "allowOrganizationCreation": {},
+    "groupOrganizationMapping": {},
+    "postgresDsn": {},
+    "postgresFFDsn": {},
+    "postgresSessionDsn": {},
+    "postgresFFSessionDsn": {},
+    "postgresSecret": {},
+    "redisDsn": {},
+    "redisSecret": {},
+    "tokenRedis": {},
+    "usageRedis": {},
+    "aiGatewayOauth": {},
+    "existingGatewaySecret": {},
+    "otelResourceAttributes": {},
+    "otelTraceSampleRatio": {},
+    "otel_collector": {},
+    "fusionfireForceConsoleLogging": {},
+    "fusionfireMaterializedViews": {},
+    "existingSecret": {},
+    "keepAliveTimeout": {},
+    "intakeOauth": {},
+    "hooksAnnotations": {},
+    "variablesApiKey": {},
+    "frontendApplicationToken": {}
+  }
+}

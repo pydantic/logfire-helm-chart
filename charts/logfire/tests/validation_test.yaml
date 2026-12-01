@@ -822,16 +822,6 @@ tests:
           errorPattern: 'does not appear to be a valid email address'
 
   # --- in-cluster TLS ---
-  - it: rejects an unknown in-cluster TLS cert mode
-    set:
-      inClusterTls:
-        enabled: true
-        certs:
-          mode: mystery
-    asserts:
-      - failedTemplate:
-          errorPattern: 'certs\.mode must be one of'
-
   - it: rejects configuring both CA bundle sources
     set:
       inClusterTls:
@@ -1254,17 +1244,6 @@ tests:
           path: data["otel-collector-config.yaml"]
           pattern: 'limit_percentage: 75'
 
-  - it: rejects a Slack App credential map without valueFrom
-    set:
-      integrations:
-        slack:
-          clientId: client-id
-          clientSecret: {secretKeyRef: {name: slack-app, key: client-secret}}
-          signingSecret: signing-secret
-    asserts:
-      - failedTemplate:
-          errorPattern: 'integrations.slack.clientSecret: set a string, or only valueFrom'
-
   - it: rejects a web push key valueFrom with two sources
     set:
       webPush:
@@ -1394,11 +1373,6 @@ tests:
     set: {public: {intake: ["ingest.example.com:4318"]}}
     asserts:
       - failedTemplate: {errorPattern: "public.intake\\[0\\] .* is not a valid hostname"}
-
-  - it: rejects a public.intake entry that is not a string
-    set: {public: {intake: [123]}}
-    asserts:
-      - failedTemplate: {errorPattern: "public.intake\\[0\\] must be a string"}
 
   - it: rejects more than 16 intake hostnames on a Gateway
     set:
