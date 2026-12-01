@@ -1209,6 +1209,9 @@ tests:
       - matchRegex:
           path: stringData["haproxy.cfg"]
           pattern: "acl hv_host_ok var\\(txn.host\\) -m reg \\^localhost\\(:\\[0-9\\]\\+\\)\\?\\$"
+      - matchRegex:
+          path: stringData["haproxy.cfg"]
+          pattern: "acl hv_host_ok var\\(txn.host\\) -m len 0\\n"
       - notMatchRegex:
           path: stringData["haproxy.cfg"]
           pattern: "hv_fwd_unlisted"

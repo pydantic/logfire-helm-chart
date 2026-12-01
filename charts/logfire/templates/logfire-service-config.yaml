@@ -113,7 +113,7 @@ stringData:
       acl hv_host_ok var(txn.host) -m reg ^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$
       acl hv_host_ok var(txn.host) -m reg ^\[[0-9a-f:.]+\](:[0-9]+)?$
       acl hv_host_ok var(txn.host) -m reg ^localhost(:[0-9]+)?$
-      acl hv_host_ok var(txn.host) -m reg ^$
+      acl hv_host_ok var(txn.host) -m len 0
 
       # The UI is the static frontend, `/ui-api` and `/auth-api`. A path that another backend owns, and
       # `/health`, answer on any host. Other layers decode the path and resolve dot-segments, so a
