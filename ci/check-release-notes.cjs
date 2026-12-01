@@ -126,9 +126,20 @@ async function checkNonEmptySubheadingsAndCodeFences() {
     'Adds new features.',
     '',
     '## Upgrade notes',
-    '```yaml',
-    '### not-a-heading',
+    '````markdown',
+    '~~~',
     '```',
+    '### inside-nested-fence',
+    '````',
+    '',
+    '```python',
+    's = """line1',
+    '',
+    '',
+    'line2"""',
+    '```',
+    '',
+    '',
     '',
     '### Deprecations',
     '<!-- empty -->',
@@ -138,9 +149,11 @@ async function checkNonEmptySubheadingsAndCodeFences() {
   ].join('\n');
   const body = await runUpdate({ prBody, initialBody: '' });
   assert.ok(!body.includes('### Deprecations'), 'Empty Deprecations heading should be stripped');
-  assert.ok(body.includes('### not-a-heading'), 'Comments inside fenced code blocks must be preserved');
+  assert.ok(body.includes('### inside-nested-fence'), 'Headings inside mismatched/nested fences must be preserved');
+  assert.ok(body.includes('line1\n\n\nline2'), 'Multiple blank lines inside fenced code blocks must be preserved');
+  assert.ok(!body.includes('```\n\n\n### Breaking changes'), 'Multiple blank lines outside fences should still collapse');
   assert.ok(body.includes('### Breaking changes\n- Old key removed.'), 'Non-empty Breaking changes must be preserved');
-  console.log('PASS preserve code fences and non-empty subheadings');
+  console.log('PASS preserve nested code fences, fenced newlines, and non-empty subheadings');
 }
 
 (async () => {

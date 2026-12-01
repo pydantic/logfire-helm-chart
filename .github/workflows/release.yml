@@ -136,18 +136,31 @@ jobs:
               return;
             }
 
+            const updateFence = (fence, line) => {
+              if (!fence) {
+                const open = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+                if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+                  return { char: open[1][0], len: open[1].length };
+                }
+                return null;
+              }
+              const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+              if (close && close[1][0] === fence.char && close[1].length >= fence.len) {
+                return null;
+              }
+              return fence;
+            };
+
             const stripEmptySubheadings = (markdown) => {
               let lines = markdown.split('\n');
               let changed = true;
               while (changed) {
                 changed = false;
-                let inFence = false;
+                let fence = null;
                 const headingAt = lines.map((line) => {
-                  if (/^\s*(?:```|~~~)/.test(line)) {
-                    inFence = !inFence;
-                    return 0;
-                  }
-                  if (inFence) return 0;
+                  const wasInFence = fence !== null;
+                  fence = updateFence(fence, line);
+                  if (wasInFence || fence !== null) return 0;
                   const m = line.match(/^(#{3,6})\s+\S/);
                   return m ? m[1].length : 0;
                 });
@@ -166,7 +179,26 @@ jobs:
                 }
                 lines = kept;
               }
-              return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+              let fence = null;
+              const normalized = [];
+              let prevBlankOutside = false;
+              for (const line of lines) {
+                const wasInFence = fence !== null;
+                fence = updateFence(fence, line);
+                if (wasInFence || fence !== null) {
+                  normalized.push(line);
+                  prevBlankOutside = false;
+                } else if (line.trim() === '') {
+                  if (!prevBlankOutside) {
+                    normalized.push(line);
+                    prevBlankOutside = true;
+                  }
+                } else {
+                  normalized.push(line);
+                  prevBlankOutside = false;
+                }
+              }
+              return normalized.join('\n').trim();
             };
 
             const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
