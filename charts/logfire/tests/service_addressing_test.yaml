@@ -1538,3 +1538,32 @@ tests:
       - equal: {path: "spec.tls[0].hosts", value: ["*.mail.example.com"]}
         template: templates/maildev.yaml
         documentSelector: {path: kind, value: Ingress}
+
+  # When in-cluster TLS is enabled, Dex wraps its gRPC port (5557) in TLS. Without
+  # appProtocol: tls, Istio treats port name "grpc" as plaintext HTTP/2 and breaks
+  # logfire-backend's TLS handshake to Dex under STRICT mTLS.
+  - it: marks Dex gRPC Service port 5557 with appProtocol tls when in-cluster TLS is enabled
+    set:
+      inClusterTls:
+        enabled: true
+        caBundle:
+          existingConfigMap:
+            name: logfire-incluster-ca
+    templates: [templates/dex/deployment.yaml]
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: grpc
+            port: 5557
+            targetPort: grpc
+            protocol: TCP
+            appProtocol: tls
+        documentSelector: {path: kind, value: Service}
+
+  - it: omits appProtocol on Dex gRPC Service port 5557 when in-cluster TLS is disabled
+    templates: [templates/dex/deployment.yaml]
+    asserts:
+      - notExists:
+          path: spec.ports[?(@.name == "grpc")].appProtocol
+        documentSelector: {path: kind, value: Service}

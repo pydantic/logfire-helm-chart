@@ -23,6 +23,9 @@ spec:
     port: 5557
     targetPort: grpc
     protocol: TCP
+    {{- if include "logfire.inClusterTls.enabled" . | eq "true" }}
+    appProtocol: tls
+    {{- end }}
   - name: telemetry
     port: 5558
     targetPort: telemetry
