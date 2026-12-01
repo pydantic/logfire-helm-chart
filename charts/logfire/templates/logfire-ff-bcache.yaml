@@ -142,7 +142,7 @@ spec:
             {{- include "logfire.objectStoreEnv" . | nindent 12 }}
             {{- include "logfire.ffResourceEnv" (dict "Values" .Values "serviceName" $serviceName) | nindent 12 }}
             - name: FF_FORCE_CONSOLE_LOGGING
-              value: {{ include "logfire.fusionfire.forceConsoleLogging" . | quote }}
+              value: {{ dig "forceConsoleLogging" false (.Values.fusionfire | default dict) | toString | quote }}
             {{- include "logfire.otelSamplerEnv" . | nindent 12 }}
             - name: FF_BCACHE_LISTEN_ADDR
               value: "0.0.0.0:9443"

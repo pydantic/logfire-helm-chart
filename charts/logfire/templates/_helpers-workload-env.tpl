@@ -29,11 +29,14 @@ Trace sampling for high-volume workloads. Spans of a sampled parent stay sampled
 services that these workloads call follow the same decision.
 */}}
 {{- define "logfire.otelSamplerEnv" -}}
-{{- $ratio := include "logfire.telemetry.traceSampleRatio" . -}}
+{{- $ratio := index (.Values.telemetry | default dict) "traceSampleRatio" -}}
+{{- if kindIs "invalid" $ratio -}}
+  {{- $ratio = 0.05 -}}
+{{- end -}}
 - name: OTEL_TRACES_SAMPLER
   value: parentbased_traceidratio
 - name: OTEL_TRACES_SAMPLER_ARG
-  value: {{ $ratio | quote }}
+  value: {{ printf "%v" $ratio | quote }}
 {{- end -}}
 
 {{/*

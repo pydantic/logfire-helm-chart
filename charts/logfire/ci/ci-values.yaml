@@ -1,20 +1,31 @@
-adminEmail: hello@example.dev
+admin:
+  email: hello@example.dev
+  existingSecret:
+    enabled: true
+    name: "logfire-admin"
+  apiKeys:
+    - name: ci-automation
+      scopes: ["instance:admin"]
+      secretName: logfire-tokens
+      secretKey: logfire-admin-api-key
+
 sizingPreset: tiny
 
 # -- test with security context
 podSecurityContext:
   fsGroup: 2000
 
+# Exercise HTTPS public-URL rendering while the Kind ingress itself remains HTTP.
+public:
+  hostname: logfire.example.com
+  tls: true
+
 ingress:
   enabled: true
   tls: false
-  hostnames:
-  - logfire.example.com
-  maildevHostname: maildev.example.com
 
-# Exercise HTTPS public-URL rendering while the Kind ingress itself remains HTTP.
-gateway:
-  tls: true
+maildev:
+  hostname: maildev.example.com
 
 objectStore:
   uri: s3://logfire
@@ -29,9 +40,10 @@ dev:
   deployRustfs: true
   deployMaildev: true
 
-postgresSecret:
-  enabled: true
-  name: "pg-dsns"
+postgres:
+  existingSecret:
+    enabled: true
+    name: "pg-dsns"
 
 existingSecret:
   enabled: true
@@ -42,19 +54,11 @@ existingSecret:
 fleet:
   enabled: true
 
-adminSecret:
+aiGateway:
   enabled: true
-  name: "logfire-admin"
-
-adminApiKeys:
-  - name: ci-automation
-    scopes: ["instance:admin"]
-    secretName: logfire-tokens
-    secretKey: logfire-admin-api-key
-
-existingGatewaySecret:
-  enabled: true
-  name: "logfire-gateway"
+  existingSecret:
+    enabled: true
+    name: "logfire-gateway"
 
 logfire-dex:
   config:
@@ -111,9 +115,6 @@ logfire-ff-bcache:
 logfire-ff-compaction-worker:
   scratchVolume:
     storageClassName: standard
-
-logfire-ai-gateway:
-  enabled: true
 
 devPostgres:
   persistence:

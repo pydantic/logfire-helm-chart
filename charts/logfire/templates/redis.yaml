@@ -1,9 +1,9 @@
 {{- $serviceName := "logfire-redis" }}
-{{- $redisValues := include "logfire.redis.bundledValues" . | fromJson }}
+{{- $redisValues := dig "bundled" dict (.Values.redis | default dict) }}
 {{- $redisValuesMap := merge (dict) .Values }}
 {{- $_ := set $redisValuesMap $serviceName $redisValues }}
 {{- $redisCtx := dict "Values" $redisValuesMap "Chart" .Chart "Release" .Release "Capabilities" .Capabilities }}
-{{- if $redisValues.enabled }}
+{{- if include "logfire.redisBundledEnabled" . }}
 {{- $persistence := get $redisValues "persistence" | default dict }}
 {{- $persistenceEnabled := get $persistence "enabled" | default false }}
 {{- $existingClaim := get $persistence "existingClaim" | default "" }}
@@ -87,8 +87,8 @@ spec:
       priorityClassName: {{ .Values.priorityClassName }}
       {{- end }}
       {{- /* The bundled redis stays on the chart-wide contexts for now. Per-workload
-             `redis.bundled.podSecurityContext` (or legacy `logfire-redis.podSecurityContext`)
-             still wins, so an installation can supply the restricted controls itself. */}}
+             `redis.bundled.podSecurityContext` still wins, so an installation can supply
+             the restricted controls itself. */}}
       {{- $podSecurityContext := deepCopy (.Values.podSecurityContext | default dict) }}
       {{- $podSecurityContext = mergeOverwrite $podSecurityContext (deepCopy (get $redisValues "podSecurityContext" | default dict)) }}
       {{- include "logfire.securityContext" $podSecurityContext | nindent 6 }}

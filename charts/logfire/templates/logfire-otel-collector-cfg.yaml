@@ -1,7 +1,5 @@
 {{- $serviceName := "logfire-otel-collector" }}
-{{- $otelRes := include "logfire.telemetry.collector" . | fromJson }}
-{{- $otel := get $otelRes "config" | default dict }}
-{{- $otelKey := get $otelRes "key" }}
+{{- $otel := dig "collector" dict (.Values.telemetry | default dict) }}
 {{- $collectorValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson }}
 {{- $memoryLimitMi := include "logfire.otelCollectorMemoryLimitMi" . | trim }}
 {{- $queueSizeBytes := $collectorValues.sendingQueueBytes | default $otel.sendingQueueBytes | default 67108864 }}
@@ -16,31 +14,31 @@
   {{- /* Each of the three signal databases needs room for its compaction copy. */}}
   {{- $maximum := $queueStorage.maxSizeBytes | int64 }}
   {{- if lt $maximum 1048576 }}
-    {{- fail (printf "%s.queueStorage.maxSizeBytes must be at least 1048576 (1MiB)." $otelKey) }}
+    {{- fail "telemetry.collector.queueStorage.maxSizeBytes must be at least 1048576 (1MiB)." }}
   {{- end }}
   {{- if lt (mul (include "logfire.memoryToMi" $queueStorage.sizeLimit | int64) 1048576) (mul $maximum 6) }}
-    {{- fail (printf "%s.queueStorage.sizeLimit must allow at least 6x maxSizeBytes for three databases and their compaction copies." $otelKey) }}
+    {{- fail "telemetry.collector.queueStorage.sizeLimit must allow at least 6x maxSizeBytes for three databases and their compaction copies." }}
   {{- end }}
   {{- $resources := include "logfire.otelCollectorResources" . | fromYaml }}
   {{- $limitMi := include "logfire.memoryToMiFloat" (dig "resources" "limits" "ephemeral-storage" "0" $resources) | float64 }}
   {{- if lt $limitMi (include "logfire.memoryToMiFloat" $queueStorage.sizeLimit | float64) }}
-    {{- fail (printf "The collector ephemeral-storage limit must be at least %s.queueStorage.sizeLimit; allow extra space for container logs." $otelKey) }}
+    {{- fail "The collector ephemeral-storage limit must be at least telemetry.collector.queueStorage.sizeLimit; allow extra space for container logs." }}
   {{- end }}
-  {{- $queue := $otel.exporter.sending_queue | default dict }}
+  {{- $queue := dig "exporter" "sending_queue" dict $otel }}
   {{- $queueBytes := hasKey $queue "queue_size" | ternary $queue.queue_size $queueSizeBytes }}
   {{- /* Small requests need bbolt page/index headroom; this minimum is not a storage-loss guarantee. */}}
   {{- if and (eq ($queue.sizer | default "bytes") "bytes") (ne (dig "enabled" true $queue) false) (lt $maximum (mul ($queueBytes | int64) 4)) }}
-    {{- fail (printf "%s.queueStorage.maxSizeBytes must allow at least 4x the effective byte queue_size for database overhead; increase the disk budgets when increasing the queue." $otelKey) }}
+    {{- fail "telemetry.collector.queueStorage.maxSizeBytes must allow at least 4x the effective byte queue_size for database overhead; increase the disk budgets when increasing the queue." }}
   {{- end }}
 {{- end }}
 {{- /* The self-metrics, OTLP receivers, health check, and Prometheus exporter each bind a port. */}}
 {{- $selfPort := int ($otel.selfMetricsPort | default 8888) }}
 {{- if has $selfPort (list 4317 4318 13133) }}
-  {{- fail (printf "%s.selfMetricsPort (%d) collides with a fixed collector port (4317 OTLP gRPC, 4318 OTLP HTTP, or 13133 health check)." $otelKey $selfPort) }}
+  {{- fail (printf "telemetry.collector.selfMetricsPort (%d) collides with a fixed collector port (4317 OTLP gRPC, 4318 OTLP HTTP, or 13133 health check)." $selfPort) }}
 {{- end }}
 {{- $promPort := int ((get $promValues "port") | default 9090) }}
 {{- if and $prometheusEnabled (eq $selfPort $promPort) }}
-  {{- fail (printf "%s.selfMetricsPort (%d) must differ from %s.prometheus.port (%d); the collector binds both and cannot start when they match." $otelKey $selfPort $otelKey $promPort) }}
+  {{- fail (printf "telemetry.collector.selfMetricsPort (%d) must differ from telemetry.collector.prometheus.port (%d); the collector binds both and cannot start when they match." $selfPort $promPort) }}
 {{- end }}
 {{- /* Extra collector components must not replace the chart's telemetry path. */}}
 {{- $reserved := dict
@@ -54,11 +52,11 @@
 {{- range $key, $names := $reserved }}
   {{- $components := get $otel $key | default dict }}
   {{- if not (kindIs "map" $components) }}
-    {{- fail (printf "%s.%s must be a map of collector component names to configuration." $otelKey $key) }}
+    {{- fail (printf "telemetry.collector.%s must be a map of collector component names to configuration." $key) }}
   {{- end }}
   {{- range $name, $_ := $components }}
     {{- if has $name $names }}
-      {{- fail (printf "%s.%s cannot replace chart-owned component %q. Use a different component name." $otelKey $key $name) }}
+      {{- fail (printf "telemetry.collector.%s cannot replace chart-owned component %q. Use a different component name." $key $name) }}
     {{- end }}
   {{- end }}
 {{- end }}
@@ -137,7 +135,7 @@ data:
           {{- $_ := set $queueDefaults "storage" "file_storage/queue" }}
           {{- end }}
           {{- mergeOverwrite $queueDefaults (deepCopy ($exporter.sending_queue | default dict)) | toYaml | nindent 10 }}
-      {{- if include "isPrometheusExporterEnabled" . | eq "true" }}
+      {{- if $prometheusEnabled }}
       {{- with $promValues }}
       {{- $translationStrategy := .translation_strategy | default (ternary "UnderscoreEscapingWithSuffixes" "UnderscoreEscapingWithoutSuffixes" .add_metric_suffixes) }}
       prometheus:
@@ -225,9 +223,6 @@ data:
             - container.image.tag
             - container.id
             - k8s.container.name
-            - container.image.name
-            - container.image.tag
-            - container.id
           labels:
             - tag_name: kube_app_name
               key: app.kubernetes.io/name

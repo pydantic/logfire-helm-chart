@@ -2,17 +2,16 @@
 Database, Redis, object store, inline credentials, and Secret checksum helpers.
 */}}
 {{- define "logfire.redisPrefixFor" -}}
-{{- $role := eq .valuesKey "tokenRedis" | ternary "token" "usage" -}}
-{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
-{{- get $cfg "prefix" | default "" -}}
+{{- $role := .role | default (eq (.valuesKey | default "") "tokenRedis" | ternary "token" "usage") -}}
+{{- dig $role "prefix" "" (.root.Values.redis | default dict) -}}
 {{- end -}}
 
 {{/*
-The user's Secret when `redis.existingSecret.enabled` (or legacy `redisSecret.enabled`) is true,
+The user's Secret when `redis.existingSecret.enabled` is true,
 otherwise the Secret the chart creates from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
 */}}
 {{- define "logfire.redisSecretName" -}}
-{{- $redisSecret := include "logfire.redis.existingSecret" . | fromJson -}}
+{{- $redisSecret := dig "existingSecret" dict (.Values.redis | default dict) -}}
 {{- if get $redisSecret "enabled" -}}
 {{- get $redisSecret "name" -}}
 {{- else -}}
@@ -25,11 +24,11 @@ The live-tail role shares `redis.dsn` with the shared role, as it does everywher
 else in the values.
 */}}
 {{- define "logfire.redisDsnValue" -}}
-{{- $baseDsn := include "logfire.redis.dsn" .root -}}
+{{- $redis := .root.Values.redis | default dict -}}
+{{- $baseDsn := get $redis "dsn" | default "redis://logfire-redis:6379" -}}
 {{- $role := get (dict "tokenDsn" "token" "usageDsn" "usage") .key -}}
 {{- if $role -}}
-{{- $cfg := include "logfire.redis.role" (dict "root" .root "role" $role) | fromJson -}}
-{{- get $cfg "dsn" | default $baseDsn -}}
+{{- dig $role "dsn" "" $redis | default $baseDsn -}}
 {{- else -}}
 {{- $baseDsn -}}
 {{- end -}}
@@ -72,9 +71,8 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
 {{- $moved := dict -}}
 {{- $secret := dict -}}
 {{- $valueFrom := dict -}}
-{{- $collectorRes := include "logfire.telemetry.collector" . | fromJson -}}
-{{- $collector := get $collectorRes "config" | default dict -}}
-{{- $collectorKey := get $collectorRes "key" -}}
+{{- $collector := dig "collector" dict (.Values.telemetry | default dict) -}}
+{{- $collectorKey := "telemetry.collector" -}}
 {{- $exporter := get $collector "exporter" | default dict -}}
 {{- $headers := dict -}}
 {{- if kindIs "map" $exporter }}{{ $headers = $exporter.headers }}{{ end -}}
@@ -316,7 +314,7 @@ Create dex config secret name
 {{- end -}}
 
 {{- define "logfire.postgresSecretName" -}}
-{{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
+{{- $pgSecret := dig "existingSecret" dict (.Values.postgres | default dict) -}}
 {{- if get $pgSecret "enabled" }}
 {{- get $pgSecret "name" }}
 {{- else }}
@@ -334,16 +332,16 @@ The Secret key that holds the session DSN of a database, given its runtime key:
 
 {{/*
 Renders "true" when the database of the runtime key `.key` has a session DSN.
-The chart cannot read an existing Secret, so with `postgres.existingSecret` (or legacy `postgresSecret`) a flag declares the key.
+The chart cannot read an existing Secret, so with `postgres.existingSecret` a flag declares the key.
 */}}
 {{- define "logfire.postgresHasSessionDsn" -}}
 {{- $ctx := .ctx -}}
 {{- $key := .key -}}
-{{- $secret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+{{- $pg := $ctx.Values.postgres | default dict -}}
+{{- $secret := get $pg "existingSecret" | default dict -}}
 {{- if get $secret "enabled" -}}
-{{- if get $secret (eq $key "postgresFFDsn" | ternary "ffSessionDsn"
-    "sessionDsn") -}}true{{- end -}}
-{{- else if include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" (include "logfire.postgresSessionDsnKey" $key)) -}}true
+{{- if get $secret (eq $key "postgresFFDsn" | ternary "ffSessionDsn" "sessionDsn") -}}true{{- end -}}
+{{- else if get $pg (eq $key "postgresFFDsn" | ternary "ffSessionDsn" "sessionDsn") -}}true
 {{- end -}}
 {{- end -}}
 
@@ -544,7 +542,8 @@ default-checksum
 {{- $key := .key | default "postgresDsn" -}}
 {{- $annotationKey := .annotationKey | default (eq $key "postgresFFDsn"
     | ternary "checksum/logfire-postgres-ff-dsn" "checksum/logfire-postgres-dsn") -}}
-{{- $pgSecret := include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+{{- $pg := $ctx.Values.postgres | default dict -}}
+{{- $pgSecret := get $pg "existingSecret" | default dict -}}
 {{- if get $pgSecret "enabled" -}}
 {{- if empty (get $pgSecret "annotations") -}}
 {{- /* Without a name there is no Secret to checksum. Stay silent so validation
@@ -555,8 +554,9 @@ default-checksum
 {{- end -}}
 {{- end -}}
 {{- else -}}
-{{- /* Each Secret key has a value of the same name. */ -}}
-{{- printf "%s: %s" $annotationKey (include "logfire.postgres.dsnByKey" (dict "ctx" $ctx "key" $key) | b64enc | sha256sum) -}}
+{{- $pgField := eq $key "postgresFFDsn" | ternary "ffDsn" (eq $key "postgresSessionDsn" | ternary "sessionDsn" (eq $key "postgresFFSessionDsn" | ternary "ffSessionDsn" "dsn")) -}}
+{{- $dsnVal := get $pg $pgField | default "" -}}
+{{- printf "%s: %s" $annotationKey ($dsnVal | b64enc | sha256sum) -}}
 {{- end -}}
 {{- end -}}
 
@@ -572,7 +572,7 @@ leaves the value unset, so every read here tolerates a missing key.
 */}}
 {{- define "logfire.redisSecretChecksumAnnotation" -}}
 {{- $ctx := .ctx -}}
-{{- $redisSecret := include "logfire.redis.existingSecret" $ctx | fromJson -}}
+{{- $redisSecret := dig "existingSecret" dict ($ctx.Values.redis | default dict) -}}
 {{- $external := get $redisSecret "enabled" -}}
 {{- $keys := list "sharedDsn" "tailDsn" "tokenDsn" "usageDsn" -}}
 {{- $parts := list -}}
@@ -612,7 +612,7 @@ leaves the value unset, so every read here tolerates a missing key.
 
 {{- define "logfire.gatewaySecretChecksumAnnotations" -}}
 {{- $ctx := .ctx -}}
-{{- $gwSecret := include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
+{{- $gwSecret := dig "existingSecret" dict ($ctx.Values.aiGateway | default dict) -}}
 {{- $lines := list -}}
 {{- range $secretName, $key := dict "gateway-encryption" "key" "gateway-internal-secret"
     "internalSecret" -}}
@@ -633,7 +633,7 @@ where the backend reports push unavailable and the settings panel says so.
 {{- define "logfire.webPushEnv" -}}
 {{- if .Values.webPush.enabled -}}
 - name: WEB_PUSH_VAPID_SUBJECT
-  value: {{ .Values.webPush.subject | default (printf "mailto:%s" (include "logfire.admin.email" .)) | quote }}
+  value: {{ .Values.webPush.subject | default (printf "mailto:%s" (dig "email" "hello@example.dev" (.Values.admin | default dict))) | quote }}
 - name: WEB_PUSH_VAPID_PRIVATE_KEY
 {{- with include "logfire.credentialValueFrom" (dict "value" .Values.webPush.privateKey
     "path" "webPush.privateKey") }}
@@ -764,7 +764,7 @@ Pass root context `.`.
 - name: SMTP_PASSWORD
 {{ include "logfire.credentialEnvValue" (dict "ctx" . "key" "smtp.password" "value" .Values.smtp.password) | indent 2 }}
 - name: SMTP_USE_TLS
-  value: {{ include "logfire.smtp.useTls" . | quote }}
+  value: {{ dig "useTls" false (.Values.smtp | default dict) | toString | quote }}
 {{- end }}
 {{- include "logfire.emailSenderEnv" . | nindent 0 }}
 {{- with (include "logfire.smtp.tlsEnv" . | trim) }}

@@ -2,6 +2,24 @@
 Core chart naming, labels, workload metadata, environment, image, and pod spec helpers.
 */}}
 
+{{- define "logfire.aiGatewayEnabled" -}}
+{{- if get (.Values.aiGateway | default dict) "enabled" -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.mcpEnabled" -}}
+{{- $val := index (.Values.mcp | default dict) "enabled" -}}
+{{- if or (kindIs "invalid" $val) $val -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.sourceMaps.enabled" -}}
+{{- if dig "enabled" false (.Values.sourceMaps | default dict) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.redisBundledEnabled" -}}
+{{- $val := index (dig "bundled" dict (.Values.redis | default dict)) "enabled" -}}
+{{- if or (kindIs "invalid" $val) $val -}}true{{- end -}}
+{{- end -}}
+
 {{/*
 Truncated at 63 chars for DNS-limited name fields. A release name that contains the chart name is
 used as the full name.
@@ -84,7 +102,7 @@ fall back to default.
 {{- with .codeWorkDir }}
   {{- $_ := set $attrs "logfire.code.work_dir" . -}}
 {{- end }}
-{{- $attrs = mergeOverwrite $attrs (include "logfire.telemetry.resourceAttributes" .root | fromJson) -}}
+{{- $attrs = mergeOverwrite $attrs (dig "resourceAttributes" dict (.root.Values.telemetry | default dict)) -}}
 {{- include "logfire.renderOtelResourceAttributes" $attrs -}}
 {{- end -}}
 
@@ -182,8 +200,7 @@ Values files load numbers as float64, so print whole numbers without an exponent
 {{- end -}}
 
 {{- define "isPrometheusExporterEnabled" -}}
-{{- $collector := (include "logfire.telemetry.collector" . | fromJson).config | default dict -}}
-{{- $prom := index $collector "prometheus" -}}
+{{- $prom := dig "collector" "prometheus" dict (.Values.telemetry | default dict) -}}
 {{- if kindIs "map" $prom -}}
   {{- dig "enabled" false $prom | eq true -}}
 {{- else -}}
@@ -258,17 +275,17 @@ per-workload annotations have final precedence.
 {{- range .secretSources | default list }}
   {{- $secret := dict -}}
   {{- if eq . "postgres" -}}
-    {{- $secret = include "logfire.postgres.existingSecret" $ctx | fromJson -}}
+    {{- $secret = dig "existingSecret" dict ($values.postgres | default dict) -}}
   {{- else if eq . "redis" -}}
-    {{- $secret = include "logfire.redis.existingSecret" $ctx | fromJson -}}
+    {{- $secret = dig "existingSecret" dict ($values.redis | default dict) -}}
   {{- else if eq . "existing" -}}
     {{- $secret = get $values "existingSecret" | default dict -}}
   {{- else if eq . "gateway" -}}
-    {{- $secret = include "logfire.aiGateway.existingSecret" $ctx | fromJson -}}
+    {{- $secret = dig "existingSecret" dict ($values.aiGateway | default dict) -}}
   {{- else if eq . "admin" -}}
-    {{- $secret = include "logfire.admin.existingSecret" $ctx | fromJson -}}
+    {{- $secret = dig "existingSecret" dict ($values.admin | default dict) -}}
   {{- end -}}
-  {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGateway.enabled" $ctx)) -}}
+  {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGatewayEnabled" $ctx)) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}
     {{- $merged = mergeOverwrite $merged (get $secret "annotations") -}}
   {{- end -}}

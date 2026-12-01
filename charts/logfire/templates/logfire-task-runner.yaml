@@ -4,8 +4,8 @@
   template:
     metadata:
       annotations:
-        {{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . }}
-        {{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
+        {{- $aiGatewayEnabled := include "logfire.aiGatewayEnabled" . }}
+        {{- $gwSecret := dig "existingSecret" dict (.Values.aiGateway | default dict) }}
         {{- if $aiGatewayEnabled }}
         {{- if or (not (get $gwSecret "enabled")) (empty (get $gwSecret "annotations")) }}
         {{- include "logfire.gatewaySecretChecksumAnnotations" (dict "ctx" .) | nindent 8 }}

@@ -1,6 +1,6 @@
 {{- $serviceName := "logfire-otel-collector" }}
 {{- $collectorValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson }}
-{{- $otelCollector := (include "logfire.telemetry.collector" . | fromJson).config | default dict }}
+{{- $otelCollector := dig "collector" dict (.Values.telemetry | default dict) }}
 {{- $queueStorage := get $otelCollector "queueStorage" | default dict }}
 {{- $promRaw := index $otelCollector "prometheus" }}
 {{- $promValues := kindIs "map" $promRaw | ternary $promRaw (dict) }}
@@ -147,7 +147,7 @@ spec:
       {{- $nodeSpread := dict "maxSkew" 1 "topologyKey" "kubernetes.io/hostname" "whenUnsatisfiable" "ScheduleAnyway" "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" $serviceName)) }}
       {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName "defaultTopologySpreadConstraints" (list $nodeSpread)) | nindent 6}}
       {{- $otelImage := get $otelCollector "image" | default dict }}
-      {{- $collectorResourceAttributes := include "logfire.telemetry.resourceAttributes" . | fromJson }}
+      {{- $collectorResourceAttributes := dig "resourceAttributes" dict (.Values.telemetry | default dict) }}
       {{- $extraEnv := include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
       {{- $envState := dict "hasOtelResourceAttributes" false "hasGoMemLimit" false }}
       {{- range fromYamlArray $extraEnv }}

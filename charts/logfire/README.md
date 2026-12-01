@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.3-rc.2](https://img.shields.io/badge/Version-0.16.3--rc.2-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.17.0-rc.1](https://img.shields.io/badge/Version-0.17.0--rc.1-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 

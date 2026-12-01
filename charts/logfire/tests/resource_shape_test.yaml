@@ -3,7 +3,8 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
+  admin:
+    email: test@example.com
   objectStore:
     uri: s3://test-bucket
 
@@ -191,10 +192,11 @@ tests:
           path: kind
           value: Deployment
 
-  - it: the otel_collector.prometheus false shorthand leaves the exporter off
+  - it: the telemetry.collector.prometheus false shorthand leaves the exporter off
     set:
-      otel_collector:
-        prometheus: false
+      telemetry:
+        collector:
+          prometheus: false
     templates:
       - templates/logfire-otel-collector.yaml
     documentSelector:
@@ -272,7 +274,8 @@ tests:
 
   - it: a false group mapping is left out
     set:
-      groupOrganizationMapping: false
+      auth:
+        groupOrganizationMapping: false
     templates:
       - templates/logfire-backend.yaml
     documentSelector:
@@ -287,12 +290,13 @@ tests:
 
   - it: false project roles keep the organization role
     set:
-      groupOrganizationMapping:
-        - group_id: admins
-          organization_roles:
-            - organization_name: acme
-              role: admin
-              project_roles: false
+      auth:
+        groupOrganizationMapping:
+          - group_id: admins
+            organization_roles:
+              - organization_name: acme
+                role: admin
+                project_roles: false
     templates:
       - templates/logfire-backend.yaml
     documentSelector:

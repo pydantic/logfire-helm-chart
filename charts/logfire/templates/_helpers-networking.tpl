@@ -234,10 +234,10 @@ backend, the intake OAuth metadata, the SDK's token check and the health check. 
 
 {{/* Public AI gateway resource URL (RFC 8707 audience). */}}
 {{- define "logfire.gatewayOauthResourceUrl" -}}
-{{- $gwOauth := include "logfire.aiGateway.oauth" . | fromJson -}}
+{{- $gwOauth := dig "oauth" dict (.Values.aiGateway | default dict) -}}
 {{- if get $gwOauth "resourceUrl" -}}
 {{- get $gwOauth "resourceUrl" -}}
-{{- else if (include "logfire.aiGateway.enabled" .) -}}
+{{- else if (include "logfire.aiGatewayEnabled" .) -}}
 {{- printf "%s/proxy" (include "logfire.url" . | trim) -}}
 {{- end -}}
 {{- end -}}

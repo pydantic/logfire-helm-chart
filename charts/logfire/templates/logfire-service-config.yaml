@@ -4,9 +4,9 @@
 {{- $queryApiValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" "logfire-ff-query-api") | fromJson -}}
 {{- $queryApiAutoscaling := get $queryApiValues "autoscaling" | default dict -}}
 {{- $queryApiMaxCount := coalesce (get $queryApiAutoscaling "maxReplicas") (get $queryApiValues "replicas") 1 -}}
-{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . -}}
-{{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" . -}}
-{{- $remoteMcpEnabled := include "logfire.mcp.enabled" . -}}
+{{- $aiGatewayEnabled := include "logfire.aiGatewayEnabled" . -}}
+{{- $aiGatewayProxyTimeout := dig "proxyTimeout" "600s" (.Values.aiGateway | default dict) -}}
+{{- $remoteMcpEnabled := include "logfire.mcpEnabled" . -}}
 {{- $fleetEnabled := include "logfire.fleet.enabled" . | eq "true" -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}

@@ -14,7 +14,7 @@ import pytest
 
 pytestmark = pytest.mark.anyio
 
-# Must match the deployment's public URL (ci-values: gateway.hostnames with TLS on).
+# Must match the deployment's public URL (ci-values: public.hostname with public.tls: true).
 PUBLIC_URL = os.environ.get("LOGFIRE_PUBLIC_URL", "https://logfire.example.com")
 
 

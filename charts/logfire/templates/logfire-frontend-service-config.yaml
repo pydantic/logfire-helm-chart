@@ -6,7 +6,7 @@
 {{- range (include "logfire.intake_hostnames" . | fromJson).hosts -}}
   {{- $connectUrls = printf "%s %s://%s" $connectUrls ($tls | ternary "https" "http") . -}}
 {{- end -}}
-{{- $gatewayCimdEnabled := and $tls (not (empty (include "logfire.aiGateway.enabled" .))) -}}
+{{- $gatewayCimdEnabled := and $tls (not (empty (include "logfire.aiGatewayEnabled" .))) -}}
 {{- $gatewayClientId := printf "%s/clients/logfire-gateway.json" (include "logfire.url" .) -}}
 {{/* The frontend publishes the token in config.1.js. The chart derives the default from the
 release so the ConfigMap checksum stays stable when a render has no cluster to look up. */}}

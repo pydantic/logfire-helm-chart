@@ -184,13 +184,13 @@ gateway:
   enabled: false
 ```
 
-If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`). Existing installs using `ingress.hostnames` / `ingress.tls` or `gateway.hostnames` / `gateway.tls` continue to upgrade unchanged while `public.hostname` and `public.tls` are left unset.
+If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`).
 
 #### Gateway listeners and `sectionName`
 
 The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
 
-The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.deployMaildev` and `maildev.hostname` (or legacy `gateway.maildevHostname`), the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
+The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.deployMaildev` and `maildev.hostname`, the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
 
 Leave `gateway.sectionName` empty to attach the HTTPRoute to the whole Gateway. Set it to `<name>` to attach each route to the listeners of its own hostnames, or to the name of one listener (such as `<name>-1`, when `public.intake` is empty) to attach to that listener only. Any other name fails the render. For an existing Gateway (`gateway.create: false`), `gateway.sectionName` is used as given.
 
@@ -221,7 +221,7 @@ An ingest-only hostname gets its own `HTTPRoute` (or Ingress rules) for the OTLP
 - Ingest-only hostnames are allowed in the browser's `connect-src` CSP, and are excluded from CORS origins, Dex redirect URIs, and nginx `server_name`.
 - The first entry is the default intake OAuth resource (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the browser telemetry (`rumExport`) target, so browsers must be able to reach it.
 - On an Ingress, `/.well-known/oauth-protected-resource/v1` uses `pathType: ImplementationSpecific` to stay compatible with ingress-nginx versions that reject a dot in `Exact` paths ([kubernetes/ingress-nginx#13798](https://github.com/kubernetes/ingress-nginx/pull/13798)); all other intake paths use `Exact`.
-- With `dev.deployMaildev` and `public.intake`, the MailDev route renders only when `maildev.hostname` (or legacy `ingress.maildevHostname` / `gateway.maildevHostname`) is set to its own hostname.
+- With `dev.deployMaildev` and `public.intake`, the MailDev route renders only when `maildev.hostname` is set to its own hostname.
 - Render fails if an entry is not a bare lowercase DNS name, repeats an earlier entry, overlaps with a UI hostname, or exceeds 16 entries on a Gateway.
 
 #### Strict host enforcement (`public.strictHost`)
@@ -904,14 +904,16 @@ logfire.info('Hello, {place}!', place='World')
 
 For other languages, see the [Logfire documentation](https://pydantic.dev/docs/logfire/get-started/).
 
-## Migrating from 0.15 to 0.16
+## Migrating to 0.17
 
-Chart `0.16` consolidates top-level configuration into domain blocks. Existing `0.15` values continue to work throughout `0.16.x` (with deprecation warnings printed in `NOTES.txt`), and the deprecated keys will be removed in `0.17.0`. Setting both a deprecated key and its `0.16` replacement to conflicting non-default values fails at render time.
+Chart `0.16` introduced consolidated domain blocks (`public`, `postgres`, `redis`, `admin`, `auth`, `aiGateway`, `mcp`, `telemetry`, `fusionfire`, `smtp`, `maildev.hostname`) while keeping `0.15` keys working with deprecation warnings. Chart `0.17` removes the deprecated `0.15` keys and fails fast with a migration message if any customized legacy key is still set.
 
-| Deprecated `0.15` key | Replacement in `0.16` |
+Migrate values to the consolidated keys while on `0.16.x` (or before upgrading directly to `0.17.0`):
+
+| Removed `0.15` key | Replacement in `0.16+` |
 | --- | --- |
 | `ingress.hostnames`, `gateway.hostnames` | `public.hostname`, `public.aliases` |
-| `ingress.tls` / `gateway.tls` (when setting public scheme) | `public.tls` |
+| `ingress.tls` / `gateway.tls` (for public URL scheme) | `public.tls` (keep `ingress.tls: false` / `gateway.tls: false` only for upstream TLS termination) |
 | `ingress.maildevHostname`, `gateway.maildevHostname` | `maildev.hostname` |
 | `postgresDsn`, `postgresFFDsn`, `postgresSessionDsn`, `postgresFFSessionDsn` | `postgres.dsn`, `postgres.ffDsn`, `postgres.sessionDsn`, `postgres.ffSessionDsn` |
 | `postgresSecret` | `postgres.existingSecret` |
