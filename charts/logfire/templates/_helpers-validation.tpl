@@ -287,7 +287,18 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
         "%s It must also hold logfire-slack-client-secret and logfire-slack-signing-secret keys when integrations.slack.clientId is set, unless those values set valueFrom."
         $msg -}}
   {{- end -}}
+  {{- if (include "logfire.fleet.enabled" . | eq "true") -}}
+    {{- $msg = printf
+        "%s It must also hold a logfire-fleet-transport-token key of at least 32 characters when fleet.enabled."
+        $msg -}}
+  {{- end -}}
   {{- fail $msg -}}
+{{- end -}}
+{{- if (include "logfire.fleet.enabled" . | eq "true") -}}
+  {{- $fleetUrl := include "logfire.fleet.opampUrl" . | trim -}}
+  {{- if not (regexMatch "^wss?://[^/@#?]+/v1/opamp$" $fleetUrl) -}}
+    {{- fail (printf "fleet.opampUrl must be a ws:// or wss:// URL whose path is /v1/opamp, got %q." $fleetUrl) -}}
+  {{- end -}}
 {{- end -}}
 {{- $gatewaySecret := include "logfire.aiGateway.existingSecret" . | fromJson -}}
 {{- if and (include "logfire.aiGateway.enabled" .) (get $gatewaySecret "enabled")

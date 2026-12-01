@@ -62,6 +62,27 @@ async def test_frontend_shell_serves_the_spa(client: httpx.AsyncClient) -> None:
     assert "text/html" in response.headers.get("content-type", ""), response.headers
 
 
+async def test_opamp_route_reaches_the_opamp_server(client: httpx.AsyncClient) -> None:
+    """`/v1/opamp` must reach logfire-opamp, not the backend's `/v1/` catch-all."""
+    response = await client.get("/v1/opamp")
+    assert response.status_code == 400, response.text
+    assert "websocket" in response.text.lower(), response.text
+
+
+async def test_opamp_upgrade_requires_a_credential(client: httpx.AsyncClient) -> None:
+    response = await client.get(
+        "/v1/opamp",
+        headers={
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+        },
+    )
+    assert response.status_code == 401, response.text
+    assert response.headers.get("www-authenticate", "").lower().startswith("bearer"), response.headers
+
+
 @pytest.mark.parametrize("path", ["/.well-known/passkey-endpoints", "/.well-known/oauth-client/logfire-cli"])
 async def test_backend_well_known_documents_are_routed_to_the_backend(client: httpx.AsyncClient, path: str) -> None:
     """Without a route the frontend answers with its HTML shell and status 200."""
