@@ -9,48 +9,9 @@ transport token. It reads and writes the crud database, whose Fleet tables
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $servicePort := include "logfire.fleet.controlPort" . | int }}
 {{- include "logfire.validateConfig" . -}}
-apiVersion: v1
-kind: Service
-metadata:
-  name: {{ $serviceName }}
-  labels:
-    {{- include "logfire.labels" . | nindent 4 }}
-    app.kubernetes.io/component: {{ $serviceName }}
-  annotations:
-    {{- include "logfire.serviceAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
-spec:
-  selector:
-    {{- include "logfire.selectorLabels" . | nindent 4 }}
-    app.kubernetes.io/component: {{ $serviceName }}
-  ports:
-  - port: {{ $servicePort }}
-    targetPort: {{ $servicePort }}
-    name: "http"
-  {{- include "logfire.inClusterTls.https.servicePort" (dict "ctx" . "targetPort" "https") | nindent 2 }}
-  type: ClusterIP
+{{- include "logfire.clusterIpService" (dict "ctx" . "serviceName" $serviceName "port" $servicePort) }}
 ---
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: {{ $serviceName }}
-  labels:
-    {{- include "logfire.labels" . | nindent 4 }}
-    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
-    app.kubernetes.io/component: {{ $serviceName }}
-  annotations:
-    {{- include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" $serviceName "secretSources" (list "postgres" "existing")) | nindent 4 }}
-spec:
-  {{- include "logfire.replicas" (dict "Values" .Values "serviceName" $serviceName) | nindent 2 }}
-  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
-  selector:
-    matchLabels:
-      {{- include "logfire.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: {{ $serviceName }}
+{{ include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing") "strategy" (dict "type" "RollingUpdate" "rollingUpdate" (dict "maxUnavailable" 0 "maxSurge" 1))) }}
   template:
     metadata:
       annotations:
@@ -62,9 +23,7 @@ spec:
         {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
       labels:
-        {{- include "logfire.selectorLabels" . | nindent 8 }}
-        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
-        app.kubernetes.io/component: {{ $serviceName }}
+        {{- include "logfire.podLabelsBlock" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
     spec:
       {{- include "logfire.standardPodSpecFields" (dict "ctx" . "serviceName" $serviceName) | nindent 6 }}
       containers:
@@ -115,14 +74,7 @@ spec:
               value: '[{"name": "local", "frontend_host": "{{ include "logfire.url" . }}", "api_host": "{{ include "logfire.url" . }}", "auth_host": "{{ include "logfire.url" . }}"}]'
             - name: PGAPPNAME
               value: {{ $serviceName }}
-            - name: CRUD_PG_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "logfire.postgresSecretName" . }}
-                  key: postgresDsn
-            {{- with (include "logfire.crudPgTopologyEnv" $ | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
+            {{- include "logfire.crudPgDsnEnv" . | nindent 12 }}
             # Reports, desired reads, deliveries and claims share this pool. The OpAMP servers'
             # leases have their own two connections, so a busy pool doesn't fence them.
             - name: CRUD_PG_POOL_MAX_CONNECTIONS
@@ -149,28 +101,15 @@ spec:
                   name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-fleet-transport-token") }}
                   key: logfire-fleet-transport-rotating-token
                   optional: true
-            {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
-            - name: HTTPS_PORT
-              value: "{{ .Values.inClusterTls.httpsPort }}"
-            - name: TLS_CERT_PATH
-              value: "/etc/tls/tls.crt"
-            - name: TLS_KEY_PATH
-              value: "/etc/tls/tls.key"
-            {{- end }}
+            {{- include "logfire.inClusterTls.serverEnv" (dict "ctx" .) | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end }}
           volumeMounts:
-            {{- include "logfire.tmpVolumeMounts" . | nindent 12 }}
-            {{- include "logfire.inClusterTls.caBundle.volumeMount" (dict "ctx" . "mountPath" "/etc/logfire/incluster-ca") | nindent 12 }}
-            {{- include "logfire.trustedCa.volumeMount" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
-            {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "mountPath" "/etc/tls") | nindent 12 }}
+            {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 12 }}
       volumes:
-        {{- include "logfire.tmpVolume" . | nindent 8 }}
-        {{- include "logfire.inClusterTls.caBundle.volume" (dict "ctx" .) | nindent 8 }}
-        {{- include "logfire.trustedCa.volumes" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
-        {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
+        {{- include "logfire.standardVolumes" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 8 }}
       terminationGracePeriodSeconds: 30
 {{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}
 {{- end }}
