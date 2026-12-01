@@ -63,8 +63,15 @@ metadata:
     app.kubernetes.io/component: logfire-frontend-nginx-config
 data:
   {{- $inClusterTlsEnabled := (include "logfire.inClusterTls.enabled" . | eq "true") }}
+  {{- $wsConnectUrls := "" }}
+  {{- range $hostnames }}
+    {{- $wsConnectUrls = printf "%s %s://%s" $wsConnectUrls $wsProtocol . }}
+  {{- end }}
+  {{- $cspPrefix := printf "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' %s%s https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src" $connectUrls $wsConnectUrls }}
+  {{- $cspDefaultImgSrc := "'self' https://cdn.jsdelivr.net/ https://github.com https://avatars.githubusercontent.com https://*.slack-edge.com blob: data:" }}
+  {{- $cspTail := "base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors" }}
   nginx.conf: |
-    worker_processes {{ dig "nginx" "workerProcesses" "auto" (index .Values "logfire-frontend-service" | default dict) }};
+    worker_processes {{ dig "nginx" "workerProcesses" "1" (index .Values "logfire-frontend-service" | default dict) }};
     error_log stderr notice;
 
 
@@ -74,7 +81,7 @@ data:
 
     events {
         multi_accept        on;
-        worker_connections  1024;
+        worker_connections  8192;
         use                 epoll;
     }
 
@@ -91,6 +98,7 @@ data:
         tcp_nopush            on;
         tcp_nodelay           on;
         client_max_body_size  0;
+        server_tokens         off;
 
         include /etc/nginx/mime.types;
 
@@ -123,7 +131,6 @@ data:
             server {{ $backendHost }}:{{ include "logfire.port" (dict "root" . "port" 8000) }};
         }
 
-
         {{- if $inClusterTlsEnabled }}
         server {
             listen 8080 reuseport backlog=4096;
@@ -139,21 +146,31 @@ data:
                 return 404;
             }
         }
+        {{- end }}
 
         server {
             server_name {{ include "logfire.all_hostnames_string" . }};
+            {{- if $inClusterTlsEnabled }}
             listen {{ .Values.inClusterTls.httpsPort }} ssl reuseport backlog=4096;
+            {{- else }}
+            listen 8080 reuseport backlog=4096;
+            {{- end }}
             http2 on;
             access_log /dev/stdout logfire;
 
+            {{- if $inClusterTlsEnabled }}
             ssl_certificate /etc/nginx/tls/tls.crt;
             ssl_certificate_key /etc/nginx/tls/tls.key;
             ssl_protocols TLSv1.2 TLSv1.3;
+            {{- end }}
 
             root /usr/share/nginx/html; # Root directory for the static files
 
             gzip on;
+            gzip_proxied any;
+            gzip_vary on;
             gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
+            gzip_static on;
 
             location = /health {
                 add_header Content-Type text/plain;
@@ -185,10 +202,10 @@ data:
                 add_header X-Content-Type-Options "nosniff" always;
                 add_header Access-Control-Allow-Origin "null" always;
             }
-            
-            # Location block for static assets (JS, CSS, images)
+
+            # Location block for static assets (JS, CSS, images, WASM, fonts)
             # These can be cached for longer as they have hashed names
-            location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg)$ {
+            location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|wasm|woff2?|ttf)$ {
                 expires 30d;
                 add_header X-Content-Type-Options "nosniff" always;
                 add_header Cache-Control "public, max-age=2592000";
@@ -239,11 +256,8 @@ data:
             }
 
             # Media frames for remote images and audio. Each page runs only its own two inline scripts,
-
             # so `script-src` lists their hashes. The response sandbox matches the `sandbox` attribute of
-
             # the app's iframe, so a direct navigation also runs in an opaque origin.
-
             location /image-iframe.html {
                 add_header "Cache-Control" "no-store";
                 try_files /image-iframe.html =404;
@@ -311,7 +325,7 @@ data:
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
                 add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https://cdn.jsdelivr.net/ https://github.com https://avatars.githubusercontent.com https://*.slack-edge.com blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors 'self';" always;
+                add_header Content-Security-Policy "{{ $cspPrefix }} {{ $cspDefaultImgSrc }};{{ $cspTail }} 'self';" always;
             }
 
             # Main location block for the app
@@ -327,7 +341,8 @@ data:
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
                 add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https: blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors 'self';" always;
+                add_header X-Frame-Options "DENY" always;
+                add_header Content-Security-Policy "{{ $cspPrefix }} 'self' https: blob: data:;{{ $cspTail }} 'self';" always;
             }
 
             # Fallback location for public trace pages: allows iframes from any origin.
@@ -337,7 +352,7 @@ data:
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
                 add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https://cdn.jsdelivr.net/ https://github.com https://avatars.githubusercontent.com https://*.slack-edge.com blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors *;" always;
+                add_header Content-Security-Policy "{{ $cspPrefix }} {{ $cspDefaultImgSrc }};{{ $cspTail }} *;" always;
             }
 
             # Fallback location for SPA routing
@@ -347,7 +362,7 @@ data:
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
                 add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https://cdn.jsdelivr.net/ https://github.com https://avatars.githubusercontent.com https://*.slack-edge.com blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors 'self';" always;
+                add_header Content-Security-Policy "{{ $cspPrefix }} {{ $cspDefaultImgSrc }};{{ $cspTail }} 'self';" always;
             }
 
             error_page 404 = @notfound;
@@ -359,225 +374,5 @@ data:
 
             # Security Headers
             add_header X-Content-Type-Options "nosniff" always;
-
         }
-        {{- else }}
-        server {
-            server_name {{ include "logfire.all_hostnames_string" . }};
-            listen 8080 reuseport backlog=4096;
-            http2 on;
-            access_log /dev/stdout logfire;
-
-            root /usr/share/nginx/html; # Root directory for the static files
-
-            gzip on;
-            gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
-
-            location = /health {
-                add_header Content-Type text/plain;
-                return 200 "ok\n";
-            }
-
-            {{- if $gatewayCimdEnabled }}
-            # OAuth Client ID Metadata Document used by the Gateway CLI.
-            location = /clients/logfire-gateway.json {
-                default_type application/json;
-                add_header Cache-Control "public, max-age=300";
-                add_header X-Content-Type-Options "nosniff" always;
-                return 200 '{{ $gatewayClientMetadata | toJson }}';
-            }
-            {{- end }}
-
-            # Enhanced JSON view render worker. This worker executes saved/transpiled
-            # view code, so it gets a tighter policy than the main app chunks.
-            location ~ "^/assets/safe-render-.+\.js$" {
-                expires 30d;
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Cache-Control "public, max-age=2592000";
-                add_header Content-Security-Policy "default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'; child-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'; frame-ancestors 'none';" always;
-            }
-
-            # Custom panels static assets - must come before general static assets
-            # to ensure this more specific rule takes precedence
-            location ~ "^/custom-panels/.+\.(js|css|png|jpg|jpeg|gif|ico|svg)$" {
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Access-Control-Allow-Origin "null" always;
-            }
-            
-            # Location block for static assets (JS, CSS, images)
-            # These can be cached for longer as they have hashed names
-            location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg)$ {
-                expires 30d;
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Cache-Control "public, max-age=2592000";
-            }
-
-            location = /frontend-assets.txt {
-                default_type text/plain;
-                add_header Cache-Control "no-store";
-                add_header X-Content-Type-Options "nosniff" always;
-                try_files /frontend-assets.txt =404;
-            }
-
-            location = /version.json {
-                root /tmp/nginx;
-                default_type application/json;
-                add_header Cache-Control "no-store" always;
-                add_header X-Content-Type-Options "nosniff" always;
-                try_files /version.json =404;
-            }
-
-            location ~ "^/(?<agent_setup_org>[a-z0-9-]+)/(?<agent_setup_project>[a-z0-9-]+)/agent-setup\.md\.?$" {
-                access_log off;
-                proxy_pass {{ include "logfire.scheme" . }}://logfire_backend/ui-api/agent-setup/$agent_setup_org/$agent_setup_project.md$is_args$args;
-                {{- if $inClusterTlsEnabled }}
-                proxy_ssl_verify on;
-                proxy_ssl_trusted_certificate /etc/nginx/ca/ca.crt;
-                proxy_ssl_server_name on;
-                proxy_ssl_name {{ $backendHost }};
-                {{- end }}
-                proxy_set_header Host {{ $backendHost }};
-                proxy_set_header X-Forwarded-Host $logfire_forwarded_host;
-                proxy_set_header X-Real-IP $remote_addr;
-                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-                proxy_set_header X-Forwarded-Proto {{ $tls | ternary "https" "http" }};
-            }
-
-            # rrweb creates an about:blank iframe under this document. That inner frame inherits
-            # this policy, so recorded HTTPS images do not widen the app CSP.
-            location = /replay-frame.html {
-                add_header "Cache-Control" "no-store" always;
-                try_files /replay-frame.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Referrer-Policy "no-referrer" always;
-                add_header Content-Security-Policy "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src $replay_frame_img_src; font-src 'self'; media-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self';" always;
-            }
-
-            # Media frames for remote images and audio. Each page runs only its own two inline scripts,
-
-            # so `script-src` lists their hashes. The response sandbox matches the `sandbox` attribute of
-
-            # the app's iframe, so a direct navigation also runs in an opaque origin.
-
-            location /image-iframe.html {
-                add_header "Cache-Control" "no-store";
-                try_files /image-iframe.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'none'; script-src 'sha256-ekqYBqRU7u9FG58Nji5aLDxY5WxiCnQyw6wZ2uwmHzk=' 'sha256-TvL4+zs/VYEyFvX5mv/ieqIK4fmgC1wMMQOJJIulOyQ='; style-src 'unsafe-inline'; img-src *; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts;" always;
-            }
-
-            location /audio-iframe.html {
-                add_header "Cache-Control" "no-store";
-                try_files /audio-iframe.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'none'; script-src 'sha256-4/hkgbu73IVXUMkGTDc0zVsjwf4W+3UwwFYJf8p3mwE=' 'sha256-JChnu3FZ+vuRqeURwiDEAxEh9+wRnh8CjNBsiWaQ77w='; style-src 'unsafe-inline'; media-src *; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts allow-downloads;" always;
-            }
-
-            # custom panels iframe
-            location /custom-components-iframe.html {
-                add_header "Cache-Control" "no-store";
-                try_files /custom-components-iframe.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Cross-Origin-Opener-Policy "same-origin" always;
-                add_header Referrer-Policy "no-referrer" always;
-                # The frame narrows network access to the organization's allowed hosts.
-                # Trusted Types and the frame policy prevent access through a nested document.
-                add_header X-DNS-Prefetch-Control "off" always;
-                add_header Content-Security-Policy-Report-Only "connect-src 'none'; img-src data: blob:; media-src data: blob:" always;
-                add_header Content-Security-Policy "default-src 'self'; script-src 'self' blob: 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src *; worker-src 'self' blob:; require-trusted-types-for 'script'; trusted-types default; font-src 'self'; object-src 'none'; frame-src 'none'; img-src *; media-src *; base-uri 'self'; form-action 'self'; manifest-src 'self'; frame-ancestors 'self'; sandbox allow-scripts;" always;
-            }
-
-            # Serve the generated config file from the ephemeral directory:
-            location = /config.1.js {
-                alias /opt/nginx/config.1.js;
-                default_type application/javascript;
-                add_header Cache-Control "no-store";
-                add_header X-Content-Type-Options "nosniff" always;
-            }
-
-            location /genai-prices/data.json {
-              rewrite /genai-prices/data.json /pydantic/genai-prices/main/prices/new_data/v2/data.json  break;
-              proxy_pass https://raw.githubusercontent.com;
-              proxy_redirect off;
-
-              add_header X-Content-Type-Options "nosniff" always;
-            }
-
-            # OAuth consent/device screens render third-party OAuth client logos.
-            location ~ ^/auth/(oauth-consent|oauth-device)$ {
-                try_files $uri @auth_index;
-            }
-
-            location ~ "^/public-trace/[^\/]+$" {
-                try_files $uri @public_trace_index;
-            }
-
-            location = / {
-                add_header "Cache-Control" "no-store";
-                try_files /index.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https://cdn.jsdelivr.net/ https://github.com https://avatars.githubusercontent.com https://*.slack-edge.com blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors 'self';" always;
-            }
-
-            # Main location block for the app
-            location / {
-                index index.html index.htm;
-                try_files $uri $uri/ @index;
-            }
-
-            # Fallback location for OAuth auth screens that need broader remote image support.
-            location @auth_index {
-                add_header "Cache-Control" "no-store";
-                try_files /index.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https: blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors 'self';" always;
-            }
-
-            # Fallback location for public trace pages: allows iframes from any origin.
-            location @public_trace_index {
-                add_header "Cache-Control" "no-store";
-                try_files /index.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https://cdn.jsdelivr.net/ https://github.com https://avatars.githubusercontent.com https://*.slack-edge.com blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors *;" always;
-            }
-
-            # Fallback location for SPA routing
-            location @index {
-                add_header "Cache-Control" "no-store";
-                try_files /index.html =404;
-
-                add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
-                add_header X-Content-Type-Options "nosniff" always;
-                add_header Content-Security-Policy "default-src 'self';script-src 'self' 'unsafe-inline' 'unsafe-eval';style-src 'self' 'unsafe-inline';connect-src 'self' {{ $connectUrls }}{{ range $hostnames }} {{ $wsProtocol }}://{{ . }}{{ end }} https://esm.sh;worker-src 'self' blob:;trusted-types default logfirePolicy 'allow-duplicates' tokenizeToString standaloneColorizer editorViewLayer domLineBreaksComputer diffReview  diffEditorWidget  editorGhostText stickyScrollViewLayer defaultWorkerFactory LanguageTool_Executor_Policy richScreenReaderContent dompurify iconify ProseMirrorClipboard;font-src 'self';object-src 'none';frame-src 'self';img-src 'self' https://cdn.jsdelivr.net/ https://github.com https://avatars.githubusercontent.com https://*.slack-edge.com blob: data:;base-uri 'self';form-action 'self';manifest-src 'self';frame-ancestors 'self';" always;
-            }
-
-            error_page 404 = @notfound;
-            location @notfound {
-                add_header Cache-Control "no-cache, no-store" always;
-                add_header X-Content-Type-Options "nosniff" always;
-                return 404;
-            }
-
-            # Security Headers
-            add_header X-Content-Type-Options "nosniff" always;
-
-        }
-        {{- end }}
     }

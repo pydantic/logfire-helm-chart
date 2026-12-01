@@ -1172,10 +1172,10 @@ logfire-remote-mcp:
 #     # -- Service annotations
 #     annotations: {}
 #   nginx:
-#     # -- Number of nginx worker processes, `auto` or a positive integer. `auto`
-#     # starts one worker per node CPU and ignores the CPU limit. Each worker adds
-#     # memory, so set a number on large nodes to stay under the memory limit.
-#     workerProcesses: auto
+#     # -- Number of nginx worker processes, `auto` or a positive integer. Defaults
+#     # to `1` so a pod with a small CPU limit does not spawn one worker per node
+#     # CPU; increase if a single worker becomes CPU-bound.
+#     workerProcesses: 1
 #   replicas: 1
 #   resources:
 #     cpu: "100m"
