@@ -183,7 +183,7 @@ tests:
             port: 8444
             targetPort: 8444
             protocol: TCP
-            appProtocol: HTTP2
+            appProtocol: tls
         documentSelector:
           path: kind
           value: Service
@@ -268,7 +268,7 @@ tests:
           path: spec.rules[1].http.paths
           content:
             path: /opentelemetry.proto.collector.trace.v1.TraceService
-            pathType: Prefix
+            pathType: ImplementationSpecific
             backend:
               service:
                 name: logfire-service
@@ -281,7 +281,7 @@ tests:
           path: spec.rules[1].http.paths
           content:
             path: /opentelemetry.proto.collector.logs.v1.LogsService
-            pathType: Prefix
+            pathType: ImplementationSpecific
             backend:
               service:
                 name: logfire-service
@@ -294,7 +294,7 @@ tests:
           path: spec.rules[1].http.paths
           content:
             path: /opentelemetry.proto.collector.metrics.v1.MetricsService
-            pathType: Prefix
+            pathType: ImplementationSpecific
             backend:
               service:
                 name: logfire-service
@@ -363,7 +363,7 @@ tests:
           path: metadata.name
           value: logfire-ingress-grpc
 
-  - it: lets grpcIngest.ingressAnnotations override inherited and automatic annotations
+  - it: lets grpcIngest.ingressAnnotations override inherited and automatic annotations and unset keys with null
     set:
       sizingPreset: tiny
       ingress:
@@ -371,12 +371,18 @@ tests:
         hostnames:
           - logfire.example.com
         annotations:
+          cert-manager.io/cluster-issuer: letsencrypt-prod
+          kubernetes.io/tls-acme: "true"
+          nginx.ingress.kubernetes.io/rewrite-target: /$1
           nginx.ingress.kubernetes.io/whitelist-source-range: 10.0.0.0/8
+          nginx.ingress.kubernetes.io/custom-keep: keep-me
+          nginx.ingress.kubernetes.io/custom-drop: drop-me
       grpcIngest:
         enabled: true
         ingressAnnotations:
           nginx.ingress.kubernetes.io/backend-protocol: GRPCS
           nginx.ingress.kubernetes.io/whitelist-source-range: 10.1.0.0/16
+          nginx.ingress.kubernetes.io/custom-drop: null
     templates:
       - templates/logfire-api-ingress.yaml
     asserts:
@@ -389,6 +395,32 @@ tests:
       - equal:
           path: metadata.annotations["nginx.ingress.kubernetes.io/whitelist-source-range"]
           value: 10.1.0.0/16
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress-grpc
+      - equal:
+          path: metadata.annotations["nginx.ingress.kubernetes.io/custom-keep"]
+          value: keep-me
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress-grpc
+      - notExists:
+          path: metadata.annotations["cert-manager.io/cluster-issuer"]
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress-grpc
+      - notExists:
+          path: metadata.annotations["kubernetes.io/tls-acme"]
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress-grpc
+      - notExists:
+          path: metadata.annotations["nginx.ingress.kubernetes.io/rewrite-target"]
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress-grpc
+      - notExists:
+          path: metadata.annotations["nginx.ingress.kubernetes.io/custom-drop"]
         documentSelector:
           path: metadata.name
           value: logfire-ingress-grpc

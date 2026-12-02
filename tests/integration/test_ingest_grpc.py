@@ -13,7 +13,9 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_grpc_traces_endpoint_accepts_payload(write_token: str) -> None:
-    endpoint = os.environ.get("LOGFIRE_GRPC_ENDPOINT", "localhost:8444")
+    endpoint = os.environ.get("LOGFIRE_GRPC_ENDPOINT")
+    if not endpoint:
+        pytest.skip("LOGFIRE_GRPC_ENDPOINT is not set (grpcIngest is disabled)")
 
     provider = TracerProvider(
         resource=Resource.create({"service.name": "helm-it-ingest-grpc"})

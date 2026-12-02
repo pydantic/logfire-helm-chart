@@ -72,11 +72,26 @@ backend protocol is corrected for gRPC, and `grpcIngest.ingressAnnotations`
 overrides both for protocol-specific tuning.
 */}}
 {{- $allGrpcHosts := concat $hosts $intakeHosts -}}
-{{- $grpcAnnotations := deepCopy (.Values.ingress.annotations | default dict) -}}
+{{- /*
+Strip annotations that conflict across a second Ingress sharing `spec.tls[0].secretName`
+(e.g. cert-manager ingress-shim) or rewrite/corrupt OTLP gRPC method paths.
+*/}}
+{{- $grpcAnnotations := dict -}}
+{{- range $k, $v := (.Values.ingress.annotations | default dict) -}}
+  {{- if not (or (hasPrefix "cert-manager.io/" $k) (eq $k "kubernetes.io/tls-acme") (eq $k "nginx.ingress.kubernetes.io/rewrite-target") (eq $k "nginx.ingress.kubernetes.io/use-regex")) -}}
+    {{- $_ := set $grpcAnnotations $k $v -}}
+  {{- end -}}
+{{- end -}}
 {{- if or (eq $ingressClassName "") (contains "nginx" $ingressClassName) -}}
   {{- $_ := set $grpcAnnotations "nginx.ingress.kubernetes.io/backend-protocol" (ternary "GRPCS" "GRPC" (include "logfire.inClusterTls.enabled" . | eq "true")) -}}
 {{- end -}}
-{{- $grpcAnnotations = merge (deepCopy (dig "ingressAnnotations" (dict) (.Values.grpcIngest | default dict))) $grpcAnnotations }}
+{{- range $k, $v := (dig "ingressAnnotations" (dict) (.Values.grpcIngest | default dict)) -}}
+  {{- if kindIs "invalid" $v -}}
+    {{- $_ := unset $grpcAnnotations $k -}}
+  {{- else -}}
+    {{- $_ := set $grpcAnnotations $k $v -}}
+  {{- end -}}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -93,13 +108,15 @@ spec:
   ingressClassName: {{ . }}
   {{- end }}
   rules:
+    {{- /* Use ImplementationSpecific rather than Prefix because OTLP/gRPC service paths contain
+    dots, which ingress-nginx v1.12.0–1.12.5 and v1.13.0–1.13.1 reject in Exact/Prefix paths. */}}
     {{- range $allGrpcHosts }}
     - host: {{ . | quote }}
       http:
         paths:
           {{- range include "logfire.grpcIngest.collectorServices" $ | fromJsonArray }}
           - path: /{{ . }}
-            pathType: Prefix
+            pathType: ImplementationSpecific
             backend:
               service:
                 name: logfire-service

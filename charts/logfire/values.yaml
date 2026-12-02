@@ -358,23 +358,26 @@ grpcIngest:
   enabled: false
 
   # -- `appProtocol` set on the gRPC port of the `logfire-service` Service, used by
-  # Gateway/Ingress controllers to select HTTP/2 towards the backend.
-  # Defaults to `kubernetes.io/h2c` (cleartext HTTP/2), or `HTTP2` (HTTP/2 over TLS,
-  # e.g. for GKE Gateway) when `inClusterTls.enabled` is true.
+  # Gateway/Ingress controllers and service meshes to select the backend protocol.
+  # Defaults to `kubernetes.io/h2c` (cleartext HTTP/2), or `tls` when
+  # `inClusterTls.enabled` is true (Istio-safe; set `HTTP2` on controllers such as
+  # GKE Gateway that map `HTTP2` to HTTP/2 over TLS).
   # @default -- "" (auto)
   appProtocol: ""
 
   # -- Annotations for the dedicated gRPC Ingress resource (only rendered when
-  # `ingress.enabled` is true). The gRPC Ingress inherits the main
-  # `ingress.annotations` so host-level access controls keep covering the gRPC
-  # paths; keys set here take precedence over both the inherited annotations and
-  # the automatic nginx `backend-protocol` value.
+  # `ingress.enabled` is true). The gRPC Ingress inherits `ingress.annotations` minus
+  # conflicting singleton/rewrite annotations (`cert-manager.io/*`,
+  # `kubernetes.io/tls-acme`, `nginx.ingress.kubernetes.io/rewrite-target`,
+  # `nginx.ingress.kubernetes.io/use-regex`). Keys set here take precedence over both
+  # inherited and automatic annotations; set a key to `null` to remove it.
   ingressAnnotations: {}
 
   # -- Filters for the gRPC HTTPRoute rule (only used when `gateway.enabled` is
   # true). When unset, the main route inherits `gateway.filters` minus URLRewrite
   # and RequestRedirect, which would rewrite or redirect the OTLP RPC method paths
-  # and break exports. Set this (even to `[]`) to take full control instead.
+  # and break exports. An explicit list (even `[]`) takes full control and also
+  # applies to the gRPC rule on `logfire-intake-httproute`.
   # @default -- nil (inherit the gRPC-safe subset of gateway.filters)
   filters:
 

@@ -330,15 +330,16 @@ so it binds the default.
 {{/*
 appProtocol for the gRPC Service port on logfire-service. Controllers use this to
 select HTTP/2 towards the backend. `kubernetes.io/h2c` is the standard value for
-cleartext HTTP/2; `HTTP2` (h2 over TLS, e.g. GKE) applies when the listener serves
-TLS via inClusterTls.
+cleartext HTTP/2; `tls` applies when the listener serves TLS via inClusterTls
+so service meshes such as Istio do not misparse TLS as cleartext h2c (set
+`grpcIngest.appProtocol: HTTP2` on controllers like GKE Gateway that map HTTP2 to TLS).
 */}}
 {{- define "logfire.grpcIngest.appProtocol" -}}
 {{- $explicit := dig "appProtocol" "" (.Values.grpcIngest | default dict) -}}
 {{- if $explicit -}}
 {{- $explicit -}}
 {{- else if (include "logfire.inClusterTls.enabled" . | eq "true") -}}
-HTTP2
+tls
 {{- else -}}
 kubernetes.io/h2c
 {{- end -}}
