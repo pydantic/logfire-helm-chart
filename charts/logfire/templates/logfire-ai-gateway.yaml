@@ -109,6 +109,36 @@
             value: {{ include "logfire.gatewayOauthResourceUrl" . | trim | quote }}
           - name: GATEWAY_OAUTH_ISSUER
             value: {{ get $gwOauth "issuer" | default (include "logfire.url" .) | trim | quote }}
+          {{- $aiGw := .Values.aiGateway | default dict }}
+          {{- $gwExtraEnv := include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
+          {{- $gwOwnNames := list }}
+          {{- range ($gwExtraEnv | fromYamlArray) }}
+            {{- $gwOwnNames = append $gwOwnNames .name }}
+          {{- end }}
+          {{- if and $aiGw.awsEnvironmentCredentialsEnabled (not (has "GATEWAY_AWS_ENVIRONMENT_CREDENTIALS_ENABLED" $gwOwnNames)) }}
+          - name: GATEWAY_AWS_ENVIRONMENT_CREDENTIALS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- if and $aiGw.blockedUpstreamCidrs (not (has "GATEWAY_BLOCKED_UPSTREAM_CIDRS" $gwOwnNames)) }}
+          - name: GATEWAY_BLOCKED_UPSTREAM_CIDRS
+            value: {{ (kindIs "string" $aiGw.blockedUpstreamCidrs | ternary $aiGw.blockedUpstreamCidrs (join "," $aiGw.blockedUpstreamCidrs)) | quote }}
+          {{- end }}
+          {{- if and $aiGw.routingMetricsEnabled (not (has "ROUTING_METRICS_ENABLED" $gwOwnNames)) }}
+          - name: ROUTING_METRICS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- if and $aiGw.callOutcomeMetricsEnabled (not (has "GATEWAY_CALL_OUTCOME_METRICS_ENABLED" $gwOwnNames)) }}
+          - name: GATEWAY_CALL_OUTCOME_METRICS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- if and $aiGw.endUserBudgetsEnabled (not (has "GATEWAY_END_USER_BUDGETS_ENABLED" $gwOwnNames)) }}
+          - name: GATEWAY_END_USER_BUDGETS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- if and $aiGw.customProviders (not (has "CUSTOM_PROVIDERS_JSON" $gwOwnNames)) }}
+          - name: CUSTOM_PROVIDERS_JSON
+            value: {{ (kindIs "string" $aiGw.customProviders | ternary $aiGw.customProviders (toJson $aiGw.customProviders)) | quote }}
+          {{- end }}
           {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
           - name: IN_CLUSTER_CA_BUNDLE_PATH
             value: /etc/logfire/incluster-ca/ca.crt
@@ -119,6 +149,9 @@
           {{- include "logfire.inClusterTls.serverEnv" (dict "ctx" .) | nindent 10 }}
           {{- end }}
           {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 10 }}
+          {{- with $gwExtraEnv }}
+          {{- . | nindent 10 }}
+          {{- end }}
           volumeMounts:
             {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 12 }}
       volumes:

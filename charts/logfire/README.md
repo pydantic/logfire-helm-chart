@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.4-rc.6](https://img.shields.io/badge/Version-0.16.4--rc.6-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.4-rc.7](https://img.shields.io/badge/Version-0.16.4--rc.7-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -239,8 +239,14 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | ai.vertexAi.projectId | string | `nil` | GCP project ID (`GOOGLE_CLOUD_PROJECT`) for Vertex AI models. Optional on GKE with Workload Identity when ADC supplies the project. |
 | ai.vertexAi.region | string | `nil` | Vertex AI region (`GOOGLE_CLOUD_LOCATION`) for regionally available models. Required when a configured model or fallback uses a regional `google-cloud:` model. |
 | ai.vertexAi.serviceAccountKey | string | `nil` | Service account JSON key (`GOOGLE_VERTEX_SERVICE_ACCOUNT_KEY`) for multi-region Gemini models (such as `google-cloud:gemini-3.5-flash` and `google-cloud:gemini-3.8-flash`) and `google-vertex-openai-chat:` models outside GKE. Regional `google-cloud:` and `anthropic-vertex:` models use Application Default Credentials (GKE Workload Identity or `GOOGLE_APPLICATION_CREDENTIALS`). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
-| aiGateway | object | `{"enabled":false,"existingSecret":{"annotations":{},"enabled":false,"name":""},"oauth":{"issuer":"","resourceUrl":""},"proxyTimeout":"600s"}` | AI Gateway feature configuration. Use `logfire-ai-gateway` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.). |
+| aiGateway | object | `{"allowCustomProviderBaseUrls":true,"awsEnvironmentCredentialsEnabled":false,"blockedUpstreamCidrs":[],"callOutcomeMetricsEnabled":false,"customProviders":[],"enabled":false,"endUserBudgetsEnabled":false,"existingSecret":{"annotations":{},"enabled":false,"name":""},"oauth":{"issuer":"","resourceUrl":""},"proxyTimeout":"600s","routingMetricsEnabled":false}` | AI Gateway feature configuration. Use `logfire-ai-gateway` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.). |
+| aiGateway.allowCustomProviderBaseUrls | bool | `true` | Allow organizations to configure arbitrary custom provider base URLs in the AI gateway UI/API (`GATEWAY_ALLOW_CUSTOM_PROVIDER_BASE_URLS`). Set to `false` to restrict providers to vendor base URLs. |
+| aiGateway.awsEnvironmentCredentialsEnabled | bool | `false` | Allow the AI gateway to authenticate to AWS Bedrock using the pod's IAM / Pod Identity / IRSA credentials (`GATEWAY_AWS_ENVIRONMENT_CREDENTIALS_ENABLED`). |
+| aiGateway.blockedUpstreamCidrs | list | `[]` | List of CIDR ranges (or comma-separated string) that AI gateway upstream provider traffic may never reach (`GATEWAY_BLOCKED_UPSTREAM_CIDRS`), e.g. `["169.254.169.254/32"]`. Self-hosted deployments (`ON_PREM=true`) allow private/RFC1918 upstreams by default (e.g. in-cluster vLLM or PrivateLink endpoints), so use this list to block cloud metadata or restricted internal networks. |
+| aiGateway.callOutcomeMetricsEnabled | bool | `false` | Enable AI gateway call-outcome metrics (`GATEWAY_CALL_OUTCOME_METRICS_ENABLED`). |
+| aiGateway.customProviders | list | `[]` | Optional list of custom `Provider` objects (or JSON array string) merged into genai-prices pricing data (`CUSTOM_PROVIDERS_JSON`). |
 | aiGateway.enabled | bool | `false` | Enable the AI gateway service |
+| aiGateway.endUserBudgetsEnabled | bool | `false` | Enable AI gateway end-user budget enforcement (`GATEWAY_END_USER_BUDGETS_ENABLED`). |
 | aiGateway.existingSecret | object | `{"annotations":{},"enabled":false,"name":""}` | Existing Secret for the AI Gateway with the following keys:  - key (gateway encryption key)  - internalSecret (gateway internal secret) |
 | aiGateway.existingSecret.annotations | object | `{}` | Optional workload annotations for external Secret reload controllers.    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.    Per-workload `annotations` override duplicate keys. |
 | aiGateway.existingSecret.enabled | bool | `false` | Use an existing Secret (recommended for Argo CD users). |
@@ -249,6 +255,7 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | aiGateway.oauth.issuer | string | `""` | OAuth authorization server issuer URL used by the AI gateway. |
 | aiGateway.oauth.resourceUrl | string | `""` | Public AI gateway resource URL (RFC 8707 audience). |
 | aiGateway.proxyTimeout | string | `"600s"` | HAProxy inactivity timeout for public `/proxy` requests to the AI gateway. |
+| aiGateway.routingMetricsEnabled | bool | `false` | Enable adaptive-routing per-provider metrics buffering in `logfire-ai-gateway` and flushing in `logfire-worker` (`ROUTING_METRICS_ENABLED`). |
 | aiGatewayOauth | object | `{"issuer":"","resourceUrl":""}` | @deprecated Use `aiGateway.oauth` instead (will be removed in 0.17.0). |
 | allowOrganizationCreation | string | nil (falls back to `auth.allowOrganizationCreation`) | @deprecated Use `auth.allowOrganizationCreation` instead (will be removed in 0.17.0). |
 | auth.allowOrganizationCreation | bool | `nil` | Override Allow Organization Creation. Leave unset to use the setting in Platform Admin. |
@@ -276,6 +283,8 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | devPostgres.podSecurityContext | object | `{}` | Pod SecurityContext for the dev Postgres pod. Merged over the chart-wide `podSecurityContext` and a default of `fsGroup: 999`. |
 | devPostgres.resources | object | `{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}` | Resources for the dev Postgres container. |
 | devPostgres.securityContext | object | `{}` | Container SecurityContext for the dev Postgres container. Merged over the chart-wide `securityContext` and the image defaults: uid and gid 999, all capabilities dropped, no privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root. |
+| egressProxy | object | `{"url":""}` | Outbound HTTP(S) egress proxy for SSRF-guarded external requests (webhooks, integrations, MCP events, AI tools). Wires `EGRESS_PROXY_URL` into `logfire-backend`, `logfire-worker`, `logfire-task-runner`, and `logfire-remote-mcp`. |
+| egressProxy.url | string | `""` | Proxy URL (e.g. `http://egress-proxy:3128`). Accepts a plain string or a `valueFrom` map (for credentials stored in a Secret). |
 | existingGatewaySecret | object | `{"annotations":{},"enabled":false,"name":""}` | @deprecated Use `aiGateway.existingSecret` instead (will be removed in 0.17.0). |
 | existingSecret | object | `{"annotations":{},"enabled":false,"name":""}` | Existing Secret with the following keys:  - logfire-dex-client-secret  - logfire-encryption-key  - logfire-meta-write-token  - logfire-meta-frontend-token  - logfire-jwt-secret  - logfire-unsubscribe-secret  - logfire-mcp-oauth-client-secret  - logfire-web-push-vapid-key (only when webPush.enabled is true and webPush.privateKey does    not set valueFrom)  - logfire-slack-client-secret and logfire-slack-signing-secret (only when    integrations.slack.clientId is set, for each one that does not set valueFrom)  - logfire-fleet-transport-token (only when fleet.enabled is true; at least 32 characters)  - logfire-fleet-transport-rotating-token (optional, at least 32 characters; accepted alongside    logfire-fleet-transport-token by logfire-fleet-control during zero-downtime rotation) |
 | existingSecret.annotations | object | `{}` | Optional workload annotations for external Secret reload controllers.    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.    Per-workload `annotations` override duplicate keys. |

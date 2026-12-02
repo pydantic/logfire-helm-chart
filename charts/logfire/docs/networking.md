@@ -165,3 +165,14 @@ Write mesh routes and authorization policies for traffic behind HAProxy against 
 With `outboundTrafficPolicy.mode: REGISTRY_ONLY`, add a `ServiceEntry` for each external dependency: PostgreSQL, Redis, object storage, SMTP, and any OTLP export target.
 
 Inside the mesh, prefer Istio mTLS over `inClusterTls`. Running `inClusterTls.enabled: true` inside Istio STRICT mTLS also works (the chart declares `appProtocol: HTTPS` / `tls` on TLS ports so sidecars proxy application-level TLS inside Istio mTLS), though it double-encrypts in-cluster traffic.
+
+## Egress proxy
+
+To route outbound HTTP(S) requests made by Logfire workloads (webhooks, integrations, MCP events, AI tools) through an SSRF-guarding or corporate proxy, set `egressProxy.url`:
+
+```yaml
+egressProxy:
+  url: http://egress-proxy.corp.internal:3128
+```
+
+This sets `EGRESS_PROXY_URL` on `logfire-backend`, `logfire-worker`, `logfire-task-runner`, and `logfire-remote-mcp`. It also accepts a `valueFrom` map (for example `secretKeyRef`) when the proxy URL embeds credentials. Setting `EGRESS_PROXY_URL` in an individual workload's `env` overrides the global value for that workload.

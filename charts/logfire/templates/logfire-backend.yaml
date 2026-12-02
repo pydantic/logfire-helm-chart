@@ -32,7 +32,7 @@
     "client_secret" "$(MCP_OAUTH_CLIENT_SECRET)"
     "client_name" "Logfire Remote MCP Server"
     "redirect_uris" (list (printf "%s/mcp/oauth/callback" (include "logfire.url" .)))
-    "allowed_scopes" (list "project:read" "project:write" "project:write_token" "project:read_dashboard" "project:write_dashboard" "project:read_alert" "project:write_alert" "project:read_variables" "project:write_variables" "organization:create_project" "organization:read_channel" "organization:write_channel")
+    "allowed_scopes" (list "organization:create_project" "organization:read_channel" "organization:write_channel" "project:execute_agent_sandboxes" "project:read" "project:read_alert" "project:read_dashboard" "project:read_variables" "project:read_workflow" "project:trigger_workflow" "project:write" "project:write_alert" "project:write_dashboard" "project:write_token" "project:write_variables" "project:write_workflow")
   ) }}
   {{- if and $gatewayStaticOauthEnabled $aiGatewayEnabled }}
     {{- $oauthClients = append $oauthClients (dict
@@ -287,6 +287,10 @@
                 secretKeyRef:
                   key: internalSecret
                   name: {{ include "logfire.externalSecretName" (dict "external" $gwSecret "secretName" "gateway-internal-secret") }}
+            {{- if and (hasKey (.Values.aiGateway | default dict) "allowCustomProviderBaseUrls") (eq (toString (get .Values.aiGateway "allowCustomProviderBaseUrls")) "false") }}
+            - name: GATEWAY_ALLOW_CUSTOM_PROVIDER_BASE_URLS
+              value: "false"
+            {{- end }}
             {{- end }}
             - name: MIN_DATE_USAGE_CHART  # TODO: make this optional?
               value: "2025-01-01"
@@ -382,6 +386,9 @@
               value: '[{"admin_user_email": "{{ include "logfire.admin.email" . }}", "admin_user_password": "$(ADMIN_PASSWORD)", "admin_user_totp_secret": "$(ADMIN_TOTP_SECRET)", "admin_user_totp_recovery_codes": $(ADMIN_TOTP_RECOVERY_CODES), "organization_name": "logfire-meta", "projects": [{"project_name": "logfire-meta", "write_token": "$(META_WRITE_TOKEN)", "permanent_frontend_token": "$(META_FRONTEND_TOKEN)", "frontend_application_token": "$(META_FRONTEND_APPLICATION_TOKEN)"{{- if $adminApiKeys }}, "api_keys": {{ $adminApiKeys | toJson }}{{- end }}}]{{- if $oauthClients }}, "oauth_clients": {{ $oauthClients | toJson }}{{- end }}}]'
             {{- include "logfire.pythonObjectStoreEnv" . | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with (include "logfire.egressProxyEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- if kindIs "bool" $allowOrganizationCreation }}
             - name: ALLOW_ORGANIZATION_CREATION
               value: {{ $allowOrganizationCreation | toString | quote }}
