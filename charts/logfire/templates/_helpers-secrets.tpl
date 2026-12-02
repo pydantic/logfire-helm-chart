@@ -122,12 +122,32 @@ or ConfigMap, so its value is never in the chart values. Returns {"moved": heade
 - name: AI_MODEL_CHAT
   value: {{ . }}
 {{- end }}
+{{- with and (has "chat" $roles) (get $ai "sqlEditorModel") }}
+- name: AI_MODEL_SQL_EDITOR
+  value: {{ . }}
+{{- end }}
+{{- with and (has "chat" $roles) (get $ai "insightModel") }}
+- name: AI_MODEL_INSIGHT
+  value: {{ . }}
+{{- end }}
 {{- with and (has "reasoning" $roles) ((get $ai "reasoningModel") | default (get $ai "model")) }}
 - name: AI_MODEL_REASONING
   value: {{ . }}
 {{- end }}
+{{- with and (has "reasoning" $roles) (get $ai "fastModel") }}
+- name: AI_MODEL_FAST
+  value: {{ . }}
+{{- end }}
+{{- with and (has "reasoning" $roles) (get $ai "thoroughModel") }}
+- name: AI_MODEL_THOROUGH
+  value: {{ . }}
+{{- end }}
 {{- with (get $ai "llmJudgeModel") }}
 - name: AI_MODEL_LLM_JUDGE
+  value: {{ . }}
+{{- end }}
+{{- with (get $ai "linkifyModel") }}
+- name: AI_MODEL_LINKIFY
   value: {{ . }}
 {{- end }}
 {{- end -}}
@@ -188,6 +208,9 @@ and the Secret agree on which keys the Secret holds.
 {{- $candidates := dict "smtp.password" (get (.Values.smtp | default dict) "password") -}}
 {{- range $key, $value := dict
     "ai.openAi.apiKey" (get (get $ai "openAi" | default dict) "apiKey")
+    "ai.anthropic.apiKey" (get (get $ai "anthropic" | default dict) "apiKey")
+    "ai.google.apiKey" (get (get $ai "google" | default dict) "apiKey")
+    "ai.vertexAi.serviceAccountKey" (get (get $ai "vertexAi" | default dict) "serviceAccountKey")
     "ai.azureOpenAi.apiKey" (get (get $ai "azureOpenAi" | default dict) "apiKey")
     "ai.bedrock.apiKey" (get (get $ai "bedrock" | default dict) "apiKey")
     "objectStore.sseCKeyB64" (get $objectStore "sseCKeyB64") -}}
@@ -265,6 +288,8 @@ Render shared AI provider environment variables for workloads that construct AI 
 {{- define "logfire.aiProviderEnv" -}}
 {{- $ai := .Values.ai | default dict -}}
 {{- $openAi := get $ai "openAi" | default dict -}}
+{{- $anthropic := get $ai "anthropic" | default dict -}}
+{{- $google := get $ai "google" | default dict -}}
 {{- $vertexAi := get $ai "vertexAi" | default dict -}}
 {{- $azureOpenAi := get $ai "azureOpenAi" | default dict -}}
 {{- $bedrock := get $ai "bedrock" | default dict -}}
@@ -276,13 +301,37 @@ Render shared AI provider environment variables for workloads that construct AI 
 - name: OPENAI_BASE_URL
 {{ include "logfire.envValue" (dict "value" .) | indent 2 }}
 {{- end }}
+{{- with (get $anthropic "apiKey") }}
+- name: ANTHROPIC_API_KEY
+{{ include "logfire.credentialEnvValue" (dict "ctx" $ "key" "ai.anthropic.apiKey" "value" .) | indent 2 }}
+{{- end }}
+{{- with (get $anthropic "baseUrl") }}
+- name: ANTHROPIC_BASE_URL
+{{ include "logfire.envValue" (dict "value" .) | indent 2 }}
+{{- end }}
+{{- with (get $google "apiKey") }}
+- name: GOOGLE_API_KEY
+{{ include "logfire.credentialEnvValue" (dict "ctx" $ "key" "ai.google.apiKey" "value" .) | indent 2 }}
+{{- end }}
+{{- with (get $vertexAi "projectId") }}
+- name: GOOGLE_CLOUD_PROJECT
+  value: {{ . | quote }}
+{{- end }}
+{{- with (get $vertexAi "serviceAccountKey") }}
+- name: GOOGLE_VERTEX_SERVICE_ACCOUNT_KEY
+{{ include "logfire.credentialEnvValue" (dict "ctx" $ "key" "ai.vertexAi.serviceAccountKey" "value" .) | indent 2 }}
+{{- end }}
 {{- with (get $vertexAi "region") }}
 - name: GOOGLE_CLOUD_LOCATION
   value: {{ . }}
-{{- if (get $vertexAi "anthropicProjectId") }}
+{{- end }}
+{{- $cloudMlRegion := (get $vertexAi "anthropicRegion") | default "" -}}
+{{- if and (not $cloudMlRegion) (get $vertexAi "anthropicProjectId") -}}
+  {{- $cloudMlRegion = (get $vertexAi "region") | default "" -}}
+{{- end -}}
+{{- with $cloudMlRegion }}
 - name: CLOUD_ML_REGION
   value: {{ . }}
-{{- end }}
 {{- end }}
 {{- with (get $vertexAi "multiRegionLocation") }}
 - name: GOOGLE_CLOUD_MULTI_REGION_LOCATION

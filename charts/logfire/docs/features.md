@@ -175,7 +175,37 @@ ai:
 
 > **Note:** If you configure a custom S3-compatible endpoint in `objectStore.env`, avoid setting `AWS_ENDPOINT_URL` globally when using Bedrock, because `botocore` applies `AWS_ENDPOINT_URL` to `bedrock-runtime` as well (dev RustFS uses `AWS_ENDPOINT` and is unaffected).
 
-See the `ai.*` entries in [Values](../README.md#values) for Vertex AI and Azure OpenAI settings.
+### Direct Anthropic and Google Gemini
+
+Use `ai.anthropic` for `anthropic:` models (`ANTHROPIC_API_KEY` and optional `ANTHROPIC_BASE_URL`) and `ai.google` for `google-gla:` models (`GOOGLE_API_KEY`):
+
+```yaml
+ai:
+  model: anthropic:claude-sonnet-4-5
+  anthropic:
+    apiKey:
+      valueFrom:
+        secretKeyRef:
+          name: logfire-ai
+          key: anthropic-api-key
+```
+
+```yaml
+ai:
+  model: google-gla:gemini-2.5-pro
+  google:
+    apiKey:
+      valueFrom:
+        secretKeyRef:
+          name: logfire-ai
+          key: google-api-key
+```
+
+### Vertex AI and per-workload model overrides
+
+On GKE with Workload Identity, `ai.vertexAi.region` (and `ai.vertexAi.multiRegionLocation` for multi-region-only models such as `google-cloud:gemini-3.5-flash` / `google-cloud:gemini-3.8-flash`) are enough for Google Vertex models. Outside GKE, set `ai.vertexAi.projectId` (`GOOGLE_CLOUD_PROJECT`); `ai.vertexAi.serviceAccountKey` (`GOOGLE_VERTEX_SERVICE_ACCOUNT_KEY`, inline or via `valueFrom`) authenticates multi-region Gemini models and `google-vertex-openai-chat:` models, while regional `google-cloud:` and `anthropic-vertex:` models use Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`). Avoid setting `ai.google.apiKey` alongside regional `google-cloud:` models when ADC is unset, as `GoogleCloudProvider` falls back to Vertex AI Express Mode using `GOOGLE_API_KEY`. For `anthropic-vertex:` models, set `ai.vertexAi.anthropicProjectId` and optionally `ai.vertexAi.anthropicRegion` (`CLOUD_ML_REGION`) when Anthropic partner models run in a different location (such as `us`) from `ai.vertexAi.region`.
+
+To split models by workload, override `ai.chatModel`, `ai.sqlEditorModel`, `ai.insightModel`, `ai.reasoningModel`, `ai.fastModel`, `ai.thoroughModel`, `ai.llmJudgeModel`, or `ai.linkifyModel`. See the `ai.*` entries in [Values](../README.md#values) for Azure OpenAI and all provider options.
 
 ## Alert runner
 
