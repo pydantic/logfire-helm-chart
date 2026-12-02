@@ -620,7 +620,7 @@ ai:
   vertexAi:
     # -- GCP project ID (`GOOGLE_CLOUD_PROJECT`) for Vertex AI models. Optional on GKE with Workload Identity when ADC supplies the project.
     projectId:
-    # -- Service account JSON key (`GOOGLE_VERTEX_SERVICE_ACCOUNT_KEY`) for Vertex AI outside GKE Workload Identity. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`.
+    # -- Service account JSON key (`GOOGLE_VERTEX_SERVICE_ACCOUNT_KEY`) for multi-region Gemini models (such as `google-cloud:gemini-3.5-flash` and `google-cloud:gemini-3.8-flash`) and `google-vertex-openai-chat:` models outside GKE. Regional `google-cloud:` and `anthropic-vertex:` models use Application Default Credentials (GKE Workload Identity or `GOOGLE_APPLICATION_CREDENTIALS`). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`.
     serviceAccountKey:
     # -- Vertex AI region (`GOOGLE_CLOUD_LOCATION`) for regionally available models. Required when a configured model or fallback uses a regional `google-cloud:` model.
     region:
