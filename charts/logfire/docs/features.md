@@ -252,7 +252,7 @@ integrations:
 
 Configure optional third-party integrations under `integrations`:
 
-* **GitHub Apps** (`integrations.github`, `integrations.githubWrite`, `integrations.visualTestsGithub`): configure `appId`, `appSlug`, `privateKey`, `clientId`, `clientSecret`, and `webhookSecret`. `logfire-backend` receives all configured fields; `logfire-worker` receives `appId`, `appSlug`, and `privateKey` for `github` and `visualTestsGithub`.
+* **GitHub Apps** (`integrations.github`, `integrations.githubWrite`, `integrations.visualTestsGithub`): configure `appId`, `appSlug`, `privateKey`, `clientId`, `clientSecret`, and `webhookSecret`. `logfire-backend` receives all configured fields; `logfire-worker` receives `appId`, `appSlug`, and `privateKey` for `github` and `visualTestsGithub`. Enabling `visualTestsGithub` requires its `appId`/`appSlug`/`privateKey` triplet alongside `integrations.github.{appId,appSlug,privateKey}`.
 * **Notion** (`integrations.notion`): configure `clientId` and `clientSecret` on `logfire-backend`.
 * **GCP** (`integrations.gcp`): configure `sourcePrincipal` and optional `delegatePrincipal` on `logfire-backend`.
 

@@ -11,7 +11,7 @@ tests:
     set:
       integrations:
         github:
-          appId: 12345
+          appId: 1234567
           appSlug: my-logfire-app
           privateKey: "-----BEGIN RSA PRIVATE KEY-----\ngithub-key\n-----END RSA PRIVATE KEY-----"
           clientId: gh-client-id
@@ -70,7 +70,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: INTEGRATION_GITHUB_APP_ID
-            value: "12345"
+            value: "1234567"
         template: templates/logfire-backend.yaml
         documentSelector:
           path: kind
@@ -154,7 +154,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: INTEGRATION_GITHUB_APP_ID
-            value: "12345"
+            value: "1234567"
         template: templates/logfire-worker.yaml
         documentSelector:
           path: kind
@@ -277,3 +277,39 @@ tests:
         documentSelector:
           path: kind
           value: Deployment
+
+  - it: rejects a malformed integration secret map missing valueFrom
+    set:
+      integrations:
+        notion:
+          clientId: notion-id
+          clientSecret:
+            secretKeyRef: {name: notion-secret, key: client-secret}
+    asserts:
+      - failedTemplate:
+          errorPattern: "integrations\\.notion\\.clientSecret"
+
+  - it: rejects visualTestsGithub when integrations.github triplet is missing
+    set:
+      integrations:
+        visualTestsGithub:
+          appId: 24680
+          appSlug: visual-app
+          privateKey: vt-key
+    asserts:
+      - failedTemplate:
+          errorPattern: "integrations\\.visualTestsGithub requires integrations\\.github"
+
+  - it: does not trigger worker inline-credentials checksum for backend-only integration secrets
+    set:
+      integrations:
+        notion:
+          clientId: notion-id
+          clientSecret: notion-secret
+    template: templates/logfire-worker.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/logfire-inline-credentials"]
