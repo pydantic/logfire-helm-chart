@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.4-rc.4](https://img.shields.io/badge/Version-0.16.4--rc.4-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.4-rc.5](https://img.shields.io/badge/Version-0.16.4--rc.5-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -216,6 +216,8 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | ai.azureOpenAi.apiKey | string | `nil` | Azure OpenAI API key. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
 | ai.azureOpenAi.apiVersion | string | `nil` | Azure OpenAI API version |
 | ai.azureOpenAi.endpoint | string | `nil` | Azure OpenAI endpoint |
+| ai.bedrock.apiKey | string | `nil` | Amazon Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`). Optional; omit when using AWS IAM (EKS Pod Identity or IRSA). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
+| ai.bedrock.region | string | `nil` | AWS region override for Amazon Bedrock (`AWS_BEDROCK_REGION`), decoupled from S3's `AWS_DEFAULT_REGION` and EKS Pod Identity's `AWS_REGION`. Optional when Bedrock runs in the same region as EKS or `objectStore.env.AWS_DEFAULT_REGION`. |
 | ai.chatModel | string | `nil` | AI provider+model string for chat-oriented workloads. Falls back to `ai.model` in the application when unset. |
 | ai.llmJudgeModel | string | `nil` | AI provider+model string for LLM-as-a-judge evaluation workloads. Falls back to `ai.model` in the application when unset. |
 | ai.model | string | `nil` | AI provider+model string. Prefix the model with the provider (e.g., `azure:gpt-4o`). Use `openai-chat:<model>` to use the Chat Completions API for OpenAI-compatible endpoints. See https://ai.pydantic.dev/models/ for more information. |

@@ -189,6 +189,7 @@ and the Secret agree on which keys the Secret holds.
 {{- range $key, $value := dict
     "ai.openAi.apiKey" (get (get $ai "openAi" | default dict) "apiKey")
     "ai.azureOpenAi.apiKey" (get (get $ai "azureOpenAi" | default dict) "apiKey")
+    "ai.bedrock.apiKey" (get (get $ai "bedrock" | default dict) "apiKey")
     "objectStore.sseCKeyB64" (get $objectStore "sseCKeyB64") -}}
   {{- /* The chart renders these env entries only for a value that is set. */ -}}
   {{- if $value -}}
@@ -266,6 +267,7 @@ Render shared AI provider environment variables for workloads that construct AI 
 {{- $openAi := get $ai "openAi" | default dict -}}
 {{- $vertexAi := get $ai "vertexAi" | default dict -}}
 {{- $azureOpenAi := get $ai "azureOpenAi" | default dict -}}
+{{- $bedrock := get $ai "bedrock" | default dict -}}
 {{- with (get $openAi "apiKey") }}
 - name: OPENAI_API_KEY
 {{ include "logfire.credentialEnvValue" (dict "ctx" $ "key" "ai.openAi.apiKey" "value" .) | indent 2 }}
@@ -305,6 +307,14 @@ Render shared AI provider environment variables for workloads that construct AI 
 {{- with (get $azureOpenAi "apiVersion") }}
 - name: OPENAI_API_VERSION
   value: {{ . }}
+{{- end }}
+{{- with (get $bedrock "apiKey") }}
+- name: AWS_BEARER_TOKEN_BEDROCK
+{{ include "logfire.credentialEnvValue" (dict "ctx" $ "key" "ai.bedrock.apiKey" "value" .) | indent 2 }}
+{{- end }}
+{{- with (get $bedrock "region") }}
+- name: AWS_BEDROCK_REGION
+  value: {{ . | quote }}
 {{- end }}
 {{- end -}}
 

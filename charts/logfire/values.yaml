@@ -615,6 +615,12 @@ ai:
     # -- Azure OpenAI API version
     apiVersion:
 
+  bedrock:
+    # -- Amazon Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`). Optional; omit when using AWS IAM (EKS Pod Identity or IRSA). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`.
+    apiKey:
+    # -- AWS region override for Amazon Bedrock (`AWS_BEDROCK_REGION`), decoupled from S3's `AWS_DEFAULT_REGION` and EKS Pod Identity's `AWS_REGION`. Optional when Bedrock runs in the same region as EKS or `objectStore.env.AWS_DEFAULT_REGION`.
+    region:
+
 # AI example using secrets:
 # ai:
 #   model: "openai:gpt-4o"
@@ -632,6 +638,19 @@ ai:
 #         secretKeyRef:
 #           name: azure-openai
 #           key: api-key
+#   # Amazon Bedrock with keyless EKS Pod Identity / IRSA (omit apiKey; region optional):
+#   # model: "bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+#   # bedrock:
+#   #   region: us-east-1
+#   #
+#   # Amazon Bedrock with a Bedrock API key:
+#   # bedrock:
+#   #   region: us-east-1
+#   #   apiKey:
+#   #     valueFrom:
+#   #       secretKeyRef:
+#   #         name: logfire-bedrock
+#   #         key: api-key
 #     apiVersion: "2024-05-01-preview"
 
 

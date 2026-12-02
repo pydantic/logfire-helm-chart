@@ -134,12 +134,12 @@ Change or remove the entry before you revoke its key.
 
 ## AI
 
-To turn on Logfire AI features, set a model and the provider's API key under `ai`.
-This example reads the OpenAI key from a Kubernetes Secret:
+To turn on Logfire AI features, set a model and the provider's credentials under `ai`.
+This example reads an OpenAI key from a Kubernetes Secret:
 
 ```yaml
 ai:
-  model: provider:model-name
+  model: openai:gpt-4o
   openAi:
     apiKey:
       valueFrom:
@@ -147,6 +147,33 @@ ai:
           name: logfire-ai
           key: openai-api-key
 ```
+
+### Amazon Bedrock
+
+For AWS deployments with EKS Pod Identity or IRSA, omit `ai.bedrock.apiKey` so Logfire uses the pod's IAM credentials. Set `ai.bedrock.region` when Bedrock runs in a different region than your cluster or S3 bucket (it sets `AWS_BEDROCK_REGION`, leaving S3's `AWS_DEFAULT_REGION` untouched):
+
+```yaml
+ai:
+  model: bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0
+  bedrock:
+    region: us-east-1
+```
+
+To authenticate with an Amazon Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`) instead of IAM (for example from a non-AWS cluster or alongside static S3 keys):
+
+```yaml
+ai:
+  model: bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0
+  bedrock:
+    region: us-east-1
+    apiKey:
+      valueFrom:
+        secretKeyRef:
+          name: logfire-bedrock
+          key: api-key
+```
+
+> **Note:** If you configure a custom S3-compatible endpoint in `objectStore.env`, avoid setting `AWS_ENDPOINT_URL` globally when using Bedrock, because `botocore` applies `AWS_ENDPOINT_URL` to `bedrock-runtime` as well (dev RustFS uses `AWS_ENDPOINT` and is unaffected).
 
 See the `ai.*` entries in [Values](../README.md#values) for Vertex AI and Azure OpenAI settings.
 
