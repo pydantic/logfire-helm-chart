@@ -844,7 +844,10 @@ logfire-ff-ingest-processor:
   # -- Extra env vars for the ingest processor pod
   env:
     - name: RUST_LOG
-      value: warn
+      # The HTTP middleware creates otel::tracing spans at INFO. With only
+      # `warn`, its disabled span makes set_parent emit a warning per request.
+      # Keep other targets at WARN while allowing the sampled HTTP spans.
+      value: warn,otel::tracing=info
 
   # Ingest processing is bursty during traffic spikes and outage recovery.
   # Configure requests without CPU/memory limits so the pod can use spare node capacity.
