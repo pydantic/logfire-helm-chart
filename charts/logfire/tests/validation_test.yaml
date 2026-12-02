@@ -561,6 +561,42 @@ tests:
       - failedTemplate:
           errorPattern: 'ai\.vertexAi\.anthropicProjectId is required'
 
+  - it: accepts Anthropic Vertex models when anthropicRegion is set without vertexAi.region
+    set:
+      ai:
+        model: anthropic-vertex:claude-sonnet-4
+        vertexAi:
+          anthropicRegion: us
+          anthropicProjectId: test-project
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: requires Anthropic API key for direct anthropic models
+    set:
+      ai:
+        model: anthropic:claude-sonnet-4-5
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ai\.anthropic\.apiKey is required'
+
+  - it: requires Google API key for direct google-gla models across extra model slots
+    set:
+      ai:
+        fastModel: google-gla:gemini-2.5-flash
+    asserts:
+      - failedTemplate:
+          errorPattern: 'ai\.google\.apiKey is required'
+
+  - it: requires multiRegionLocation for gemini-3.8-flash on sqlEditorModel
+    set:
+      ai:
+        sqlEditorModel: google-cloud:gemini-3.8-flash
+    asserts:
+      - failedTemplate:
+          errorPattern: "ai\\.vertexAi\\.multiRegionLocation is required when ai\\.sqlEditorModel contains Google Cloud model 'google-cloud:gemini-3\\.8-flash'"
+
   # --- public hostnames ---
   - it: requires at least one public hostname
     set:

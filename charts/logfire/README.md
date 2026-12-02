@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.4-rc.5](https://img.shields.io/badge/Version-0.16.4--rc.5-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.4-rc.6](https://img.shields.io/badge/Version-0.16.4--rc.6-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -213,21 +213,32 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | adminEmail | string | nil (falls back to `admin.email`) | @deprecated Use `admin.email` instead (will be removed in 0.17.0). |
 | adminSecret | object | `{"annotations":{},"enabled":false,"name":""}` | @deprecated Use `admin.existingSecret` instead (will be removed in 0.17.0). |
 | affinity | object | `{}` | Node/Pod affinity applied to all workloads |
+| ai.anthropic.apiKey | string | `nil` | Direct Anthropic API key (`ANTHROPIC_API_KEY`). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
+| ai.anthropic.baseUrl | string | `nil` | Optional Anthropic API base URL (`ANTHROPIC_BASE_URL`) for custom proxies. |
 | ai.azureOpenAi.apiKey | string | `nil` | Azure OpenAI API key. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
 | ai.azureOpenAi.apiVersion | string | `nil` | Azure OpenAI API version |
 | ai.azureOpenAi.endpoint | string | `nil` | Azure OpenAI endpoint |
 | ai.bedrock.apiKey | string | `nil` | Amazon Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`). Optional; omit when using AWS IAM (EKS Pod Identity or IRSA). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
 | ai.bedrock.region | string | `nil` | AWS region override for Amazon Bedrock (`AWS_BEDROCK_REGION`), decoupled from S3's `AWS_DEFAULT_REGION` and EKS Pod Identity's `AWS_REGION`. Optional when Bedrock runs in the same region as EKS or `objectStore.env.AWS_DEFAULT_REGION`. |
 | ai.chatModel | string | `nil` | AI provider+model string for chat-oriented workloads. Falls back to `ai.model` in the application when unset. |
+| ai.fastModel | string | `nil` | AI provider+model string for fast workflow model tier (`AI_MODEL_FAST`). Falls back to `ai.reasoningModel` when unset. |
+| ai.google.apiKey | string | `nil` | Google Gemini API key (`GOOGLE_API_KEY`, for `google-gla:` models). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
+| ai.insightModel | string | `nil` | AI provider+model string for proactive insight scouting (`AI_MODEL_INSIGHT`). Falls back to `ai.chatModel` / `ai.model` when unset. |
+| ai.linkifyModel | string | `nil` | AI provider+model string for trace linkification (`AI_MODEL_LINKIFY`). |
 | ai.llmJudgeModel | string | `nil` | AI provider+model string for LLM-as-a-judge evaluation workloads. Falls back to `ai.model` in the application when unset. |
-| ai.model | string | `nil` | AI provider+model string. Prefix the model with the provider (e.g., `azure:gpt-4o`). Use `openai-chat:<model>` to use the Chat Completions API for OpenAI-compatible endpoints. See https://ai.pydantic.dev/models/ for more information. |
+| ai.model | string | `nil` | AI provider+model string. Prefix the model with the provider (e.g., `azure:gpt-4o`, `anthropic:claude-sonnet-4-5`, `google-gla:gemini-2.5-pro`, `bedrock:us.anthropic.claude-sonnet-4-5-20250929-v1:0`). Use `openai-chat:<model>` to use the Chat Completions API for OpenAI-compatible endpoints. See https://ai.pydantic.dev/models/ for more information. |
 | ai.openAi.apiKey | string | `nil` | OpenAI API key. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
 | ai.openAi.baseUrl | string | `nil` | OpenAI base URL for custom endpoints (e.g., Azure OpenAI proxy, local models). |
 | ai.reasoningModel | string | `nil` | AI provider+model string for reasoning-oriented worker workloads such as workflows. Falls back to `ai.model` in the chart when unset. |
-| ai.vertexAi.anthropicBaseUrl | string | `nil` | Anthropic Vertex partner-models API base URL. |
-| ai.vertexAi.anthropicProjectId | string | `nil` | GCP project ID for Anthropic Vertex models. |
-| ai.vertexAi.multiRegionLocation | string | `nil` | Vertex AI multi-region location for models offered only through US/EU multi-regions. Allowed values are `us` and `eu`. This is optional unless a configured model or fallback is `google-cloud:gemini-3.5-flash`. Do not use `global` as a data-residency workaround. |
-| ai.vertexAi.region | string | `nil` | Vertex AI region for regionally available models. Required when a configured model or fallback uses a regional `google-cloud:` model. |
+| ai.sqlEditorModel | string | `nil` | AI provider+model string for SQL editor assistance (`AI_MODEL_SQL_EDITOR`). Falls back to `ai.chatModel` / `ai.model` when unset. |
+| ai.thoroughModel | string | `nil` | AI provider+model string for thorough workflow model tier (`AI_MODEL_THOROUGH`). Falls back to `ai.reasoningModel` when unset. |
+| ai.vertexAi.anthropicBaseUrl | string | `nil` | Anthropic Vertex partner-models API base URL (`ANTHROPIC_VERTEX_BASE_URL`). |
+| ai.vertexAi.anthropicProjectId | string | `nil` | GCP project ID for Anthropic Vertex models (`ANTHROPIC_VERTEX_PROJECT_ID`). |
+| ai.vertexAi.anthropicRegion | string | `nil` | Optional region override for Anthropic Vertex models (`CLOUD_ML_REGION`, e.g., `us` separately from regional `ai.vertexAi.region`). Falls back to `ai.vertexAi.region` when `anthropicProjectId` is set. |
+| ai.vertexAi.multiRegionLocation | string | `nil` | Vertex AI multi-region location (`GOOGLE_CLOUD_MULTI_REGION_LOCATION`) for models offered only through US/EU multi-regions. Allowed values are `us` and `eu`. Required for `google-cloud:gemini-3.5-flash` and `google-cloud:gemini-3.8-flash`. Do not use `global` as a data-residency workaround. |
+| ai.vertexAi.projectId | string | `nil` | GCP project ID (`GOOGLE_CLOUD_PROJECT`) for Vertex AI models. Optional on GKE with Workload Identity when ADC supplies the project. |
+| ai.vertexAi.region | string | `nil` | Vertex AI region (`GOOGLE_CLOUD_LOCATION`) for regionally available models. Required when a configured model or fallback uses a regional `google-cloud:` model. |
+| ai.vertexAi.serviceAccountKey | string | `nil` | Service account JSON key (`GOOGLE_VERTEX_SERVICE_ACCOUNT_KEY`) for Vertex AI outside GKE Workload Identity. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
 | aiGateway | object | `{"enabled":false,"existingSecret":{"annotations":{},"enabled":false,"name":""},"oauth":{"issuer":"","resourceUrl":""},"proxyTimeout":"600s"}` | AI Gateway feature configuration. Use `logfire-ai-gateway` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.). |
 | aiGateway.enabled | bool | `false` | Enable the AI gateway service |
 | aiGateway.existingSecret | object | `{"annotations":{},"enabled":false,"name":""}` | Existing Secret for the AI Gateway with the following keys:  - key (gateway encryption key)  - internalSecret (gateway internal secret) |

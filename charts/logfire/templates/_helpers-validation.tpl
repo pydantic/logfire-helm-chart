@@ -222,6 +222,8 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
 
 {{- $ai := $values.ai | default dict -}}
 {{- $openAi := get $ai "openAi" | default dict -}}
+{{- $anthropic := get $ai "anthropic" | default dict -}}
+{{- $google := get $ai "google" | default dict -}}
 {{- $vertexAi := get $ai "vertexAi" | default dict -}}
 {{- $azureOpenAi := get $ai "azureOpenAi" | default dict -}}
 {{- $multiRegionLocation := get $vertexAi "multiRegionLocation" -}}
@@ -230,10 +232,10 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
       (printf "ai.vertexAi.multiRegionLocation must be exactly 'us' or 'eu', got '%s'. Do not use 'global' as a data-residency workaround."
       $multiRegionLocation) -}}
 {{- end -}}
-{{- range $name := list "ai.model" "ai.chatModel" "ai.reasoningModel" "ai.llmJudgeModel" -}}
+{{- range $name := list "ai.model" "ai.chatModel" "ai.sqlEditorModel" "ai.insightModel" "ai.reasoningModel" "ai.fastModel" "ai.thoroughModel" "ai.llmJudgeModel" "ai.linkifyModel" -}}
   {{- range $fallback := get $ai (trimPrefix "ai." $name) | default "" | splitList "," -}}
     {{- $fallback = trim $fallback -}}
-    {{- if eq $fallback "google-cloud:gemini-3.5-flash" -}}
+    {{- if has $fallback (list "google-cloud:gemini-3.5-flash" "google-cloud:gemini-3.8-flash") -}}
       {{- if not $multiRegionLocation -}}
         {{- fail
             (printf "ai.vertexAi.multiRegionLocation is required when %s contains Google Cloud model '%s'. Set it to 'us' or 'eu'."
@@ -248,6 +250,14 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
       {{- fail
           (printf "ai.openAi.apiKey is required when %s uses OpenAI model '%s'. Provide your OpenAI API key."
           $name $fallback) -}}
+    {{- else if and (hasPrefix "anthropic:" $fallback) (not (get $anthropic "apiKey")) -}}
+      {{- fail
+          (printf "ai.anthropic.apiKey is required when %s uses Anthropic model '%s'. Provide your Anthropic API key."
+          $name $fallback) -}}
+    {{- else if and (hasPrefix "google-gla:" $fallback) (not (get $google "apiKey")) -}}
+      {{- fail
+          (printf "ai.google.apiKey is required when %s uses Google Gemini model '%s'. Provide your Google API key."
+          $name $fallback) -}}
     {{- else if hasPrefix "azure:" $fallback -}}
       {{- if not (get $azureOpenAi "endpoint") -}}
         {{- fail (printf "ai.azureOpenAi.endpoint is required when %s uses Azure OpenAI model '%s'."
@@ -261,8 +271,8 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
       {{- fail (printf "ai.vertexAi.region is required when %s uses Google Vertex AI model '%s'."
           $name $fallback) -}}
     {{- else if hasPrefix "anthropic-vertex:" $fallback -}}
-      {{- if not (get $vertexAi "region") -}}
-        {{- fail (printf "ai.vertexAi.region is required when %s uses Anthropic Vertex model '%s'."
+      {{- if not (or (get $vertexAi "anthropicRegion") (get $vertexAi "region")) -}}
+        {{- fail (printf "ai.vertexAi.anthropicRegion or ai.vertexAi.region is required when %s uses Anthropic Vertex model '%s'."
             $name $fallback) -}}
       {{- end -}}
       {{- if not (get $vertexAi "anthropicProjectId") -}}
