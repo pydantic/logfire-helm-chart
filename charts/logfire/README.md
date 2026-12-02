@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.4-rc.3](https://img.shields.io/badge/Version-0.16.4--rc.3-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.4-rc.4](https://img.shields.io/badge/Version-0.16.4--rc.4-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -355,9 +355,9 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | logfire-ff-bcache.topology.zoneAware | bool | `false` | Route reads to cache pods in this pod's topology zone. The reader resolves the zone from its own node label at startup, so this needs a cluster-wide `nodes` `get` role, and every zone must run a cache pod or reads in the other zones get no caching at all. |
 | logfire-ff-bcache.updateStrategy | object | `{}` | StatefulSet update strategy, used as given. Empty means `RollingUpdate` with `maxUnavailable: 25%`, which needs the `MaxUnavailableStatefulSet` feature gate; set `type: RollingUpdate` alone to leave it out. |
 | logfire-ff-ingest | object | `{"annotations":{},"env":[{"name":"RUST_LOG","value":"warn,otel::tracing=info"}],"labels":{},"podAnnotations":{},"podLabels":{},"service":{"annotations":{}},"volumeClaimTemplates":{"storage":"16Gi"}}` | Autoscaling & resources for the `logfire-ff-ingest` pod |
-| logfire-ff-ingest-processor | object | `{"annotations":{},"env":[{"name":"RUST_LOG","value":"warn"}],"labels":{},"podAnnotations":{},"podLabels":{},"service":{"annotations":{}}}` | Autoscaling & resources for the `logfire-ff-ingest-processor` pod |
+| logfire-ff-ingest-processor | object | `{"annotations":{},"env":[{"name":"RUST_LOG","value":"warn,otel::tracing=info"}],"labels":{},"podAnnotations":{},"podLabels":{},"service":{"annotations":{}}}` | Autoscaling & resources for the `logfire-ff-ingest-processor` pod |
 | logfire-ff-ingest-processor.annotations | object | `{}` | Workload annotations |
-| logfire-ff-ingest-processor.env | list | `[{"name":"RUST_LOG","value":"warn"}]` | Extra env vars for the ingest processor pod |
+| logfire-ff-ingest-processor.env | list | `[{"name":"RUST_LOG","value":"warn,otel::tracing=info"}]` | Extra env vars for the ingest processor pod |
 | logfire-ff-ingest-processor.labels | object | `{}` | Workload labels |
 | logfire-ff-ingest-processor.podAnnotations | object | `{}` | Pod annotations |
 | logfire-ff-ingest-processor.podLabels | object | `{}` | Pod labels |
