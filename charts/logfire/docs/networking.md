@@ -105,6 +105,31 @@ ingress:
     nginx.org/websocket-services: logfire-service
 ```
 
+## OTLP/gRPC ingest
+
+OTLP over HTTP (`/v1/traces`, `/v1/metrics`, `/v1/logs`) is always routed. To also accept OTLP over gRPC, enable:
+
+```yaml
+grpcIngest:
+  enabled: true
+```
+
+This gives `logfire-service` a dedicated HTTP/2 listener on port 8444 that proxies OTLP/gRPC traces, metrics, and logs to `logfire-ff-ingest:4317` (TLS on both legs when `inClusterTls.enabled` is true), and routes the OTLP collector gRPC methods to it from the chart-managed Ingress or HTTPRoute (covering both UI hostnames and `public.intake` hostnames).
+
+gRPC needs HTTP/2 end to end, so whatever fronts `logfire-service` must forward HTTP/2 to the gRPC port:
+
+* **ingress-nginx**: handled automatically; the chart renders a dedicated Ingress (`logfire-ingress-grpc`) with `nginx.ingress.kubernetes.io/backend-protocol` set to `GRPC` (or `GRPCS` with `inClusterTls.enabled`). ingress-nginx only serves gRPC on TLS listeners, so enable TLS (`public.tls: true` / `ingress.tls: true`).
+* **Gateway API**: the chart adds an HTTPRoute rule targeting the gRPC Service port, whose `appProtocol` (`kubernetes.io/h2c` by default, `tls` when `inClusterTls.enabled` is true so service meshes like Istio do not misparse TLS as cleartext h2c; override with `grpcIngest.appProtocol: HTTP2` for controllers like GKE Gateway that map `HTTP2` to TLS) tells the controller how to speak to the backend. Controllers that need explicit backend TLS configuration (such as a `BackendTLSPolicy`) must be configured accordingly when `inClusterTls.enabled` is true.
+* **Custom exposure**: route the OTLP collector gRPC method paths (`/opentelemetry.proto.collector.<trace|logs|metrics>.v1.*`) to `logfire-service` port 8444 over HTTP/2.
+
+SDKs then need no special port or path; point the standard OTLP environment at your public (or `public.intake`) endpoint:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=https://logfire.example.com
+OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <your write token>"
+```
+
 ## Istio service mesh
 
 Logfire supports Istio in both **sidecar mode** and **ambient mode** under STRICT or PERMISSIVE mTLS, including split query mode (`logfire-ff-query-worker.enabled: true`) and `restricted` Pod Security namespaces.

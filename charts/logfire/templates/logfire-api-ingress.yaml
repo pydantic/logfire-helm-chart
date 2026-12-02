@@ -62,4 +62,73 @@ spec:
       hosts:
         {{- toYaml (concat $hosts $intakeHosts) | nindent 8 }}
   {{- end }}
+{{- if (include "logfire.grpcIngest.enabled" . | eq "true") }}
+{{- /*
+OTLP/gRPC needs HTTP/2 towards the backend, and ingress-nginx selects the backend
+protocol per Ingress resource, so the gRPC routes get an Ingress of their own.
+It inherits the main `ingress.annotations` so host-level access controls (IP
+allowlists, external auth, ...) keep covering the gRPC paths. On top of that the
+backend protocol is corrected for gRPC, and `grpcIngest.ingressAnnotations`
+overrides both for protocol-specific tuning.
+*/}}
+{{- $allGrpcHosts := concat $hosts $intakeHosts -}}
+{{- /*
+Strip annotations that conflict across a second Ingress sharing `spec.tls[0].secretName`
+(e.g. cert-manager ingress-shim) or rewrite/corrupt OTLP gRPC method paths.
+*/}}
+{{- $grpcAnnotations := dict -}}
+{{- range $k, $v := (.Values.ingress.annotations | default dict) -}}
+  {{- if not (or (hasPrefix "cert-manager.io/" $k) (eq $k "kubernetes.io/tls-acme") (eq $k "nginx.ingress.kubernetes.io/rewrite-target") (eq $k "nginx.ingress.kubernetes.io/use-regex")) -}}
+    {{- $_ := set $grpcAnnotations $k $v -}}
+  {{- end -}}
+{{- end -}}
+{{- if or (eq $ingressClassName "") (contains "nginx" $ingressClassName) -}}
+  {{- $_ := set $grpcAnnotations "nginx.ingress.kubernetes.io/backend-protocol" (ternary "GRPCS" "GRPC" (include "logfire.inClusterTls.enabled" . | eq "true")) -}}
+{{- end -}}
+{{- range $k, $v := (dig "ingressAnnotations" (dict) (.Values.grpcIngest | default dict)) -}}
+  {{- if kindIs "invalid" $v -}}
+    {{- $_ := unset $grpcAnnotations $k -}}
+  {{- else -}}
+    {{- $_ := set $grpcAnnotations $k $v -}}
+  {{- end -}}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  {{- if $grpcAnnotations }}
+  annotations:
+    {{- toYaml $grpcAnnotations | nindent 4 }}
+  {{- end }}
+  name: logfire-ingress-grpc
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+spec:
+  {{- with .Values.ingress.ingressClassName }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    {{- /* Use ImplementationSpecific rather than Prefix because OTLP/gRPC service paths contain
+    dots, which ingress-nginx v1.12.0–1.12.5 and v1.13.0–1.13.1 reject in Exact/Prefix paths. */}}
+    {{- range $allGrpcHosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          {{- range include "logfire.grpcIngest.collectorServices" $ | fromJsonArray }}
+          - path: /{{ . }}
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: logfire-service
+                port:
+                  number: {{ include "logfire.grpcIngest.haproxyPort" $ }}
+          {{- end }}
+    {{- end }}
+  {{- if $ingressTls }}
+  tls:
+    - secretName: {{ .Values.ingress.secretName }}
+      hosts:
+        {{- toYaml $allGrpcHosts | nindent 8 }}
+  {{- end }}
+{{- end }}
 {{- end }}

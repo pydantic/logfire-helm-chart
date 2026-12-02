@@ -25,6 +25,25 @@ spec:
   hostnames:
     {{- toYaml $intakeHosts | nindent 4 }}
   rules:
+    {{- if (include "logfire.grpcIngest.enabled" . | eq "true") }}
+    - matches:
+        {{- range include "logfire.grpcIngest.collectorServices" . | fromJsonArray }}
+        - path:
+            type: PathPrefix
+            value: /{{ . }}
+        {{- end }}
+      {{- with (get (.Values.grpcIngest | default dict) "filters") }}
+      filters:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      backendRefs:
+        - name: logfire-service
+          port: {{ include "logfire.grpcIngest.haproxyPort" . }}
+      {{- with .Values.gateway.timeouts }}
+      timeouts:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
     - matches:
         {{- range splitList " " (include "logfire.intake_paths" .) }}
         - path:
