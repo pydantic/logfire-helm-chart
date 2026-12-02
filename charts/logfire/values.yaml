@@ -581,6 +581,65 @@ integrations:
     # -- ID of a PagerDuty App with Events Integration enabled. Sets
     # `INTEGRATION_PAGERDUTY_APP_ID` on `logfire-backend`.
     appId: ""
+  github:
+    # -- Numeric ID of the GitHub App (`INTEGRATION_GITHUB_APP_ID`) on `logfire-backend` and `logfire-worker`.
+    appId: ""
+    # -- Slug of the GitHub App (`INTEGRATION_GITHUB_APP_SLUG`) used to build install URLs.
+    appSlug: ""
+    # -- RSA PEM private key of the GitHub App (`INTEGRATION_GITHUB_APP_PRIVATE_KEY`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    privateKey:
+    # -- GitHub App OAuth client ID (`INTEGRATION_GITHUB_APP_CLIENT_ID`) on `logfire-backend`.
+    clientId: ""
+    # -- GitHub App OAuth client secret (`INTEGRATION_GITHUB_APP_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    clientSecret:
+    # -- GitHub App webhook signing secret (`INTEGRATION_GITHUB_APP_WEBHOOK_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    webhookSecret:
+  githubWrite:
+    # -- Numeric ID of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_ID`) on `logfire-backend`.
+    appId: ""
+    # -- Slug of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_SLUG`).
+    appSlug: ""
+    # -- RSA PEM private key of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_PRIVATE_KEY`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    privateKey:
+    # -- OAuth client ID of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_CLIENT_ID`).
+    clientId: ""
+    # -- OAuth client secret of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    clientSecret:
+    # -- Webhook signing secret of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_WEBHOOK_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    webhookSecret:
+  visualTestsGithub:
+    # -- Numeric ID of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_ID`) on `logfire-backend` and `logfire-worker`.
+    appId: ""
+    # -- Slug of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_SLUG`).
+    appSlug: ""
+    # -- RSA PEM private key of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_PRIVATE_KEY`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    privateKey:
+    # -- OAuth client ID of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_CLIENT_ID`) on `logfire-backend`.
+    clientId: ""
+    # -- OAuth client secret of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    clientSecret:
+    # -- Webhook signing secret of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_WEBHOOK_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    webhookSecret:
+  notion:
+    # -- Notion public integration OAuth client ID (`INTEGRATION_NOTION_CLIENT_ID`) on `logfire-backend`.
+    clientId: ""
+    # -- Notion public integration OAuth client secret (`INTEGRATION_NOTION_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`.
+    # @default -- `nil`
+    clientSecret:
+  gcp:
+    # -- GCP service-account principal customers grant impersonation to (`INTEGRATION_GCP_SOURCE_PRINCIPAL`).
+    sourcePrincipal: ""
+    # -- Optional first-hop delegate principal impersonated by `logfire-backend` (`INTEGRATION_GCP_DELEGATE_PRINCIPAL`).
+    delegatePrincipal: ""
 
 # ==============================================================================
 # AI configuration

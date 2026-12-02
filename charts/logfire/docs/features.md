@@ -248,6 +248,16 @@ integrations:
 
 `clientSecret` and `signingSecret` also accept a `valueFrom` that reads your own Secret, as shown in [External secrets and automatic reloads](./security-and-secrets.md#external-secrets-and-automatic-reloads).
 
+## External integrations
+
+Configure optional third-party integrations under `integrations`:
+
+* **GitHub Apps** (`integrations.github`, `integrations.githubWrite`, `integrations.visualTestsGithub`): configure `appId`, `appSlug`, `privateKey`, `clientId`, `clientSecret`, and `webhookSecret`. `logfire-backend` receives all configured fields; `logfire-worker` receives `appId`, `appSlug`, and `privateKey` for `github` and `visualTestsGithub`. Enabling `visualTestsGithub` requires its `appId`/`appSlug`/`privateKey` triplet alongside `integrations.github.{appId,appSlug,privateKey}`.
+* **Notion** (`integrations.notion`): configure `clientId` and `clientSecret` on `logfire-backend`.
+* **GCP** (`integrations.gcp`): configure `sourcePrincipal` and optional `delegatePrincipal` on `logfire-backend`.
+
+Every secret field (`privateKey`, `clientSecret`, `webhookSecret`) stores plain strings in `logfire-inline-credentials` and also accepts a `valueFrom` map.
+
 ## Fleet
 
 Fleet manages OpenTelemetry Collectors, the Logfire SDKs, and the Kubernetes Operator from Logfire over [OpAMP](https://opentelemetry.io/docs/specs/opamp/).

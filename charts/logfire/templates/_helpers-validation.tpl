@@ -495,6 +495,19 @@ fails. */ -}}
       "integrations.slack.clientSecret and integrations.slack.signingSecret are required with integrations.slack.clientId, unless existingSecret holds logfire-slack-client-secret and logfire-slack-signing-secret." -}}
 {{- end -}}
 
+{{- /* logfire-worker fails startup if visualTestsGithub is partial or lacks the base GitHub App triplet. */ -}}
+{{- $integrations := $values.integrations | default dict -}}
+{{- $vtGh := get $integrations "visualTestsGithub" | default dict -}}
+{{- if or (get $vtGh "appId") (get $vtGh "appSlug") (get $vtGh "privateKey") -}}
+  {{- if not (and (get $vtGh "appId") (get $vtGh "appSlug") (get $vtGh "privateKey")) -}}
+    {{- fail "integrations.visualTestsGithub requires appId, appSlug, and privateKey to be set together." -}}
+  {{- end -}}
+  {{- $gh := get $integrations "github" | default dict -}}
+  {{- if not (and (get $gh "appId") (get $gh "appSlug") (get $gh "privateKey")) -}}
+    {{- fail "integrations.visualTestsGithub requires integrations.github.appId, integrations.github.appSlug, and integrations.github.privateKey to be configured." -}}
+  {{- end -}}
+{{- end -}}
+
 {{- /* nginx rejects other worker counts only when the frontend pod starts. */ -}}
 {{- $workers := dig "nginx" "workerProcesses" "1" (index $values "logfire-frontend-service"
     | default dict) | toString -}}

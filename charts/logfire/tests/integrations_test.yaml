@@ -1,0 +1,315 @@
+suite: GitHub, Notion, and GCP integrations
+release:
+  name: lf
+  namespace: default
+set:
+  adminEmail: test@example.com
+  objectStore:
+    uri: s3://test-bucket
+tests:
+  - it: stores plain GitHub, GitHub Write, Visual Tests GitHub, and Notion secrets in logfire-inline-credentials and wires backend and worker appropriately
+    set:
+      integrations:
+        github:
+          appId: 1234567
+          appSlug: my-logfire-app
+          privateKey: "-----BEGIN RSA PRIVATE KEY-----\ngithub-key\n-----END RSA PRIVATE KEY-----"
+          clientId: gh-client-id
+          clientSecret: gh-client-secret
+          webhookSecret: gh-webhook-secret
+        githubWrite:
+          appId: "67890"
+          appSlug: my-logfire-write-app
+          privateKey: gh-write-key
+          clientId: ghw-client-id
+          clientSecret: ghw-client-secret
+          webhookSecret: ghw-webhook-secret
+        visualTestsGithub:
+          appId: 24680
+          appSlug: my-visual-app
+          privateKey: vt-key
+          clientId: vt-client-id
+          clientSecret: vt-client-secret
+          webhookSecret: vt-webhook-secret
+        notion:
+          clientId: notion-client-id
+          clientSecret: notion-client-secret
+        gcp:
+          sourcePrincipal: sa@proj.iam.gserviceaccount.com
+          delegatePrincipal: delegate@proj.iam.gserviceaccount.com
+    templates:
+      - templates/secrets.yaml
+      - templates/logfire-backend.yaml
+      - templates/logfire-worker.yaml
+    asserts:
+      - exists:
+          path: data["integrations.github.privateKey"]
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-inline-credentials
+      - exists:
+          path: data["integrations.githubWrite.webhookSecret"]
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-inline-credentials
+      - exists:
+          path: data["integrations.visualTestsGithub.privateKey"]
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-inline-credentials
+      - exists:
+          path: data["integrations.notion.clientSecret"]
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-inline-credentials
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_APP_ID
+            value: "1234567"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_APP_PRIVATE_KEY
+            valueFrom:
+              secretKeyRef:
+                name: logfire-inline-credentials
+                key: integrations.github.privateKey
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_WRITE_APP_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: logfire-inline-credentials
+                key: integrations.githubWrite.clientSecret
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VISUAL_TESTS_GITHUB_APP_WEBHOOK_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: logfire-inline-credentials
+                key: integrations.visualTestsGithub.webhookSecret
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_NOTION_CLIENT_ID
+            value: notion-client-id
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_NOTION_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: logfire-inline-credentials
+                key: integrations.notion.clientSecret
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GCP_SOURCE_PRINCIPAL
+            value: sa@proj.iam.gserviceaccount.com
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GCP_DELEGATE_PRINCIPAL
+            value: delegate@proj.iam.gserviceaccount.com
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_APP_ID
+            value: "1234567"
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_APP_PRIVATE_KEY
+            valueFrom:
+              secretKeyRef:
+                name: logfire-inline-credentials
+                key: integrations.github.privateKey
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VISUAL_TESTS_GITHUB_APP_ID
+            value: "24680"
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_APP_CLIENT_SECRET
+          any: true
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_WRITE_APP_ID
+          any: true
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_NOTION_CLIENT_ID
+          any: true
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - exists:
+          path: spec.template.metadata.annotations["checksum/logfire-inline-credentials"]
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - exists:
+          path: spec.template.metadata.annotations["checksum/logfire-inline-credentials"]
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: supports valueFrom for integration secrets without creating logfire-inline-credentials and avoids duplicate env overrides
+    set:
+      integrations:
+        github:
+          appId: "12345"
+          privateKey:
+            valueFrom:
+              secretKeyRef: {name: gh-secret, key: private-key}
+        notion:
+          clientId: notion-id
+          clientSecret:
+            valueFrom:
+              secretKeyRef: {name: notion-secret, key: client-secret}
+      logfire-backend:
+        env:
+          INTEGRATION_NOTION_CLIENT_ID: overridden-id
+    templates:
+      - templates/secrets.yaml
+      - templates/logfire-backend.yaml
+    asserts:
+      - containsDocument:
+          kind: Secret
+          apiVersion: v1
+          name: logfire-inline-credentials
+          any: true
+        not: true
+        template: templates/secrets.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_GITHUB_APP_PRIVATE_KEY
+            valueFrom:
+              secretKeyRef:
+                name: gh-secret
+                key: private-key
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_NOTION_CLIENT_ID
+            value: overridden-id
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTEGRATION_NOTION_CLIENT_ID
+            value: notion-id
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: rejects a malformed integration secret map missing valueFrom
+    set:
+      integrations:
+        notion:
+          clientId: notion-id
+          clientSecret:
+            secretKeyRef: {name: notion-secret, key: client-secret}
+    asserts:
+      - failedTemplate:
+          errorPattern: "integrations\\.notion\\.clientSecret"
+
+  - it: rejects visualTestsGithub when integrations.github triplet is missing
+    set:
+      integrations:
+        visualTestsGithub:
+          appId: 24680
+          appSlug: visual-app
+          privateKey: vt-key
+    asserts:
+      - failedTemplate:
+          errorPattern: "integrations\\.visualTestsGithub requires integrations\\.github"
+
+  - it: does not trigger worker inline-credentials checksum for backend-only integration secrets
+    set:
+      integrations:
+        notion:
+          clientId: notion-id
+          clientSecret: notion-secret
+    template: templates/logfire-worker.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/logfire-inline-credentials"]

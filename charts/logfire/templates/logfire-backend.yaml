@@ -148,7 +148,7 @@
         {{- with (include "logfire.rustfsChecksumAnnotation" . | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
-        {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "ai." "objectStore.")) | trim) }}
+        {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "ai." "objectStore." "integrations.")) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- if or (not (get $adminSecret "enabled")) (empty (get $adminSecret "annotations")) }}

@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.4-rc.7](https://img.shields.io/badge/Version-0.16.4--rc.7-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.4-rc.8](https://img.shields.io/badge/Version-0.16.4--rc.8-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -351,10 +351,32 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | ingress.tls | string | nil (inherits public.tls, default false) | Enable TLS on the Ingress resource (`spec.tls`). Inherits `public.tls` when unset (default `false`). Set explicitly to `false` with `public.tls: true` when TLS is terminated upstream of the Ingress. |
 | intakeOauth | object | `{"resourceUrl":""}` | OTLP intake OAuth metadata configuration. When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the first `public.intake` entry, or else from the primary Logfire URL:   resourceUrl = <first public.intake hostname or logfire.url>/v1 |
 | intakeOauth.resourceUrl | string | `""` | Public OTLP intake resource URL (RFC 8707 audience). |
+| integrations.gcp.delegatePrincipal | string | `""` | Optional first-hop delegate principal impersonated by `logfire-backend` (`INTEGRATION_GCP_DELEGATE_PRINCIPAL`). |
+| integrations.gcp.sourcePrincipal | string | `""` | GCP service-account principal customers grant impersonation to (`INTEGRATION_GCP_SOURCE_PRINCIPAL`). |
+| integrations.github.appId | string | `""` | Numeric ID of the GitHub App (`INTEGRATION_GITHUB_APP_ID`) on `logfire-backend` and `logfire-worker`. |
+| integrations.github.appSlug | string | `""` | Slug of the GitHub App (`INTEGRATION_GITHUB_APP_SLUG`) used to build install URLs. |
+| integrations.github.clientId | string | `""` | GitHub App OAuth client ID (`INTEGRATION_GITHUB_APP_CLIENT_ID`) on `logfire-backend`. |
+| integrations.github.clientSecret | string | `nil` | GitHub App OAuth client secret (`INTEGRATION_GITHUB_APP_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.github.privateKey | string | `nil` | RSA PEM private key of the GitHub App (`INTEGRATION_GITHUB_APP_PRIVATE_KEY`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.github.webhookSecret | string | `nil` | GitHub App webhook signing secret (`INTEGRATION_GITHUB_APP_WEBHOOK_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.githubWrite.appId | string | `""` | Numeric ID of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_ID`) on `logfire-backend`. |
+| integrations.githubWrite.appSlug | string | `""` | Slug of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_SLUG`). |
+| integrations.githubWrite.clientId | string | `""` | OAuth client ID of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_CLIENT_ID`). |
+| integrations.githubWrite.clientSecret | string | `nil` | OAuth client secret of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.githubWrite.privateKey | string | `nil` | RSA PEM private key of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_PRIVATE_KEY`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.githubWrite.webhookSecret | string | `nil` | Webhook signing secret of the write-capable GitHub App (`INTEGRATION_GITHUB_WRITE_APP_WEBHOOK_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.notion.clientId | string | `""` | Notion public integration OAuth client ID (`INTEGRATION_NOTION_CLIENT_ID`) on `logfire-backend`. |
+| integrations.notion.clientSecret | string | `nil` | Notion public integration OAuth client secret (`INTEGRATION_NOTION_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
 | integrations.pagerduty.appId | string | `""` | ID of a PagerDuty App with Events Integration enabled. Sets `INTEGRATION_PAGERDUTY_APP_ID` on `logfire-backend`. |
 | integrations.slack.clientId | string | `""` | Client ID of your own Slack App. Setting it turns on Slack App channels. |
 | integrations.slack.clientSecret | string | `nil` | Client secret of your Slack App. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). With `existingSecret`, you can instead put it in that Secret under the `logfire-slack-client-secret` key. |
 | integrations.slack.signingSecret | string | `nil` | Signing secret of your Slack App. Can be a plain string or a map with valueFrom (e.g., secretKeyRef). With `existingSecret`, you can instead put it in that Secret under the `logfire-slack-signing-secret` key. |
+| integrations.visualTestsGithub.appId | string | `""` | Numeric ID of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_ID`) on `logfire-backend` and `logfire-worker`. |
+| integrations.visualTestsGithub.appSlug | string | `""` | Slug of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_SLUG`). |
+| integrations.visualTestsGithub.clientId | string | `""` | OAuth client ID of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_CLIENT_ID`) on `logfire-backend`. |
+| integrations.visualTestsGithub.clientSecret | string | `nil` | OAuth client secret of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_CLIENT_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.visualTestsGithub.privateKey | string | `nil` | RSA PEM private key of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_PRIVATE_KEY`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
+| integrations.visualTestsGithub.webhookSecret | string | `nil` | Webhook signing secret of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_WEBHOOK_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
 | keepAliveTimeout | string | `"120s"` | Idle keep-alive timeout for the HAProxy entry point. Keep it above the idle timeout of the ingress or tunnel in front of the release; if HAProxy closes an idle connection first, the client sees a 502/520 when it reuses it. |
 | logfire-ai-gateway | object | disabled | Autoscaling & resources for the `logfire-ai-gateway` pod |
 | logfire-ai-gateway.enabled | string | nil (falls back to `aiGateway.enabled`) | @deprecated Use `aiGateway.enabled` instead (will be removed in 0.17.0). |
