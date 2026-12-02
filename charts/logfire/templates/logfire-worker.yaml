@@ -1,9 +1,16 @@
 {{- $serviceName := "logfire-worker" }}
+{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . }}
+{{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
-{{- include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing" "redis")) }}
+{{- include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing" "gateway" "redis")) }}
   template:
     metadata:
       annotations:
+        {{- if $aiGatewayEnabled }}
+        {{- if or (not (get $gwSecret "enabled")) (empty (get $gwSecret "annotations")) }}
+        {{- include "logfire.gatewaySecretChecksumAnnotations" (dict "ctx" .) | nindent 8 }}
+        {{- end }}
+        {{- end }}
         {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -60,6 +67,13 @@
               value: "false"
             {{- include "logfire.pythonServiceEnv" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             {{- include "logfire.crudPgDsnEnv" . | nindent 12 }}
+            {{- if include "logfire.postgresHasSessionDsn" (dict "ctx" . "key" "postgresDsn") }}
+            - name: CRUD_PG_SESSION_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "logfire.postgresSecretName" . }}
+                  key: {{ include "logfire.postgresSessionDsnKey" "postgresDsn" }}
+            {{- end }}
             - name: SHARED_REDIS_DSN
               {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "sharedDsn") | nindent 14 }}
             - name: TOKEN_REDIS_DSN
@@ -115,9 +129,25 @@
             {{- end }}
             - name: KNOWN_LOGFIRE_REGIONS
               value: '[{"name": "local", "frontend_host": "{{ include "logfire.url" . }}", "api_host": "{{ include "logfire.url" . }}", "auth_host": "{{ include "logfire.url" . }}"}]'
+            {{- if $aiGatewayEnabled }}
+            - name: GATEWAY_BASE_URL
+              value: "{{ include "logfire.scheme" . }}://logfire-ai-gateway:{{ include "logfire.port" (dict "port" 8788 "root" .) }}"
+            - name: GATEWAY_INTERNAL_SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: internalSecret
+                  name: {{ include "logfire.externalSecretName" (dict "external" $gwSecret "secretName" "gateway-internal-secret") }}
+            {{- if (.Values.aiGateway | default dict).routingMetricsEnabled }}
+            - name: ROUTING_METRICS_ENABLED
+              value: "true"
+            {{- end }}
+            {{- end }}
             {{- include "logfire.smtpEnv" . | nindent 12 }}
             {{- include "logfire.pythonObjectStoreEnv" . | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with (include "logfire.egressProxyEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end}}

@@ -1,0 +1,338 @@
+suite: gateway wiring, remote MCP, worker session DSN, and egress proxy
+release:
+  name: lf
+  namespace: default
+set:
+  adminEmail: test@example.com
+  objectStore:
+    uri: s3://test-bucket
+  public:
+    hostname: logfire.example.com
+    tls: true
+tests:
+  - it: wires logfire-ai-gateway.env and self-hosted aiGateway flags across gateway, backend, worker, and remote-mcp
+    set:
+      aiGateway:
+        enabled: true
+        awsEnvironmentCredentialsEnabled: true
+        allowPrivateUpstreams: true
+        blockedUpstreamCidrs:
+          - 169.254.169.254/32
+          - 100.64.0.0/10
+        allowCustomProviderBaseUrls: false
+        routingMetricsEnabled: true
+        callOutcomeMetricsEnabled: true
+        endUserBudgetsEnabled: true
+        customProviders:
+          - id: corp-vllm
+            name: Corp vLLM
+            api_pattern: https://vllm.corp.internal
+      logfire-ai-gateway:
+        env:
+          CUSTOM_GW_FLAG: "enabled"
+    templates:
+      - templates/logfire-ai-gateway.yaml
+      - templates/logfire-backend.yaml
+      - templates/logfire-worker.yaml
+      - templates/logfire-remote-mcp.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_AWS_ENVIRONMENT_CREDENTIALS_ENABLED
+            value: "true"
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_ALLOW_PRIVATE_UPSTREAMS
+            value: "true"
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_BLOCKED_UPSTREAM_CIDRS
+            value: 169.254.169.254/32,100.64.0.0/10
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ROUTING_METRICS_ENABLED
+            value: "true"
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_CALL_OUTCOME_METRICS_ENABLED
+            value: "true"
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_END_USER_BUDGETS_ENABLED
+            value: "true"
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CUSTOM_PROVIDERS_JSON
+            value: '[{"api_pattern":"https://vllm.corp.internal","id":"corp-vllm","name":"Corp vLLM"}]'
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CUSTOM_GW_FLAG
+            value: enabled
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_ALLOW_CUSTOM_PROVIDER_BASE_URLS
+            value: "false"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_BASE_URL
+            value: http://logfire-ai-gateway:8788
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_INTERNAL_SECRET
+            valueFrom:
+              secretKeyRef:
+                key: internalSecret
+                name: gateway-internal-secret
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ROUTING_METRICS_ENABLED
+            value: "true"
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_BASE_URL
+            value: http://logfire-ai-gateway:8788
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GATEWAY_OAUTH_RESOURCE_URL
+            value: https://logfire.example.com/proxy
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: wires CRUD_PG_SESSION_DSN into logfire-worker when postgres.sessionDsn is configured
+    set:
+      postgres:
+        sessionDsn: postgresql://postgres:postgres@pg-direct:5432/crud
+    template: templates/logfire-worker.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CRUD_PG_SESSION_DSN
+            valueFrom:
+              secretKeyRef:
+                name: lf-logfire-pg
+                key: postgresSessionDsn
+
+  - it: omits CRUD_PG_SESSION_DSN on logfire-worker when no session DSN is configured
+    template: templates/logfire-worker.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CRUD_PG_SESSION_DSN
+          any: true
+
+  - it: wires object store env, mounts, and WORKER_REDIS_DSN into logfire-remote-mcp and includes all 16 MCP OAuth scopes on backend
+    set:
+      objectStore:
+        env:
+          AWS_DEFAULT_REGION: us-east-1
+        volumes:
+          - name: obj-creds
+            secret:
+              secretName: obj-secret
+        volumeMounts:
+          - name: obj-creds
+            mountPath: /etc/object-store
+    templates:
+      - templates/logfire-remote-mcp.yaml
+      - templates/logfire-backend.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WORKER_REDIS_DSN
+            valueFrom:
+              secretKeyRef:
+                name: lf-logfire-redis-dsns
+                key: sharedDsn
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SESSION_REPLAY_OBJECT_STORE_URI
+            value: s3://test-bucket/session-replays
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VISUAL_TESTS_OBJECT_STORE_URI
+            value: s3://test-bucket/visual-tests
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AWS_DEFAULT_REGION
+            value: us-east-1
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: obj-creds
+            mountPath: /etc/object-store
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: obj-creds
+            secret:
+              secretName: obj-secret
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name == "BOOTSTRAPPED_ORGANIZATIONS")].value
+          pattern: 'project:execute_agent_sandboxes.*project:read_workflow.*project:trigger_workflow.*project:write_workflow'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: wires egressProxy.url into backend, worker, task-runner, and remote-mcp without duplicating per-service env overrides
+    set:
+      egressProxy:
+        url: http://egress-proxy:3128
+      logfire-worker:
+        env:
+          EGRESS_PROXY_URL: http://worker-proxy:3128
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/logfire-worker.yaml
+      - templates/logfire-task-runner.yaml
+      - templates/logfire-remote-mcp.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EGRESS_PROXY_URL
+            value: http://egress-proxy:3128
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EGRESS_PROXY_URL
+            value: http://worker-proxy:3128
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EGRESS_PROXY_URL
+            value: http://egress-proxy:3128
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EGRESS_PROXY_URL
+            value: http://egress-proxy:3128
+        template: templates/logfire-task-runner.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: EGRESS_PROXY_URL
+            value: http://egress-proxy:3128
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector:
+          path: kind
+          value: Deployment

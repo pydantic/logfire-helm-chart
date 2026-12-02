@@ -99,6 +99,31 @@ true
 {{- end -}}
 
 {{/*
+Outbound HTTP(S) egress proxy env var for workloads that make external requests.
+Skips rendering when the workload's own `env` already defines `EGRESS_PROXY_URL`.
+Takes `ctx` and `serviceName`.
+*/}}
+{{- define "logfire.egressProxyEnv" -}}
+{{- $ctx := .ctx -}}
+{{- $url := dig "url" "" ($ctx.Values.egressProxy | default dict) -}}
+{{- if $url -}}
+  {{- $own := get (get $ctx.Values .serviceName | default dict) "env" -}}
+  {{- $ownNames := list -}}
+  {{- if kindIs "map" $own -}}
+    {{- $ownNames = keys $own -}}
+  {{- else -}}
+    {{- range ($own | default list) -}}
+      {{- $ownNames = append $ownNames .name -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if not (has "EGRESS_PROXY_URL" $ownNames) }}
+- name: EGRESS_PROXY_URL
+{{ include "logfire.envValue" (dict "value" $url) | indent 2 }}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Rolls the workloads that hold the Slack App credentials when they change.
 */}}
 {{- define "logfire.slackAppChecksumAnnotation" -}}

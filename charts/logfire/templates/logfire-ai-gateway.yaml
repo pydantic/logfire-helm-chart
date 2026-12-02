@@ -109,6 +109,35 @@
             value: {{ include "logfire.gatewayOauthResourceUrl" . | trim | quote }}
           - name: GATEWAY_OAUTH_ISSUER
             value: {{ get $gwOauth "issuer" | default (include "logfire.url" .) | trim | quote }}
+          {{- $aiGw := .Values.aiGateway | default dict }}
+          {{- if $aiGw.awsEnvironmentCredentialsEnabled }}
+          - name: GATEWAY_AWS_ENVIRONMENT_CREDENTIALS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- if $aiGw.allowPrivateUpstreams }}
+          - name: GATEWAY_ALLOW_PRIVATE_UPSTREAMS
+            value: "true"
+          {{- end }}
+          {{- with $aiGw.blockedUpstreamCidrs }}
+          - name: GATEWAY_BLOCKED_UPSTREAM_CIDRS
+            value: {{ join "," . | quote }}
+          {{- end }}
+          {{- if $aiGw.routingMetricsEnabled }}
+          - name: ROUTING_METRICS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- if $aiGw.callOutcomeMetricsEnabled }}
+          - name: GATEWAY_CALL_OUTCOME_METRICS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- if $aiGw.endUserBudgetsEnabled }}
+          - name: GATEWAY_END_USER_BUDGETS_ENABLED
+            value: "true"
+          {{- end }}
+          {{- with $aiGw.customProviders }}
+          - name: CUSTOM_PROVIDERS_JSON
+            value: {{ (kindIs "string" . | ternary . (toJson .)) | quote }}
+          {{- end }}
           {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
           - name: IN_CLUSTER_CA_BUNDLE_PATH
             value: /etc/logfire/incluster-ca/ca.crt
@@ -119,6 +148,9 @@
           {{- include "logfire.inClusterTls.serverEnv" (dict "ctx" .) | nindent 10 }}
           {{- end }}
           {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 10 }}
+          {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
+          {{- . | nindent 10 }}
+          {{- end }}
           volumeMounts:
             {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 12 }}
       volumes:

@@ -406,6 +406,12 @@ inClusterTls:
         name: ""
         group: cert-manager.io
 
+# -- Outbound HTTP(S) egress proxy for SSRF-guarded external requests (webhooks, integrations, MCP events, AI tools).
+# Wires `EGRESS_PROXY_URL` into `logfire-backend`, `logfire-worker`, `logfire-task-runner`, and `logfire-remote-mcp`.
+egressProxy:
+  # -- Proxy URL (e.g. `http://egress-proxy:3128`). Accepts a plain string or a `valueFrom` map (for credentials stored in a Secret).
+  url: ""
+
 # ==============================================================================
 # Postgres configuration
 # ==============================================================================
@@ -1016,6 +1022,22 @@ aiGateway:
   enabled: false
   # -- HAProxy inactivity timeout for public `/proxy` requests to the AI gateway.
   proxyTimeout: 600s
+  # -- Allow the AI gateway to authenticate to AWS Bedrock using the pod's IAM / Pod Identity / IRSA credentials (`GATEWAY_AWS_ENVIRONMENT_CREDENTIALS_ENABLED`).
+  awsEnvironmentCredentialsEnabled: false
+  # -- Allow provider requests to reach private/RFC1918 upstream addresses such as in-cluster vLLM or PrivateLink endpoints (`GATEWAY_ALLOW_PRIVATE_UPSTREAMS`).
+  allowPrivateUpstreams: false
+  # -- List of CIDR ranges that AI gateway upstream provider traffic may never reach (`GATEWAY_BLOCKED_UPSTREAM_CIDRS`), e.g. `["169.254.169.254/32"]`.
+  blockedUpstreamCidrs: []
+  # -- Allow organizations to configure arbitrary custom provider base URLs in the AI gateway UI/API (`GATEWAY_ALLOW_CUSTOM_PROVIDER_BASE_URLS`). Set to `false` to restrict providers to vendor base URLs.
+  allowCustomProviderBaseUrls: true
+  # -- Enable adaptive-routing per-provider metrics buffering in `logfire-ai-gateway` and flushing in `logfire-worker` (`ROUTING_METRICS_ENABLED`).
+  routingMetricsEnabled: false
+  # -- Enable AI gateway call-outcome metrics (`GATEWAY_CALL_OUTCOME_METRICS_ENABLED`).
+  callOutcomeMetricsEnabled: false
+  # -- Enable AI gateway end-user budget enforcement (`GATEWAY_END_USER_BUDGETS_ENABLED`).
+  endUserBudgetsEnabled: false
+  # -- Optional list of custom `Provider` objects (or JSON array string) merged into genai-prices pricing data (`CUSTOM_PROVIDERS_JSON`).
+  customProviders: []
   # -- AI gateway OAuth metadata configuration.
   # If left empty, the chart derives self-hosted defaults from the primary Logfire URL:
   #   resourceUrl = <logfire.url>/proxy
@@ -1085,6 +1107,8 @@ logfire-ai-gateway:
 #   pdb:
 #     maxUnavailable: 1
 #     minAvailable: 1
+#   # -- Additional environment variables (list or map)
+#   env: []
 
 # -- @deprecated Use `aiGateway.oauth` instead (will be removed in 0.17.0).
 aiGatewayOauth:

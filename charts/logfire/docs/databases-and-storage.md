@@ -72,7 +72,7 @@ postgres:
   ffSessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/ff
 ```
 
-`logfire-backend-migrations` and `logfire-backend-post-deploy-migrations` use `postgres.sessionDsn`.
+`logfire-backend-migrations`, `logfire-backend-post-deploy-migrations`, and `logfire-worker` (for concurrent index rebuilds) use `postgres.sessionDsn`.
 `logfire-ff-migrations` and the maintenance scheduler use `postgres.ffSessionDsn`.
 Each one is optional and applies only to its own database.
 With `postgres.existingSecret`, add the `postgresSessionDsn` and `postgresFFSessionDsn` keys to the Secret, and set `postgres.existingSecret.sessionDsn: true` and `postgres.existingSecret.ffSessionDsn: true` for the keys that it has.

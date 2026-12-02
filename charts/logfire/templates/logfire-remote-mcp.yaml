@@ -15,6 +15,12 @@
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
+        {{- with (include "logfire.rustfsChecksumAnnotation" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "objectStore.")) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-jwt-secret")) | nindent 8 }}
         {{- end }}
@@ -85,6 +91,8 @@
             {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "sharedDsn") | nindent 12 }}
           - name: SHARED_REDIS_DSN
             {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "sharedDsn") | nindent 12 }}
+          - name: WORKER_REDIS_DSN
+            {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "sharedDsn") | nindent 12 }}
           - name: TOKEN_REDIS_DSN
             {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "tokenDsn") | nindent 12 }}
           - name: TOKEN_REDIS_PREFIX
@@ -101,15 +109,27 @@
             value: {{ append (include "logfire.effective_hostnames" . | fromJson).hosts (include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-remote-mcp")) | toJson | quote }}
           - name: MCP_SERVER_URL
             value: {{ printf "%s/mcp" (include "logfire.url" .) | quote }}
+          {{- if (include "logfire.aiGateway.enabled" .) }}
+          - name: GATEWAY_BASE_URL
+            value: "{{ include "logfire.scheme" . }}://logfire-ai-gateway:{{ include "logfire.port" (dict "port" 8788 "root" .) }}"
+          - name: GATEWAY_OAUTH_RESOURCE_URL
+            value: {{ include "logfire.gatewayOauthResourceUrl" . | trim | quote }}
+          {{- end }}
+          {{- include "logfire.pythonObjectStoreEnv" . | nindent 10 }}
           {{- include "logfire.inClusterTls.serverEnv" (dict "ctx" .) | nindent 10 }}
           {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 10 }}
+          {{- with (include "logfire.egressProxyEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+          {{- . | nindent 10 }}
+          {{- end }}
           {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
             {{- . | nindent 10 }}
           {{- end }}
           volumeMounts:
             {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 12 }}
+            {{- include "logfire.objectStoreVolumeMounts" . | nindent 12 }}
       volumes:
         {{- include "logfire.standardVolumes" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 8 }}
+        {{- include "logfire.objectStoreVolumes" . | nindent 8 }}
       terminationGracePeriodSeconds: 30
 {{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}
 {{- end }}

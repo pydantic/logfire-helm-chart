@@ -207,6 +207,26 @@ On GKE with Workload Identity, `ai.vertexAi.region` (and `ai.vertexAi.multiRegio
 
 To split models by workload, override `ai.chatModel`, `ai.sqlEditorModel`, `ai.insightModel`, `ai.reasoningModel`, `ai.fastModel`, `ai.thoroughModel`, `ai.llmJudgeModel`, or `ai.linkifyModel`. See the `ai.*` entries in [Values](../README.md#values) for Azure OpenAI and all provider options.
 
+## AI Gateway
+
+Set `aiGateway.enabled: true` to deploy `logfire-ai-gateway` and expose `/proxy`. Additional self-hosted controls live under `aiGateway`:
+
+```yaml
+aiGateway:
+  enabled: true
+  awsEnvironmentCredentialsEnabled: true   # use Pod Identity / IRSA for AWS Bedrock
+  allowPrivateUpstreams: true              # allow private/RFC1918 LLM endpoints (e.g. vLLM)
+  blockedUpstreamCidrs:
+    - 169.254.169.254/32                   # block cloud metadata IP
+  allowCustomProviderBaseUrls: true        # set false to restrict to vendor base URLs
+  routingMetricsEnabled: false             # buffer in gateway + flush in logfire-worker
+  callOutcomeMetricsEnabled: false
+  endUserBudgetsEnabled: false
+  customProviders: []                      # extra Provider objects merged into genai-prices
+```
+
+Per-workload overrides (including extra `env` entries, `replicas`, `resources`, and `autoscaling`) go under `logfire-ai-gateway`.
+
 ## Alert runner
 
 `logfire-alert-runner` evaluates alert runs and hands the alerts that fire to `logfire-task-runner` for delivery.
