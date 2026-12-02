@@ -136,8 +136,14 @@ start_forward() {
 
 restart_forwards() {
   stop_forwards
+  unset LOGFIRE_GRPC_ENDPOINT
   start_forward logfire-service 8080
   export LOGFIRE_BASE_URL="http://127.0.0.1:$forwarded_port"
+  if kubectl --context "$context" --namespace "$namespace" \
+    get service logfire-service -o jsonpath='{.spec.ports[*].port}' | tr ' ' '\n' | grep -qx '8444'; then
+    start_forward logfire-service 8444
+    export LOGFIRE_GRPC_ENDPOINT="127.0.0.1:$forwarded_port"
+  fi
   start_forward logfire-maildev 1080
   export MAILDEV_BASE_URL="http://127.0.0.1:$forwarded_port"
   curl --fail --silent --show-error --output /dev/null \

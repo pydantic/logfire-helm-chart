@@ -524,4 +524,11 @@ fails. */ -}}
       (printf "frontendApplicationToken must match pylf_v1_<region>_pub<random>, got %q. The chart serves this token to browsers, so a private token would expose more than telemetry writes."
       $token) -}}
 {{- end -}}
+
+{{- /* The OTLP/gRPC listener on logfire-service must not collide with the in-cluster HTTPS port. */ -}}
+{{- if and (include "logfire.grpcIngest.enabled" . | eq "true") (include "logfire.inClusterTls.enabled" . | eq "true") -}}
+  {{- if eq (int $values.inClusterTls.httpsPort) (int (include "logfire.grpcIngest.haproxyPort" .)) -}}
+    {{- fail (printf "inClusterTls.httpsPort must not be %s when grpcIngest.enabled is true: that port is reserved for the OTLP/gRPC listener on logfire-service." (include "logfire.grpcIngest.haproxyPort" .)) -}}
+  {{- end -}}
+{{- end -}}
 {{- end -}}

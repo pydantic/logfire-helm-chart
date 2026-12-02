@@ -16,6 +16,10 @@ ingress:
 gateway:
   tls: true
 
+# Exercise the OTLP/gRPC ingest path end to end.
+grpcIngest:
+  enabled: true
+
 objectStore:
   uri: s3://logfire
 
