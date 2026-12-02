@@ -63,7 +63,68 @@ before the chart managed them, and a duplicate env name can fail an upgrade.
 {{- end -}}
 {{- if eq .serviceName "logfire-backend" -}}
   {{- with dig "pagerduty" "appId" "" $integrations -}}
-    {{- $entries = append $entries (dict "name" "INTEGRATION_PAGERDUTY_APP_ID" "value" .) -}}
+    {{- $entries = append $entries (dict "name" "INTEGRATION_PAGERDUTY_APP_ID" "value" (toString .)) -}}
+  {{- end -}}
+{{- end -}}
+{{- $inlineCreds := include "logfire.inlineCredentials" $ctx | fromJson -}}
+{{- $isBackend := eq .serviceName "logfire-backend" -}}
+{{- $isWorker := eq .serviceName "logfire-worker" -}}
+{{- if or $isBackend $isWorker -}}
+  {{- range $app := list
+      (dict "key" "github" "prefix" "INTEGRATION_GITHUB_APP" "worker" true)
+      (dict "key" "githubWrite" "prefix" "INTEGRATION_GITHUB_WRITE_APP" "worker" false)
+      (dict "key" "visualTestsGithub" "prefix" "VISUAL_TESTS_GITHUB_APP" "worker" true) -}}
+    {{- if or $isBackend $app.worker -}}
+      {{- $cfg := get $integrations $app.key | default dict -}}
+      {{- with (get $cfg "appId") -}}
+        {{- $entries = append $entries (dict "name" (printf "%s_ID" $app.prefix) "value" (toString .)) -}}
+      {{- end -}}
+      {{- with (get $cfg "appSlug") -}}
+        {{- $entries = append $entries (dict "name" (printf "%s_SLUG" $app.prefix) "value" (toString .)) -}}
+      {{- end -}}
+      {{- $secretSpecs := list (dict "field" "privateKey" "env" (printf "%s_PRIVATE_KEY" $app.prefix)) -}}
+      {{- if $isBackend -}}
+        {{- with (get $cfg "clientId") -}}
+          {{- $entries = append $entries (dict "name" (printf "%s_CLIENT_ID" $app.prefix) "value" (toString .)) -}}
+        {{- end -}}
+        {{- $secretSpecs = append $secretSpecs (dict "field" "clientSecret" "env" (printf "%s_CLIENT_SECRET" $app.prefix)) -}}
+        {{- $secretSpecs = append $secretSpecs (dict "field" "webhookSecret" "env" (printf "%s_WEBHOOK_SECRET" $app.prefix)) -}}
+      {{- end -}}
+      {{- range $spec := $secretSpecs -}}
+        {{- $val := get $cfg $spec.field -}}
+        {{- if $val -}}
+          {{- $credKey := printf "integrations.%s.%s" $app.key $spec.field -}}
+          {{- if hasKey $inlineCreds $credKey -}}
+            {{- $entries = append $entries (dict "name" $spec.env "valueFrom" (dict "secretKeyRef" (dict "name" "logfire-inline-credentials" "key" $credKey))) -}}
+          {{- else -}}
+            {{- $valMap := include "logfire.envValue" (dict "value" $val) | fromYaml -}}
+            {{- $entries = append $entries (merge (dict "name" $spec.env) $valMap) -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if $isBackend -}}
+  {{- $notion := get $integrations "notion" | default dict -}}
+  {{- with (get $notion "clientId") -}}
+    {{- $entries = append $entries (dict "name" "INTEGRATION_NOTION_CLIENT_ID" "value" (toString .)) -}}
+  {{- end -}}
+  {{- with (get $notion "clientSecret") -}}
+    {{- $credKey := "integrations.notion.clientSecret" -}}
+    {{- if hasKey $inlineCreds $credKey -}}
+      {{- $entries = append $entries (dict "name" "INTEGRATION_NOTION_CLIENT_SECRET" "valueFrom" (dict "secretKeyRef" (dict "name" "logfire-inline-credentials" "key" $credKey))) -}}
+    {{- else -}}
+      {{- $valMap := include "logfire.envValue" (dict "value" .) | fromYaml -}}
+      {{- $entries = append $entries (merge (dict "name" "INTEGRATION_NOTION_CLIENT_SECRET") $valMap) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $gcp := get $integrations "gcp" | default dict -}}
+  {{- with (get $gcp "sourcePrincipal") -}}
+    {{- $entries = append $entries (dict "name" "INTEGRATION_GCP_SOURCE_PRINCIPAL" "value" (toString .)) -}}
+  {{- end -}}
+  {{- with (get $gcp "delegatePrincipal") -}}
+    {{- $entries = append $entries (dict "name" "INTEGRATION_GCP_DELEGATE_PRINCIPAL" "value" (toString .)) -}}
   {{- end -}}
 {{- end -}}
 {{- range $name, $key := $secrets -}}

@@ -204,6 +204,7 @@ and the Secret agree on which keys the Secret holds.
 {{- define "logfire.inlineCredentials" -}}
 {{- $out := dict -}}
 {{- $ai := .Values.ai | default dict -}}
+{{- $integrations := .Values.integrations | default dict -}}
 {{- $objectStore := .Values.objectStore | default dict -}}
 {{- $candidates := dict "smtp.password" (get (.Values.smtp | default dict) "password") -}}
 {{- range $key, $value := dict
@@ -213,6 +214,16 @@ and the Secret agree on which keys the Secret holds.
     "ai.vertexAi.serviceAccountKey" (get (get $ai "vertexAi" | default dict) "serviceAccountKey")
     "ai.azureOpenAi.apiKey" (get (get $ai "azureOpenAi" | default dict) "apiKey")
     "ai.bedrock.apiKey" (get (get $ai "bedrock" | default dict) "apiKey")
+    "integrations.github.privateKey" (get (get $integrations "github" | default dict) "privateKey")
+    "integrations.github.clientSecret" (get (get $integrations "github" | default dict) "clientSecret")
+    "integrations.github.webhookSecret" (get (get $integrations "github" | default dict) "webhookSecret")
+    "integrations.githubWrite.privateKey" (get (get $integrations "githubWrite" | default dict) "privateKey")
+    "integrations.githubWrite.clientSecret" (get (get $integrations "githubWrite" | default dict) "clientSecret")
+    "integrations.githubWrite.webhookSecret" (get (get $integrations "githubWrite" | default dict) "webhookSecret")
+    "integrations.visualTestsGithub.privateKey" (get (get $integrations "visualTestsGithub" | default dict) "privateKey")
+    "integrations.visualTestsGithub.clientSecret" (get (get $integrations "visualTestsGithub" | default dict) "clientSecret")
+    "integrations.visualTestsGithub.webhookSecret" (get (get $integrations "visualTestsGithub" | default dict) "webhookSecret")
+    "integrations.notion.clientSecret" (get (get $integrations "notion" | default dict) "clientSecret")
     "objectStore.sseCKeyB64" (get $objectStore "sseCKeyB64") -}}
   {{- /* The chart renders these env entries only for a value that is set. */ -}}
   {{- if $value -}}
