@@ -15,7 +15,6 @@ tests:
       aiGateway:
         enabled: true
         awsEnvironmentCredentialsEnabled: true
-        allowPrivateUpstreams: true
         blockedUpstreamCidrs:
           - 169.254.169.254/32
           - 100.64.0.0/10
@@ -30,6 +29,7 @@ tests:
       logfire-ai-gateway:
         env:
           CUSTOM_GW_FLAG: "enabled"
+          ROUTING_METRICS_ENABLED: "false"
     templates:
       - templates/logfire-ai-gateway.yaml
       - templates/logfire-backend.yaml
@@ -48,15 +48,6 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: GATEWAY_ALLOW_PRIVATE_UPSTREAMS
-            value: "true"
-        template: templates/logfire-ai-gateway.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
             name: GATEWAY_BLOCKED_UPSTREAM_CIDRS
             value: 169.254.169.254/32,100.64.0.0/10
         template: templates/logfire-ai-gateway.yaml
@@ -64,6 +55,15 @@ tests:
           path: kind
           value: Deployment
       - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ROUTING_METRICS_ENABLED
+            value: "false"
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
           path: spec.template.spec.containers[0].env
           content:
             name: ROUTING_METRICS_ENABLED
@@ -166,7 +166,7 @@ tests:
           path: kind
           value: Deployment
 
-  - it: wires CRUD_PG_SESSION_DSN into logfire-worker when postgres.sessionDsn is configured
+  - it: wires CRUD_PG_SESSION_DSN and session DSN checksum into logfire-worker when postgres.sessionDsn is configured
     set:
       postgres:
         sessionDsn: postgresql://postgres:postgres@pg-direct:5432/crud
@@ -183,6 +183,8 @@ tests:
               secretKeyRef:
                 name: lf-logfire-pg
                 key: postgresSessionDsn
+      - exists:
+          path: spec.template.metadata.annotations["checksum/logfire-postgres-session-dsn"]
 
   - it: omits CRUD_PG_SESSION_DSN on logfire-worker when no session DSN is configured
     template: templates/logfire-worker.yaml
@@ -336,3 +338,14 @@ tests:
         documentSelector:
           path: kind
           value: Deployment
+
+  - it: rejects a malformed egressProxy.url map missing valueFrom
+    set:
+      egressProxy:
+        url:
+          secretKeyRef:
+            name: proxy-secret
+            key: url
+    asserts:
+      - failedTemplate:
+          errorPattern: "egressProxy\\.url"

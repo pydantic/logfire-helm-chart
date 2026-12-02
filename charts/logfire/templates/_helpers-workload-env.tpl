@@ -105,7 +105,7 @@ Takes `ctx` and `serviceName`.
 */}}
 {{- define "logfire.egressProxyEnv" -}}
 {{- $ctx := .ctx -}}
-{{- $url := dig "url" "" ($ctx.Values.egressProxy | default dict) -}}
+{{- $url := get ($ctx.Values.egressProxy | default dict) "url" -}}
 {{- if $url -}}
   {{- $own := get (get $ctx.Values .serviceName | default dict) "env" -}}
   {{- $ownNames := list -}}
@@ -117,8 +117,18 @@ Takes `ctx` and `serviceName`.
     {{- end -}}
   {{- end -}}
   {{- if not (has "EGRESS_PROXY_URL" $ownNames) }}
+    {{- if kindIs "map" $url -}}
+      {{- $ref := include "logfire.credentialValueFrom" (dict "value" $url "path" "egressProxy.url") -}}
+      {{- if not $ref -}}
+        {{- fail "egressProxy.url must be a URL string or a map with a non-empty valueFrom" -}}
+      {{- end }}
 - name: EGRESS_PROXY_URL
-{{ include "logfire.envValue" (dict "value" $url) | indent 2 }}
+  valueFrom:
+{{ fromJson $ref | toYaml | indent 4 }}
+    {{- else }}
+- name: EGRESS_PROXY_URL
+  value: {{ include "logfire.envString" $url | quote }}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 {{- end -}}

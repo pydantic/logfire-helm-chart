@@ -209,13 +209,12 @@ To split models by workload, override `ai.chatModel`, `ai.sqlEditorModel`, `ai.i
 
 ## AI Gateway
 
-Set `aiGateway.enabled: true` to deploy `logfire-ai-gateway` and expose `/proxy`. Additional self-hosted controls live under `aiGateway`:
+Set `aiGateway.enabled: true` to deploy `logfire-ai-gateway` and expose `/proxy`. Additional self-hosted controls live under `aiGateway` (note: self-hosted deployments run with `ON_PREM=true`, which allows private/RFC1918 upstreams such as in-cluster vLLM or PrivateLink endpoints by default; use `blockedUpstreamCidrs` to block cloud metadata or restricted internal ranges):
 
 ```yaml
 aiGateway:
   enabled: true
   awsEnvironmentCredentialsEnabled: true   # use Pod Identity / IRSA for AWS Bedrock
-  allowPrivateUpstreams: true              # allow private/RFC1918 LLM endpoints (e.g. vLLM)
   blockedUpstreamCidrs:
     - 169.254.169.254/32                   # block cloud metadata IP
   allowCustomProviderBaseUrls: true        # set false to restrict to vendor base URLs

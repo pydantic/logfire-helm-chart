@@ -1024,9 +1024,7 @@ aiGateway:
   proxyTimeout: 600s
   # -- Allow the AI gateway to authenticate to AWS Bedrock using the pod's IAM / Pod Identity / IRSA credentials (`GATEWAY_AWS_ENVIRONMENT_CREDENTIALS_ENABLED`).
   awsEnvironmentCredentialsEnabled: false
-  # -- Allow provider requests to reach private/RFC1918 upstream addresses such as in-cluster vLLM or PrivateLink endpoints (`GATEWAY_ALLOW_PRIVATE_UPSTREAMS`).
-  allowPrivateUpstreams: false
-  # -- List of CIDR ranges that AI gateway upstream provider traffic may never reach (`GATEWAY_BLOCKED_UPSTREAM_CIDRS`), e.g. `["169.254.169.254/32"]`.
+  # -- List of CIDR ranges (or comma-separated string) that AI gateway upstream provider traffic may never reach (`GATEWAY_BLOCKED_UPSTREAM_CIDRS`), e.g. `["169.254.169.254/32"]`. Self-hosted deployments (`ON_PREM=true`) allow private/RFC1918 upstreams by default (e.g. in-cluster vLLM or PrivateLink endpoints), so use this list to block cloud metadata or restricted internal networks.
   blockedUpstreamCidrs: []
   # -- Allow organizations to configure arbitrary custom provider base URLs in the AI gateway UI/API (`GATEWAY_ALLOW_CUSTOM_PROVIDER_BASE_URLS`). Set to `false` to restrict providers to vendor base URLs.
   allowCustomProviderBaseUrls: true
