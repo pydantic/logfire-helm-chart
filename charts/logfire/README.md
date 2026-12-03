@@ -219,7 +219,7 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | ai.azureOpenAi.apiVersion | string | `nil` | Azure OpenAI API version |
 | ai.azureOpenAi.endpoint | string | `nil` | Azure OpenAI endpoint |
 | ai.bedrock.apiKey | string | `nil` | Amazon Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`). Optional; omit when using AWS IAM (EKS Pod Identity or IRSA). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
-| ai.bedrock.region | string | `nil` | AWS region override for Amazon Bedrock (`AWS_BEDROCK_REGION`), decoupled from S3's `AWS_DEFAULT_REGION` and EKS Pod Identity's `AWS_REGION`. Optional when Bedrock runs in the same region as EKS or `objectStore.env.AWS_DEFAULT_REGION`. |
+| ai.bedrock.region | string | `nil` | AWS region override for Amazon Bedrock (`AWS_BEDROCK_REGION`), decoupled from S3's `AWS_DEFAULT_REGION`. Optional when `objectStore.env.AWS_DEFAULT_REGION` (or, if unset, the EKS cluster's injected region) already matches your Bedrock region. |
 | ai.chatModel | string | `nil` | AI provider+model string for chat-oriented workloads. Falls back to `ai.model` in the application when unset. |
 | ai.fastModel | string | `nil` | AI provider+model string for fast workflow model tier (`AI_MODEL_FAST`). Falls back to `ai.reasoningModel` when unset. |
 | ai.google.apiKey | string | `nil` | Google Gemini API key (`GOOGLE_API_KEY`, for `google-gla:` models). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`. |
