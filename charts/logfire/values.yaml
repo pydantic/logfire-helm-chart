@@ -752,7 +752,7 @@ ai:
   bedrock:
     # -- Amazon Bedrock API key (`AWS_BEARER_TOKEN_BEDROCK`). Optional; omit when using AWS IAM (EKS Pod Identity or IRSA). Can be a plain string or a map with valueFrom (e.g., secretKeyRef). The chart stores a plain string in the Secret `logfire-inline-credentials`.
     apiKey:
-    # -- AWS region override for Amazon Bedrock (`AWS_BEDROCK_REGION`), decoupled from S3's `AWS_DEFAULT_REGION` and EKS Pod Identity's `AWS_REGION`. Optional when Bedrock runs in the same region as EKS or `objectStore.env.AWS_DEFAULT_REGION`.
+    # -- AWS region override for Amazon Bedrock (`AWS_BEDROCK_REGION`), decoupled from S3's `AWS_DEFAULT_REGION`. Optional when `objectStore.env.AWS_DEFAULT_REGION` (or, if unset, the EKS cluster's injected region) already matches your Bedrock region.
     region:
 
 # AI example using secrets:

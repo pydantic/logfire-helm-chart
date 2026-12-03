@@ -150,7 +150,7 @@ ai:
 
 ### Amazon Bedrock
 
-For AWS deployments with EKS Pod Identity or IRSA, omit `ai.bedrock.apiKey` so Logfire uses the pod's IAM credentials. Set `ai.bedrock.region` when Bedrock runs in a different region than your cluster or S3 bucket (it sets `AWS_BEDROCK_REGION`, leaving S3's `AWS_DEFAULT_REGION` untouched):
+For AWS deployments with EKS Pod Identity or IRSA, omit `ai.bedrock.apiKey` so Logfire uses the pod's IAM credentials. By default, Bedrock uses `objectStore.env.AWS_DEFAULT_REGION` when set, or the EKS cluster's injected region when `objectStore.env.AWS_DEFAULT_REGION` is unset. Set `ai.bedrock.region` whenever Bedrock runs in a different region (it sets `AWS_BEDROCK_REGION`, leaving S3's `AWS_DEFAULT_REGION` untouched):
 
 ```yaml
 ai:
