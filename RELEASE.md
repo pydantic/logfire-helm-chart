@@ -1,6 +1,6 @@
 # Releasing the chart
 
-Normal PRs merge to `main` **without** bumping `charts/logfire/Chart.yaml` `version:` (and publish nothing): `ci/ct.yaml` sets `check-version-increment: false`, and `.github/workflows/release.yml` skips publishing, release-note updates, and `gh-pages` README updates whenever tag `logfire-X.Y.Z` already points to an earlier commit.
+Normal PRs merge to `main` **without** bumping `charts/logfire/Chart.yaml` `version:` (and publish nothing): `ci/ct.yaml` sets `check-version-increment: false`, and `.github/workflows/release.yml` skips publishing and release-note updates whenever tag `logfire-X.Y.Z` already points to an earlier commit. Docs-only PRs merged directly after a stable release still refresh the `gh-pages` README automatically until the first non-doc chart change lands on `main`.
 
 Releases are cut explicitly by bumping `version:` in `charts/logfire/Chart.yaml` (PR CI enforces a strict SemVer increment whenever `version:` changes). On merge to `main`, `.github/workflows/release.yml` invokes [`helm/chart-releaser-action`](https://github.com/helm/chart-releaser-action), which packages the chart, creates a GitHub Release with tag `logfire-X.Y.Z`, uploads the `.tgz` as a release asset, and updates `index.yaml` on the `gh-pages` branch.
 
@@ -9,8 +9,8 @@ The workflow inspects `Chart.yaml`'s `version:` string to decide whether the rel
 ## Stable release
 
 1. Open a PR against `main` that bumps `charts/logfire/Chart.yaml` `version:` (and, where relevant, `appVersion:`), and sets `charts/logfire/values.yaml` `releaseVersion:` to the platform release the images were built from (e.g. `v2026-09-15.01`). `releaseVersion` is what API clients see in the `Logfire-Version` response header, so they can tell which platform release an instance runs; leave it empty only for builds with no platform release.
-2. Fill out the PR template (`## Summary`, `## Upgrade notes`, `### Deprecations`, `### Breaking changes`). The workflow scrapes these sections from the release PR into the GitHub Release body, prepends chart/app/platform metadata, strips empty subheadings, and appends a `Full changelog` compare link.
-   - **Rolling up changes:** the workflow only reads the release PR's body, so roll up all customer-facing changes, upgrade notes, deprecations, and breaking changes merged since the previous stable tag (`git log logfire-<prev-stable>..HEAD`).
+2. Fill out the PR template (`## Summary`, `## Upgrade notes`, `### Deprecations`, `### Breaking changes`). The workflow scrapes these sections from the release PR into the GitHub Release body, prepends chart/app/platform metadata, strips empty subheadings, adds a `Full changelog` compare link, and automatically appends GitHub's generated `What's Changed` PR list since the previous stable tag below `---`.
+   - **Curating operator notes:** while all unbumped PRs since the previous tag are automatically listed under `What's Changed`, still summarize major customer-facing changes, upgrade notes, deprecations, and breaking changes in the release PR body (`git log logfire-<prev-stable>..HEAD`).
    - Cover operator essentials where applicable: private image mirror changes, minimum Kubernetes/Postgres/Redis/Istio requirements, DB migrations and rollback/downgrade safety, and values or Secret changes.
 3. Merge to `main`. The workflow creates tag `logfire-X.Y.Z`, a GitHub Release, publishes the chart to the Pages index, copies `charts/logfire/README.md` to `gh-pages`, and rewrites the release notes from the PR body.
 
@@ -22,7 +22,7 @@ Pre-releases let you cut a chart version for testing on single-tenant clusters w
    ```yaml
    version: 0.13.24-rc.1
    ```
-   Summarize the unbumped PRs accumulated on `main` since the previous tag in the RC PR body so its GitHub Release notes capture everything in the RC.
+   Summarize any notable changes or upgrade notes in the RC PR body; the workflow automatically appends the generated `What's Changed` PR list since the previous tag underneath.
 2. Merge to `main`. The workflow:
    - publishes `logfire-0.13.24-rc.1.tgz` to the Pages index;
    - creates a GitHub Release for tag `logfire-0.13.24-rc.1` with `prerelease=true` and not marked as "latest";
@@ -38,5 +38,5 @@ Iterate by merging more PRs to `main` and bumping the suffix (`-rc.2`, `-rc.3`, 
 ### Notes
 
 - Any SemVer pre-release identifier works (`-rc.1`, `-beta.0`, `-alpha.2`, …); the workflow keys on the hyphen.
-- The `gh-pages` README intentionally updates only when a new stable release is published from `main`, so unbumped feature PRs, RCs, and off-main hotfix tags never overwrite the published docs for default (non-`--devel`) installs.
+- The `gh-pages` README updates when a new stable release is published from `main`, and keeps updating for docs-only PRs merged after a stable release while all chart changes since that stable tag remain strictly docs-only (`ci/chart_docs_only.py`). Once any non-doc chart change lands (or an RC is cut), `gh-pages` freezes until the next stable release so unreleased options never leak into the published docs for default (non-`--devel`) installs.
 - `chart-releaser-action@v1.9.0+` publishes the package to a draft release and marks pre-releases natively via `CR_PRE_RELEASE` and `mark_as_latest` (required for immutable GitHub releases).

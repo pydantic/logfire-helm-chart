@@ -53,7 +53,7 @@ def main():
         exempt = docs_only(changes, values)
     except (IndexError, OSError, subprocess.CalledProcessError, ValueError):
         exempt = False
-    print('Documentation-only chart changes.' if exempt else 'Keep the chart version increment check.')
+    print('Documentation-only chart changes.' if exempt else 'Non-documentation chart changes (or no chart changes).')
     return 0 if exempt else 1
 
 

@@ -91,11 +91,16 @@ jobs:
           "$VIRTUAL_ENV/bin/python" -m unittest discover -s ci -p 'test_*.py'
           version_args=()
           merge_base=$(git merge-base "origin/$CT_TARGET_BRANCH" HEAD)
-          base_version=$("$VIRTUAL_ENV/bin/python" -c 'import subprocess, sys, yaml; print((yaml.safe_load(subprocess.check_output(["git", "show", sys.argv[1]], text=True)) or {}).get("version", ""))' "$merge_base:charts/logfire/Chart.yaml")
-          head_version=$("$VIRTUAL_ENV/bin/python" -c 'import yaml; print((yaml.safe_load(open("charts/logfire/Chart.yaml")) or {}).get("version", ""))')
+          base_version=$("$VIRTUAL_ENV/bin/python" -c 'import subprocess, sys, yaml; print((yaml.safe_load(subprocess.check_output(["git", "show", sys.argv[1]], text=True)) or {}).get("version") or "")' "$merge_base:charts/logfire/Chart.yaml")
+          head_version=$("$VIRTUAL_ENV/bin/python" -c 'import yaml; print((yaml.safe_load(open("charts/logfire/Chart.yaml")) or {}).get("version") or "")')
           if [[ -n "$base_version" && "$head_version" != "$base_version" ]]; then
             # Normal PRs leave Chart.yaml version unchanged (ct.yaml sets check-version-increment: false).
-            # When a PR does change version to cut an RC or stable release, still verify it strictly increases.
+            # When a PR does change version to cut an RC or stable release, verify it strictly increases
+            # and does not collide with an already-released tag (e.g. an off-main hotfix or reverted release).
+            if git rev-parse -q --verify "refs/tags/logfire-${head_version}^{commit}" >/dev/null; then
+              echo "Chart version $head_version already has tag logfire-$head_version; bump to a new version." >&2
+              exit 1
+            fi
             version_args=(--check-version-increment=true)
           fi
           ct lint --config ci/ct.yaml --target-branch "$CT_TARGET_BRANCH" "${version_args[@]}"
