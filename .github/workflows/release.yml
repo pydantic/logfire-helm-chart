@@ -22,43 +22,84 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.ref }}
 
-      - name: Detect prerelease
-        id: prerelease
+      - name: Detect release
+        id: release
         # SemVer prereleases carry a hyphen in the version, e.g. 0.13.24-rc.1.
         # chart-releaser marks such a release as a prerelease, so the RC does not become "latest".
+        # Normal PRs merge to main without bumping Chart.yaml version; skip publishing and
+        # release-note updates when the tag for the current version already points to an earlier
+        # commit. Comparing the tag commit against HEAD still allows tag-triggered hotfix releases
+        # and re-runs of failed release jobs on the release commit itself.
+        # For gh-pages README updates on main: update on new stable releases, and keep refreshing
+        # for docs-only PRs merged after a stable release while all chart changes since that
+        # stable tag remain strictly docs-only. Once any non-doc chart change lands (or an RC is
+        # cut), gh-pages freezes until the next stable release.
         run: |
-          version=$(sed -nE 's/^version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' charts/logfire/Chart.yaml | head -1)
-          if [[ -n "$version" && "$version" == *-* ]]; then
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          version=$(node -e '
+            const fs = require("fs");
+            const content = fs.readFileSync("charts/logfire/Chart.yaml", "utf8");
+            const match = content.match(/^version:[ \t]*(?:"([^"]*)"|\x27([^\x27]*)\x27|([^\s#]+))[ \t]*(?:#.*)?$/m);
+            process.stdout.write((match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim());
+          ')
+          if [[ -z "$version" ]]; then
+            echo "Failed to parse version from charts/logfire/Chart.yaml" >&2
+            exit 1
           fi
+          if [[ "$version" == *-* ]]; then
+            is_prerelease=true
+          else
+            is_prerelease=false
+          fi
+          tag_sha=$(git rev-parse -q --verify "refs/tags/logfire-${version}^{commit}" || true)
+          head_sha=$(git rev-parse HEAD)
+          if [[ -n "$tag_sha" && "$tag_sha" != "$head_sha" ]]; then
+            already_released=true
+          else
+            already_released=false
+          fi
+          update_gh_pages_readme=false
+          if [[ "$GITHUB_REF" == "refs/heads/main" && "$is_prerelease" == "false" ]]; then
+            if [[ "$already_released" == "false" ]]; then
+              update_gh_pages_readme=true
+            elif git merge-base --is-ancestor "$tag_sha" HEAD; then
+              python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --user --break-system-packages pyyaml
+              if PYTHONDONTWRITEBYTECODE=1 python3 ci/chart_docs_only.py "$tag_sha"; then
+                update_gh_pages_readme=true
+              fi
+            fi
+          fi
+          echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
+          echo "already_released=$already_released" >> "$GITHUB_OUTPUT"
+          echo "update_gh_pages_readme=$update_gh_pages_readme" >> "$GITHUB_OUTPUT"
 
       - name: Set up Helm
+        if: steps.release.outputs.already_released != 'true'
         uses: azure/setup-helm@v4
         with:
           version: latest
 
       - name: Configure Git
+        if: steps.release.outputs.already_released != 'true' || steps.release.outputs.update_gh_pages_readme == 'true'
         run: |
           git config user.name "$GITHUB_ACTOR"
           git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
 
       - name: Run chart-releaser
+        if: steps.release.outputs.already_released != 'true'
         # The repository has immutable releases, so chart-releaser must be 1.9.0 or later. Those
         # versions upload the package to a draft release and then publish the release.
         uses: helm/chart-releaser-action@v1.9.0
         env:
           CR_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
-          CR_PRE_RELEASE: ${{ steps.prerelease.outputs.is_prerelease }}
+          CR_PRE_RELEASE: ${{ steps.release.outputs.is_prerelease }}
         with:
           version: v1.10.1
           skip_existing: true
-          mark_as_latest: ${{ steps.prerelease.outputs.is_prerelease != 'true' }}
+          mark_as_latest: ${{ steps.release.outputs.is_prerelease != 'true' }}
 
       - name: Update release notes from PR body
+        if: steps.release.outputs.already_released != 'true'
         uses: actions/github-script@v7
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
@@ -76,13 +117,12 @@ jobs:
             };
 
             const chartYaml = fs.readFileSync('charts/logfire/Chart.yaml', 'utf8');
-            const versionMatch = chartYaml.match(/^version:\s*([0-9]+\.[0-9]+\.[0-9]+(?:[-+][^\s]+)?)\s*$/m);
-            if (!versionMatch) {
+            const version = readYamlScalar(chartYaml, 'version');
+            if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][^\s]+)?$/.test(version)) {
               core.info('No chart version found in charts/logfire/Chart.yaml; skipping release notes update.');
               return;
             }
 
-            const version = versionMatch[1];
             const isPrerelease = version.includes('-');
             const appVersion = readYamlScalar(chartYaml, 'appVersion');
             const chartDescription = readYamlScalar(chartYaml, 'description');
@@ -131,10 +171,6 @@ jobs:
             });
 
             const prBody = (fullPr.body || '').replace(/\r\n?/g, '\n').trim();
-            if (!prBody) {
-              core.info(`PR #${pr.number} has no body; skipping release notes update.`);
-              return;
-            }
 
             const updateFence = (fence, line) => {
               if (!fence) {
@@ -228,11 +264,6 @@ jobs:
                 : `### Breaking changes\n${breakingChangesLegacy}`;
             }
 
-            if (!summary && !upgradeNotes) {
-              core.info(`PR #${pr.number} does not contain release note sections; skipping release notes update.`);
-              return;
-            }
-
             const parseSemver = (v) => {
               const m = String(v || '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
               if (!m) return null;
@@ -313,15 +344,52 @@ jobs:
             const rawExistingBody = (release.body || '').trim();
             const existingBody =
               chartDescription && rawExistingBody === chartDescription ? '' : rawExistingBody;
+            const hasMarkers = existingBody.includes(markerStart) && existingBody.includes(markerEnd);
+            const hasTrailingAfterMarkers =
+              hasMarkers &&
+              Boolean(existingBody.slice(existingBody.indexOf(markerEnd) + markerEnd.length).trim());
+
+            let generatedNotes = '';
+            if (
+              (!existingBody || (hasMarkers && !hasTrailingAfterMarkers)) &&
+              previousTag &&
+              typeof github.rest.repos.generateReleaseNotes === 'function'
+            ) {
+              try {
+                const { data: generated } = await github.rest.repos.generateReleaseNotes({
+                  owner,
+                  repo,
+                  tag_name: tag,
+                  previous_tag_name: previousTag,
+                });
+                generatedNotes = (generated?.body || '')
+                  .replace(/\r\n?/g, '\n')
+                  .trim()
+                  .replace(/(?:^|\n+)\*\*Full Changelog\*\*:\s*\S+\s*$/i, '')
+                  .trim();
+              } catch (error) {
+                core.info(`Could not generate automatic release notes: ${error?.message || error}`);
+              }
+            }
+
+            if (!summary && !upgradeNotes && !generatedNotes) {
+              core.info(`PR #${pr.number} does not contain release note sections; skipping release notes update.`);
+              return;
+            }
 
             let finalBody;
-            if (existingBody.includes(markerStart) && existingBody.includes(markerEnd)) {
+            if (hasMarkers) {
               finalBody = existingBody.replace(
                 new RegExp(`${markerStart}[\\s\\S]*?${markerEnd}`),
                 () => curatedBlock,
               );
+              if (generatedNotes) {
+                finalBody = `${finalBody}\n\n---\n\n${generatedNotes}`;
+              }
             } else if (existingBody) {
               finalBody = `${curatedBlock}\n\n---\n\n${existingBody}`;
+            } else if (generatedNotes) {
+              finalBody = `${curatedBlock}\n\n---\n\n${generatedNotes}`;
             } else {
               finalBody = curatedBlock;
             }
@@ -334,10 +402,9 @@ jobs:
             });
 
       - name: Update gh-pages README
-        # Pre-release commits land on main but the published docs should track the latest
-        # stable release — users without --devel are pinned to that, and an RC's README may
-        # document features that change or get reverted before the stable bump.
-        if: steps.prerelease.outputs.is_prerelease != 'true'
+        # Update gh-pages when cutting a new stable release from main, or for docs-only PRs
+        # merged after a stable release while no non-doc chart changes exist since that tag.
+        if: steps.release.outputs.update_gh_pages_readme == 'true'
         run: |
           # Store the current README content
           README_CONTENT=$(cat charts/logfire/README.md)
