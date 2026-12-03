@@ -6,6 +6,8 @@ namespace: default
 release-label: "app.kubernetes.io/instance"
 validate-maintainers: false
 debug: false
-check-version-increment: true
+# Normal PRs may merge to main without bumping Chart.yaml (and without publishing a release).
+# Bump Chart.yaml version explicitly (e.g. to -rc.1 or a stable release) only when cutting a release.
+check-version-increment: false
 helm-extra-args: "--timeout 600s"
 print-logs: false

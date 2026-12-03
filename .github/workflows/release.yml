@@ -24,41 +24,65 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.ref }}
 
-      - name: Detect prerelease
-        id: prerelease
+      - name: Detect release
+        id: release
         # SemVer prereleases carry a hyphen in the version, e.g. 0.13.24-rc.1.
         # chart-releaser marks such a release as a prerelease, so the RC does not become "latest".
+        # Normal PRs merge to main without bumping Chart.yaml version; skip publishing, release-note
+        # updates, and gh-pages README updates when the tag for the current version already points
+        # to an earlier commit. Comparing the tag commit against HEAD still allows tag-triggered
+        # hotfix releases and re-runs of failed release jobs on the release commit itself.
         run: |
-          version=$(sed -nE 's/^version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' charts/logfire/Chart.yaml | head -1)
-          if [[ -n "$version" && "$version" == *-* ]]; then
+          version=$(node -e '
+            const fs = require("fs");
+            const content = fs.readFileSync("charts/logfire/Chart.yaml", "utf8");
+            const match = content.match(/^version:\s*(?:"([^"]*)"|\x27([^\x27]*)\x27|([^\s#]+))\s*(?:#.*)?$/m);
+            process.stdout.write((match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim());
+          ')
+          if [[ -z "$version" ]]; then
+            echo "Failed to parse version from charts/logfire/Chart.yaml" >&2
+            exit 1
+          fi
+          if [[ "$version" == *-* ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
           else
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
           fi
+          tag_sha=$(git rev-parse -q --verify "refs/tags/logfire-${version}^{commit}" || true)
+          head_sha=$(git rev-parse HEAD)
+          if [[ -n "$tag_sha" && "$tag_sha" != "$head_sha" ]]; then
+            echo "already_released=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_released=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Helm
+        if: steps.release.outputs.already_released != 'true'
         uses: azure/setup-helm@v4
         with:
           version: latest
 
       - name: Configure Git
+        if: steps.release.outputs.already_released != 'true'
         run: |
           git config user.name "$GITHUB_ACTOR"
           git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
 
       - name: Run chart-releaser
+        if: steps.release.outputs.already_released != 'true'
         # The repository has immutable releases, so chart-releaser must be 1.9.0 or later. Those
         # versions upload the package to a draft release and then publish the release.
         uses: helm/chart-releaser-action@v1.9.0
         env:
           CR_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
-          CR_PRE_RELEASE: ${{ steps.prerelease.outputs.is_prerelease }}
+          CR_PRE_RELEASE: ${{ steps.release.outputs.is_prerelease }}
         with:
           version: v1.10.1
           skip_existing: true
-          mark_as_latest: ${{ steps.prerelease.outputs.is_prerelease != 'true' }}
+          mark_as_latest: ${{ steps.release.outputs.is_prerelease != 'true' }}
 
       - name: Update release notes from PR body
+        if: steps.release.outputs.already_released != 'true'
         uses: actions/github-script@v7
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
@@ -334,10 +358,9 @@ jobs:
             });
 
       - name: Update gh-pages README
-        # Pre-release commits land on main but the published docs should track the latest
-        # stable release — users without --devel are pinned to that, and an RC's README may
-        # document features that change or get reverted before the stable bump.
-        if: steps.prerelease.outputs.is_prerelease != 'true'
+        # Only update gh-pages when cutting a new stable release from main: normal unbumped PRs,
+        # prerelease RCs, and off-main hotfix tags leave the published stable docs untouched.
+        if: steps.release.outputs.already_released != 'true' && steps.release.outputs.is_prerelease != 'true' && github.ref == 'refs/heads/main'
         run: |
           # Store the current README content
           README_CONTENT=$(cat charts/logfire/README.md)

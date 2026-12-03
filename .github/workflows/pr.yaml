@@ -90,8 +90,13 @@ jobs:
         run: |
           "$VIRTUAL_ENV/bin/python" -m unittest discover -s ci -p 'test_*.py'
           version_args=()
-          if "$VIRTUAL_ENV/bin/python" ci/chart_docs_only.py "origin/$CT_TARGET_BRANCH"; then
-            version_args=(--check-version-increment=false)
+          merge_base=$(git merge-base "origin/$CT_TARGET_BRANCH" HEAD)
+          base_version=$("$VIRTUAL_ENV/bin/python" -c 'import subprocess, sys, yaml; print((yaml.safe_load(subprocess.check_output(["git", "show", sys.argv[1]], text=True)) or {}).get("version", ""))' "$merge_base:charts/logfire/Chart.yaml")
+          head_version=$("$VIRTUAL_ENV/bin/python" -c 'import yaml; print((yaml.safe_load(open("charts/logfire/Chart.yaml")) or {}).get("version", ""))')
+          if [[ -n "$base_version" && "$head_version" != "$base_version" ]]; then
+            # Normal PRs leave Chart.yaml version unchanged (ct.yaml sets check-version-increment: false).
+            # When a PR does change version to cut an RC or stable release, still verify it strictly increases.
+            version_args=(--check-version-increment=true)
           fi
           ct lint --config ci/ct.yaml --target-branch "$CT_TARGET_BRANCH" "${version_args[@]}"
 
