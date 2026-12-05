@@ -3,6 +3,20 @@ entries:
   logfire:
   - apiVersion: v2
     appVersion: ccb9c5cf
+    created: "2026-12-05T00:49:02.062442874Z"
+    dependencies:
+    - condition: dev.deployCertManager
+      name: cert-manager
+      repository: oci://quay.io/jetstack/charts
+      version: v1.19.2
+    description: Helm chart for self-hosted Pydantic Logfire
+    digest: e570b34b053318532e77edd08c9b813718cc1a83c1c03bd02f28ed46bad8577c
+    name: logfire
+    urls:
+    - https://github.com/pydantic/logfire-helm-chart/releases/download/logfire-0.16.4/logfire-0.16.4.tgz
+    version: 0.16.4
+  - apiVersion: v2
+    appVersion: ccb9c5cf
     created: "2026-12-02T17:03:28.439420232Z"
     dependencies:
     - condition: dev.deployCertManager
@@ -4959,4 +4973,4 @@ entries:
     urls:
     - https://github.com/pydantic/logfire-helm-chart/releases/download/logfire-0.1.0/logfire-0.1.0.tgz
     version: 0.1.0
-generated: "2026-12-02T17:03:28.440320874Z"
+generated: "2026-12-05T00:49:02.062994546Z"
