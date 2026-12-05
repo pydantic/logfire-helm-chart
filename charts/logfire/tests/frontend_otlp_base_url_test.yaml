@@ -1,0 +1,119 @@
+suite: frontend otlpBaseUrl across deploy modes
+release:
+  name: lf
+  namespace: default
+set:
+  adminEmail: test@example.com
+  objectStore:
+    uri: s3://test-bucket
+  dev:
+    deployPostgres: true
+tests:
+  - it: omits otlpBaseUrl on default single-host installs so port-forward and browser host keep working
+    templates:
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.1.js"]
+          pattern: "otlpBaseUrl:"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config
+
+  - it: omits otlpBaseUrl on single-host deploys with UI aliases
+    set:
+      public:
+        hostname: ui.example.com
+        aliases:
+          - alt.example.com
+        tls: true
+    templates:
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.1.js"]
+          pattern: "otlpBaseUrl:"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config
+
+  - it: derives https otlpBaseUrl from first public.intake host with Ingress and public.tls true
+    set:
+      public:
+        hostname: ui.example.com
+        intake:
+          - ingest.example.com
+          - ingest2.example.com
+        tls: true
+      ingress:
+        enabled: true
+        tls: false
+    templates:
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: 'otlpBaseUrl: "https://ingest\.example\.com",'
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config
+
+  - it: derives http otlpBaseUrl from first public.intake host when TLS is disabled
+    set:
+      public:
+        hostname: ui.example.com
+        intake:
+          - ingest.example.com
+        tls: false
+    templates:
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: 'otlpBaseUrl: "http://ingest\.example\.com",'
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config
+
+  - it: derives otlpBaseUrl from public.intake with Gateway API enabled
+    set:
+      public:
+        hostname: ui.example.com
+        intake:
+          - ingest.example.com
+        tls: true
+      ingress:
+        enabled: false
+      gateway:
+        enabled: true
+        gatewayClassName: istio
+    templates:
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: 'otlpBaseUrl: "https://ingest\.example\.com",'
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config
+
+  - it: derives otlpBaseUrl from public.intake when both ingress and gateway are disabled (external proxy / tunnel)
+    set:
+      public:
+        hostname: ui.example.com
+        intake:
+          - ingest.example.com
+        tls: true
+      ingress:
+        enabled: false
+      gateway:
+        enabled: false
+    templates:
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.1.js"]
+          pattern: 'otlpBaseUrl: "https://ingest\.example\.com",'
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config

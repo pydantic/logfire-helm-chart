@@ -48,6 +48,9 @@ data:
       dexDynamicRedirect: {{ .Values.dexDynamicRedirect | default false }},
       appVersion: '{{ .Chart.AppVersion }}',
       selfHosted: true,
+      {{- with (include "logfire.frontend_otlp_base_url" . | trim) }}
+      otlpBaseUrl: {{ . | toJson }},
+      {{- end }}
       rumExport: { baseUrl: '{{ include "logfire.intake_base_url" . }}', token: '{{ $rumExportToken }}', sessionReplay: false },
       {{ with .Values.variablesApiKey }}
       variablesApiKey: {{ . | toJson }}

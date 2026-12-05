@@ -182,7 +182,8 @@ public:
   # `/health`; every other path returns `404`. Allowed in browser `connect-src`,
   # excluded from CORS origins, Dex redirect URIs, and nginx server names.
   # The first entry becomes the default intake OAuth resource
-  # (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set) and the
+  # (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set), the UI
+  # telemetry setup snippet base URL (`window.appConfig.otlpBaseUrl`), and the
   # browser telemetry target.
   intake: []
   #   - ingest.example.com
