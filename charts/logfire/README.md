@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.4](https://img.shields.io/badge/Version-0.16.4-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.5-rc.1](https://img.shields.io/badge/Version-0.16.5--rc.1-informational?style=flat-square) ![AppVersion: 9eb7b9fd](https://img.shields.io/badge/AppVersion-9eb7b9fd-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -505,7 +505,7 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | redis.usage.prefix | string | `""` | Key prefix for usage keys. |
 | redisDsn | string | nil (falls back to `redis.dsn`) | @deprecated Use `redis.dsn` instead (will be removed in 0.17.0). |
 | redisSecret | object | `{"annotations":{},"enabled":false,"name":""}` | @deprecated Use `redis.existingSecret` instead (will be removed in 0.17.0). |
-| releaseVersion | string | `"v2026-11-27.03"` | Platform release tag reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. Set this when releasing a chart built from a platform release so clients can tell which release an instance runs. When empty, workloads report their image identity, which clients treat as an unknown version. |
+| releaseVersion | string | `"v2026-12-07.01"` | Platform release tag reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. Set this when releasing a chart built from a platform release so clients can tell which release an instance runs. When empty, workloads report their image identity, which clients treat as an unknown version. |
 | revisionHistoryLimit | int | `2` | Number of deployment revisions to keep. See: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#clean-up-policy) May be set to 0 when using a GitOps workflow. |
 | rustfs | object | `{"auth":{"accessKey":"logfire-rustfs","secretKey":"logfire-rustfs"},"bucket":"logfire","image":{"pullPolicy":"","repository":"rustfs/rustfs","tag":"1.0.0"},"persistence":{"enabled":true,"existingClaim":"","size":"32Gi","storageClassName":""},"podSecurityContext":{},"resources":{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}},"securityContext":{}}` | RustFS configuration (only used when `dev.deployRustfs` is true) |
 | rustfs.auth | object | `{"accessKey":"logfire-rustfs","secretKey":"logfire-rustfs"}` | Root credentials. The chart stores them in the Secret `logfire-rustfs`, and the workloads read them from there unless `objectStore.env` sets `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY`. |
