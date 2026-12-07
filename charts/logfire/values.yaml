@@ -1225,12 +1225,6 @@ intakeOauth:
   resourceUrl: ""
 
 
-# -- Source maps feature configuration. Use `logfire-source-maps` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.).
-# Off by default. When enabled, `logfire-source-maps` is deployed and Fusionfire ingest receives `FF_SOURCE_MAPS_URL`.
-sourceMaps:
-  # -- Enable the source-maps service.
-  enabled: false
-
 # -- Fleet: manage OpenTelemetry Collectors, Logfire SDKs and the Kubernetes Operator from Logfire
 # over OpAMP. Enabling it deploys `logfire-opamp` and `logfire-fleet-control`, routes the
 # `/v1/opamp` WebSocket to `logfire-opamp`, and turns on the Fleet pages and API. Set `replicas`,
@@ -2114,8 +2108,6 @@ image:
   backendImage: logfire-backend-prod
   # @ignored
   authImage: logfire-auth-prod
-  # @ignored
-  sourceMapsImage: logfire-source-maps-prod
   # @ignored
   taskRunnerImage: logfire-task-runner-prod
   # @ignored

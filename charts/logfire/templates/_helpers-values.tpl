@@ -354,12 +354,6 @@ non-default 0.16 value for the same setting fails clearly at render.
 {{- else -}}true{{- end -}}
 {{- end -}}
 
-{{/* ==================== Source Maps ==================== */}}
-
-{{- define "logfire.sourceMaps.enabled" -}}
-{{- if dig "enabled" false (.Values.sourceMaps | default dict) -}}true{{- end -}}
-{{- end -}}
-
 {{/* ==================== Telemetry ==================== */}}
 
 {{- define "logfire.telemetry.defaultTraceSampleRatio" -}}0.05{{- end -}}

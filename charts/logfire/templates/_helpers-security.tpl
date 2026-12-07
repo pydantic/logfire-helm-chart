@@ -49,7 +49,7 @@ contract tests keep the image `USER` and these numbers in step.
 {{- if eq $serviceName "logfire-frontend-service" -}}
   {{- $id = 33 -}}
 {{- else if not (has $serviceName (list
-    "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-backend-migrations"
+    "logfire-backend" "logfire-backend-auth" "logfire-backend-migrations"
     "logfire-backend-post-deploy-migrations" "logfire-worker" "logfire-task-runner"
     "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-fleet-control"
     "logfire-opamp" "logfire-ff-ingest"

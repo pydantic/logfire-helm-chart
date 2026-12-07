@@ -420,7 +420,7 @@ The post-deploy migrations Job name hashes this output, so keep its whitespace s
 {{- end -}}
 {{- $trustedCa := include "logfire.trustedCa.enabled" (dict "ctx" $ctx "serviceName" $serviceName) -}}
 {{- $devInit := and $ctx.Values.dev.deployPostgres (not (has "check-db-ready" $userNames))
-    (has $serviceName (list "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-worker"
+    (has $serviceName (list "logfire-backend" "logfire-backend-auth" "logfire-worker"
         "logfire-task-runner" "logfire-alert-runner" "logfire-dex" "logfire-backend-migrations"
         "logfire-backend-post-deploy-migrations" "logfire-ff-migrations" "logfire-ff-crud-api"
         "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
