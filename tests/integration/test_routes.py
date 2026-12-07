@@ -8,6 +8,8 @@ response signatures rather than status alone.
 from __future__ import annotations
 
 import os
+import re
+import subprocess
 
 import httpx
 import pytest
@@ -25,6 +27,45 @@ async def test_oauth_protected_resource_metadata(client: httpx.AsyncClient) -> N
     assert body["resource"], body
     assert body["authorization_servers"], body
     assert body["bearer_methods_supported"] == ["header"], body
+
+
+async def test_intake_oauth_protected_resource_metadata(client: httpx.AsyncClient) -> None:
+    response = await client.get("/.well-known/oauth-protected-resource/v1")
+    assert response.is_success, response.text
+    assert "json" in response.headers.get("content-type", ""), response.headers
+    body = response.json()
+    assert body["resource"], body
+    assert body["authorization_servers"], body
+    assert body["bearer_methods_supported"] == ["header"], body
+
+
+async def test_logfire_version_header_matches_chart_release_version(client: httpx.AsyncClient) -> None:
+    response = await client.get("/ui-api/platform-config/")
+    assert response.is_success, response.text
+    version = response.headers.get("logfire-version", "")
+    assert re.fullmatch(r"v\d{4}-\d{2}-\d{2}\.\d+", version), response.headers
+
+    context = os.environ.get("LOGFIRE_TEST_KUBE_CONTEXT")
+    namespace = os.environ.get("LOGFIRE_TEST_NAMESPACE")
+    if context and namespace:
+        expected = subprocess.run(
+            [
+                "kubectl",
+                "--context",
+                context,
+                "-n",
+                namespace,
+                "get",
+                "deployment/logfire-backend",
+                "-o",
+                'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="APP_VERSION")].value}',
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        ).stdout.strip()
+        assert version == expected, (version, expected)
 
 
 async def test_oauth_authorization_server_metadata(client: httpx.AsyncClient) -> None:

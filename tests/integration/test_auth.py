@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import struct
 import subprocess
 import time
@@ -166,11 +167,34 @@ async def test_device_flow_mints_a_working_user_token(
 
 async def test_chart_declared_admin_api_key_calls_the_instance_api(client: httpx.AsyncClient) -> None:
     token = _secret_value("logfire-tokens", "logfire-admin-api-key")
+    headers = {"Authorization": f"Bearer {token}"}
 
-    response = await client.get("/api/v1/instance/organizations/", headers={"Authorization": f"Bearer {token}"})
-
+    response = await client.get("/api/v1/instance/organizations/", headers=headers)
     assert response.status_code == 200, response.text
     assert "logfire-meta" in [organization["organization_name"] for organization in response.json()]
+
+    org_name = f"helm-it-admin-org-{secrets.token_hex(4)}"
+    created = await client.post(
+        "/api/v1/instance/organizations/",
+        headers=headers,
+        json={"organization_name": org_name},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["organization_name"] == org_name
+
+    listed = await client.get("/api/v1/instance/organizations/", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert org_name in [organization["organization_name"] for organization in listed.json()]
+
+    # `instance:admin` also grants access to the narrower self-hosted instance surfaces
+    # (`instance:scim` and `instance:billing`).
+    scim_users = await client.get("/api/scim/Users", headers=headers)
+    assert scim_users.status_code == 200, scim_users.text
+    assert "Resources" in scim_users.json(), scim_users.json()
+
+    usage_report = await client.get("/api/v1/instance/usage-report/", headers=headers)
+    assert usage_report.status_code == 200, usage_report.text
+    assert isinstance(usage_report.json(), list), usage_report.text
 
 
 async def test_password_sign_in_through_the_logfire_page(client: httpx.AsyncClient) -> None:
