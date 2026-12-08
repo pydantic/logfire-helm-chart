@@ -65,6 +65,12 @@ CANARIES = [
     "CANARY_SLICE_HEADER_VALUE",
     "CANARY_MULTILINE_QUERY_LINE2",
     "CANARY_CTE_SQL_SECRET",
+    "CANARY_NESTED_SLICE_SECRET",
+    "CANARY_NESTED_MAP_PASS",
+    "CANARY_NESTED_TOKEN_999",
+    "CANARY_POISONED_TAG_TOKEN",
+    "CANARY_SELECT_NO_FROM_LITERAL",
+    "CANARY_STACKTRACE_SQL_SECRET",
     "CANARY_K8S_ANNOTATION_SECRET",
     "CANARY_K8S_MANAGED_FIELD",
 ]
@@ -370,6 +376,53 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     _kv("client.address", "203.0.113.42"),
                                     _kv("http.client_ip", "203.0.113.42"),
                                     _kv("net.peer.ip", "203.0.113.42"),
+                                    {
+                                        "key": "logfire.tags",
+                                        "value": {
+                                            "arrayValue": {
+                                                "values": [
+                                                    {"stringValue": "alerts"},
+                                                    {"stringValue": "alert-runner"},
+                                                ]
+                                            }
+                                        },
+                                    },
+                                    {
+                                        "key": "credentials",
+                                        "value": {
+                                            "arrayValue": {
+                                                "values": [
+                                                    {"stringValue": "Bearer CANARY_NESTED_SLICE_SECRET"},
+                                                    {"stringValue": "ok"},
+                                                ]
+                                            }
+                                        },
+                                    },
+                                    {
+                                        "key": "details",
+                                        "value": {
+                                            "kvlistValue": {
+                                                "values": [
+                                                    {
+                                                        "key": "dsn",
+                                                        "value": {
+                                                            "stringValue": "postgres://user:CANARY_NESTED_MAP_PASS@db:5432/app"
+                                                        },
+                                                    },
+                                                    {
+                                                        "key": "nested",
+                                                        "value": {
+                                                            "arrayValue": {
+                                                                "values": [
+                                                                    {"stringValue": "pylf_v1_us_CANARY_NESTED_TOKEN_999"}
+                                                                ]
+                                                            }
+                                                        },
+                                                    },
+                                                ]
+                                            }
+                                        },
+                                    },
                                     _kv("logfire.msg", "POST /ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/?q=CANARY_QUERY_STRING_PARAM"),
                                 ],
                                 "events": [
@@ -386,7 +439,9 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                             ),
                                             _kv(
                                                 "exception.stacktrace",
-                                                "postgres://user:canary_db_password_777@db.internal:5432/crud",
+                                                "postgres://user:canary_db_password_777@db.internal:5432/crud "
+                                                "at /organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/?q=CANARY_QUERY_STRING_PARAM "
+                                                "SELECT 'CANARY_STACKTRACE_SQL_SECRET'",
                                             ),
                                         ],
                                     }
@@ -425,7 +480,17 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     _kv("mcp.project", "CANARY_SECRET_PROJECT_SLUG"),
                                     _kv("enduser.id", "CANARY_MCP_USER_JANE_DOE"),
                                     _kv("mcp.tool_name", "arbitrary_query"),
-                                    _kv("logfire.msg", "SELECT * FROM records WHERE x = 'CANARY_SELECT_CUSTOMER_RECORDS'"),
+                                    _kv("logfire.msg", "SELECT 'CANARY_SELECT_NO_FROM_LITERAL'"),
+                                    {
+                                        "key": "logfire.tags",
+                                        "value": {
+                                            "arrayValue": {
+                                                "values": [
+                                                    {"stringValue": "Bearer CANARY_POISONED_TAG_TOKEN"},
+                                                ]
+                                            }
+                                        },
+                                    },
                                     _kv("timerange", "15m"),
                                 ],
                             },
@@ -464,6 +529,12 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert fa_attrs["http.target"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
     assert fa_attrs["logfire.organization.id"] == "11111111-2222-3333-4444-555555555555"
     assert fa_attrs["logfire.fusionfire_query"] is True
+    assert fa_attrs["logfire.tags"] == {
+        "arrayValue": {"values": [{"stringValue": "alerts"}, {"stringValue": "alert-runner"}]}
+    }
+    assert fa_attrs["credentials.0"] == "Bearer [REDACTED]"
+    assert fa_attrs["details.dsn"] == "postgres://[REDACTED]@db:5432/app"
+    assert fa_attrs["details.nested.0"] == "[REDACTED_TOKEN]"
     assert fastapi_span["name"] == "POST /ui-api/organizations/{organization}/projects/{project}/query/"
 
     exc_attrs = _attrs_to_dict(fastapi_span["events"][0]["attributes"])
@@ -473,6 +544,8 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert "Bearer [REDACTED]" in exc_attrs["exception.message"]
     assert "[REDACTED_TOKEN]" in exc_attrs["exception.message"]
     assert "://[REDACTED]@" in exc_attrs["exception.stacktrace"]
+    assert "/organizations/{organization}/projects/{project}/" in exc_attrs["exception.stacktrace"]
+    assert "[REDACTED_SQL]" in exc_attrs["exception.stacktrace"]
 
     second_span = next(s for s in spans if s["spanId"] == "1112131415161718")
     s2_attrs = _attrs_to_dict(second_span["attributes"])
@@ -601,7 +674,7 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
                             {
                                 "timeUnixNano": now_ns,
                                 "body": {
-                                    "stringValue": "Request failed with timeout from upstream worker"
+                                    "stringValue": "Request failed with timeout from upstream worker; please select a project"
                                 },
                                 "attributes": [
                                     _kv("organization_id", "11111111-2222-3333-4444-555555555555"),
@@ -702,9 +775,9 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
     assert "[REDACTED_EMAIL]" in app_log["body"]["stringValue"]
     assert "[REDACTED_SQL]" in app_log["body"]["stringValue"]
 
-    # Normal English prose containing "with ... from" must NOT be falsely redacted as SQL.
+    # Normal English prose containing "with ... from" and "select a project" must NOT be falsely redacted as SQL.
     english_log = records[1]
-    assert english_log["body"]["stringValue"] == "Request failed with timeout from upstream worker"
+    assert english_log["body"]["stringValue"] == "Request failed with timeout from upstream worker; please select a project"
 
     k8s_log = records[2]
     k8s_obj = _attrs_to_dict(
