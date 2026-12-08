@@ -68,8 +68,8 @@ variablesApiKey: ""
 # stable token from the release. Set it to pin or rotate the value. Do not use a private token.
 frontendApplicationToken: ""
 
-# -- Platform release tag reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. Set this when releasing a chart built from a platform release so clients can tell which release an instance runs. When empty, workloads report their image identity, which clients treat as an unknown version.
-releaseVersion: "v2026-11-27.03"
+# -- Optional platform release tag override reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. By default, workloads running the chart's bundled `appVersion` report the release tag from `Chart.yaml` (`annotations["logfire.pydantic.dev/releaseVersion"]`). Set this only when running custom image tags (`image.tag` or `<service>.image.tag`) or a chart with no release annotation; when empty in that case, workloads report their image identity, which clients treat as an unknown version.
+releaseVersion: ""
 
 # -- CRUD database migration Job settings.
 migrations:

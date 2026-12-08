@@ -6,6 +6,10 @@ from select_suites import select_suites
 CHART_V1 = 'apiVersion: v2\nname: logfire\nversion: 0.16.2-rc.3\nappVersion: ccb9c5cf\n'
 CHART_V2 = 'apiVersion: v2\nname: logfire\nversion: 0.16.2\nappVersion: ccb9c5cf\n'
 CHART_APP_BUMP = 'apiVersion: v2\nname: logfire\nversion: 0.16.3\nappVersion: deadbeef\n'
+CHART_ANNOTATION_BUMP = (
+    'apiVersion: v2\nname: logfire\nversion: 0.16.2\nappVersion: ccb9c5cf\n'
+    'annotations:\n  logfire.pydantic.dev/releaseVersion: v2026-12-01.01\n'
+)
 
 
 class SelectSuitesTests(unittest.TestCase):
@@ -52,6 +56,16 @@ class SelectSuitesTests(unittest.TestCase):
                 [('M', 'charts/logfire/Chart.yaml')],
                 is_pr=True,
                 chart_yaml=(CHART_V2, CHART_APP_BUMP),
+            ),
+            ['stable-upgrade', 'istio'],
+        )
+
+    def test_chart_annotation_bump_runs_istio(self):
+        self.assertEqual(
+            select_suites(
+                [('M', 'charts/logfire/Chart.yaml')],
+                is_pr=True,
+                chart_yaml=(CHART_V2, CHART_ANNOTATION_BUMP),
             ),
             ['stable-upgrade', 'istio'],
         )

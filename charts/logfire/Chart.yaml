@@ -5,6 +5,9 @@ description: Helm chart for self-hosted Pydantic Logfire
 
 appVersion: "ccb9c5cf"
 
+annotations:
+  logfire.pydantic.dev/releaseVersion: "v2026-11-27.03"
+
 dependencies:
   - name: cert-manager
     version: "v1.19.2"
