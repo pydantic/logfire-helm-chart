@@ -263,6 +263,35 @@ def _secret_value(context: str, namespace: str, name: str, key: str) -> str:
     return base64.b64decode(encoded).decode()
 
 
+async def _wait_no_terminating_pods(
+    context: str,
+    namespace: str,
+    components: tuple[str, ...],
+    *,
+    timeout: float = 60.0,
+) -> None:
+    """Wait until pre-upgrade pods finish their `preStop` drain so HAProxy cannot route to them."""
+
+    async def drained() -> bool | None:
+        for component in components:
+            raw = _kubectl(
+                context,
+                namespace,
+                "get",
+                "pods",
+                "-l",
+                f"app.kubernetes.io/component={component}",
+                "-o",
+                "json",
+            )
+            items = json.loads(raw).get("items", [])
+            if not items or any(p.get("metadata", {}).get("deletionTimestamp") for p in items):
+                return None
+        return True
+
+    await wait_for(drained, timeout=timeout, interval=1.0)
+
+
 @contextmanager
 def _port_forward(context: str, namespace: str, service: str, remote_port: int) -> Iterator[str]:
     with tempfile.NamedTemporaryFile(mode="w+", prefix=f"pf-{service}-", suffix=".log", delete=True) as log_file:
@@ -596,6 +625,10 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
                 check=False,
             )
             assert upgrade_res.returncode == 0, f"{upgrade_res.stdout}\n{upgrade_res.stderr}"
+
+            # `helm upgrade --wait` returns as soon as the new pods are Ready, while old pods may
+            # still answer requests during their `preStop: 5s` sleep and HAProxy's 1s DNS hold.
+            await _wait_no_terminating_pods(context, namespace, ("logfire-backend", "logfire-dex"))
 
             # Open a fresh port-forward to `logfire-service` after the upgrade so the test is immune
             # to any HAProxy pod restart during `helm upgrade`.

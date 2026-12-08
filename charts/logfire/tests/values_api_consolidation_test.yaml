@@ -337,11 +337,11 @@ tests:
           path: kind
           value: Deployment
       - matchRegex:
-          path: stringData["haproxy.cfg"]
+          path: data["haproxy.cfg"]
           pattern: 'timeout server 900s'
         template: templates/logfire-service-config.yaml
       - notMatchRegex:
-          path: stringData["haproxy.cfg"]
+          path: data["haproxy.cfg"]
           pattern: 'backend logfire-remote-mcp'
         template: templates/logfire-service-config.yaml
 
@@ -638,7 +638,7 @@ tests:
           path: kind
           value: Deployment
       - matchRegex:
-          path: stringData["haproxy.cfg"]
+          path: data["haproxy.cfg"]
           pattern: 'timeout server 450s'
         template: templates/logfire-service-config.yaml
       - matchRegex:

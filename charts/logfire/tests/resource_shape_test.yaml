@@ -241,15 +241,13 @@ tests:
               id: extra
               name: Extra
     templates:
-      - templates/dex/secret.yaml
+      - templates/dex/configmap.yaml
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          decodeBase64: true
           pattern: "(?m)^connectors:\\n- config:"
       - matchRegex:
           path: data["config.yaml"]
-          decodeBase64: true
           pattern: "(?m)^staticClients:\\n(- [\\s\\S]*)?- id: extra"
 
   - it: false Dex lists render as empty lists
@@ -259,15 +257,13 @@ tests:
           connectors: false
           staticClients: false
     templates:
-      - templates/dex/secret.yaml
+      - templates/dex/configmap.yaml
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          decodeBase64: true
           pattern: "(?m)^connectors: \\[\\]$"
       - matchRegex:
           path: data["config.yaml"]
-          decodeBase64: true
           pattern: "(?m)^staticClients:\\n- "
 
   - it: a false group mapping is left out

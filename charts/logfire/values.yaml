@@ -821,7 +821,7 @@ logfire-dex:
         port: 5432
         user: postgres
         database: dex
-        password: postgres
+        password: ""
         ssl:
           mode: disable
 
@@ -830,11 +830,18 @@ logfire-dex:
     # If specified, the custom value will be honored.
     connectors: []
 
-  # Dex expands `$VAR` references in the storage config and in every connector
-  # config from the container environment, so no credential has to be written
-  # here. Supply the variables through `env`, which accepts `valueFrom`. The map
-  # form merges across values files, so a second file can add a connector secret
-  # without repeating the database password:
+  # Dex renders `<release>-dex-config` as a ConfigMap. With `dev.deployPostgres: true`,
+  # an empty (or default `"postgres"`) storage password is automatically wired to the
+  # bundled PostgreSQL Secret via `$DEX_DB_PASSWORD`. Any literal credential written in
+  # `logfire-dex.config` (storage password, `staticClients[].secret`,
+  # `staticPasswords[].hash`, or connector secrets) is automatically extracted into a
+  # `<release>-dex-inline-secrets` Secret and referenced via `$VAR` / `secretEnv` /
+  # `hashFromEnv`.
+  #
+  # For zero-Secret GitOps/Argo CD deployments, write `$VAR` references directly in
+  # `logfire-dex.config` and supply the variables through `logfire-dex.env` (using
+  # `valueFrom`). The map form merges across values files, so a second file can add a
+  # connector secret without repeating the database password:
   #
   # logfire-dex:
   #   env:
@@ -862,9 +869,8 @@ logfire-dex:
   #           clientSecret: $GITHUB_CLIENT_SECRET
 
   # -- (list or map) Extra environment variables for the Dex pod. Accepts `valueFrom`, so a
-  # credential can come from a Secret. Dex expands `$VAR` from this environment
-  # in the storage and connector config, so `DEX_EXPAND_ENV=false` keeps a
-  # literal `$` in a password or DN.
+  # credential can come from a Secret. Dex expands `$VAR` from this environment in a single
+  # pass (preserving literal `$` inside env values) in the storage and connector config.
   env: ~
 
   # -- Resource requests/limits
