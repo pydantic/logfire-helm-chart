@@ -119,6 +119,9 @@ jobs:
       - name: Run HAProxy edge tests
         run: uv run --directory tests/integration pytest -v --tb=short test_haproxy_edge.py
 
+      - name: Run OTEL Collector egress scrubbing tests
+        run: uv run --directory tests/integration pytest -v --tb=short test_otel_collector_scrubbing.py
+
   suites:
     name: ${{ matrix.suite }}
     needs: [plan, lint-and-unit]

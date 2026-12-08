@@ -2359,6 +2359,15 @@ telemetry:
     extraProcessors: {}
     # -- Additional collector pipelines. The chart's existing telemetry pipelines stay unchanged.
     extraPipelines: {}
+    # -- Collector-boundary privacy scrubbing for external operational telemetry export.
+    # When enabled, inserts a `transform/egress_scrub` processor on the `traces`, `metrics`,
+    # and `logs` pipelines before export to strip LLM prompts/responses, raw SQL/AST/query
+    # plans, FastAPI request arguments (while preserving ISO-8601 query time-window bounds in
+    # `logfire.query.*`), customer organization/project/user names, raw HTTP headers, query
+    # strings, and client IP addresses, plus regex redaction for emails, bearer/Logfire tokens,
+    # and DSN credentials. Disabled by default when telemetry stays in-cluster.
+    egressScrubbing:
+      enabled: false
     # -- Disk-backed OTLP queues on a per-pod emptyDir. Survives container restarts,
     # but not pod replacement, rollouts, or eviction. Disable to use memory queues.
     # Storage exhaustion can still lose already-acknowledged records.
