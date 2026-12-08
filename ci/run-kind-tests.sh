@@ -167,11 +167,11 @@ export META_FRONTEND_TOKEN
 
 run_integration_suite() {
   # Run isolated per-project tests in parallel across 4 workers; keep test_replays.py
-  # sequential because it runs `kubectl rollout restart deployment/logfire-backend`.
+  # and test_sso.py sequential because they restart/upgrade workloads in the namespace.
   # test_haproxy_edge.py needs no cluster and runs in the fast lint-and-unit job.
   uv run --directory "$repo_root/tests/integration" pytest -n 4 --dist loadfile -v --tb=short \
-    --ignore=test_replays.py --ignore=test_haproxy_edge.py
-  uv run --directory "$repo_root/tests/integration" pytest -v --tb=short test_replays.py
+    --ignore=test_replays.py --ignore=test_sso.py --ignore=test_haproxy_edge.py
+  uv run --directory "$repo_root/tests/integration" pytest -v --tb=short test_replays.py test_sso.py
 }
 
 if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" == true ]]; then
