@@ -25,6 +25,7 @@ NON_CLUSTER_EXACT = {
     'LICENSE',
     'tests/integration/README.md',
     'tests/integration/test_haproxy_edge.py',
+    'tests/integration/test_otel_collector_scrubbing.py',
     'ci/check-release-notes.cjs',
     'ci/chart_docs_only.py',
     'ci/test_chart_docs_only.py',

@@ -11,6 +11,7 @@
 {{- $promValues := kindIs "map" $promRaw | ternary $promRaw (dict) }}
 {{- $selfMetricsEnabled := dig "enabled" true ($otel.selfMetrics | default dict) }}
 {{- $debugEnabled := dig "enabled" false (get $otel "debug" | default dict) }}
+{{- $egressScrubbingEnabled := dig "enabled" false (get $otel "egressScrubbing" | default dict) }}
 {{- $headers := include "logfire.otelCollectorExporterHeaders" . | fromJson }}
 {{- if $queueStorage.enabled }}
   {{- /* Each of the three signal databases needs room for its compaction copy. */}}
@@ -50,6 +51,9 @@
 {{- if $selfMetricsEnabled }}
   {{- $_ := set $reserved "extraProcessors" (concat $reserved.extraProcessors (list "filter/self" "resourcedetection/self" "resource/self")) }}
   {{- $_ := set $reserved "extraPipelines" (append $reserved.extraPipelines "metrics/self") }}
+{{- end }}
+{{- if $egressScrubbingEnabled }}
+  {{- $_ := set $reserved "extraProcessors" (append $reserved.extraProcessors "transform/egress_scrub") }}
 {{- end }}
 {{- range $key, $names := $reserved }}
   {{- $components := get $otel $key | default dict }}
@@ -247,6 +251,144 @@ data:
             - tag_name: kube_app_managed_by
               key: app.kubernetes.io/managed-by
               from: pod
+      {{- if $egressScrubbingEnabled }}
+      transform/egress_scrub:
+        error_mode: ignore
+        trace_statements:
+          - context: span
+            statements:
+              # Preserve strictly anchored ISO-8601 query time-window bounds for performance debugging before dropping FastAPI arguments.
+              - 'set(cache["fa"], ParseJSON(attributes["fastapi.arguments.values"])) where IsString(attributes["fastapi.arguments.values"])'
+              - 'set(cache["fa"], attributes["fastapi.arguments.values"]) where IsMap(attributes["fastapi.arguments.values"])'
+              - 'set(attributes["logfire.query.spans_since"], cache["fa"]["spans_since"]) where IsMap(cache["fa"]) and IsString(cache["fa"]["spans_since"]) and IsMatch(cache["fa"]["spans_since"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
+              - 'set(attributes["logfire.query.spans_until"], cache["fa"]["spans_until"]) where IsMap(cache["fa"]) and IsString(cache["fa"]["spans_until"]) and IsMatch(cache["fa"]["spans_until"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
+              - 'set(attributes["logfire.query.min_timestamp"], cache["fa"]["min_timestamp"]) where IsMap(cache["fa"]) and IsString(cache["fa"]["min_timestamp"]) and IsMatch(cache["fa"]["min_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
+              - 'set(attributes["logfire.query.max_timestamp"], cache["fa"]["max_timestamp"]) where IsMap(cache["fa"]) and IsString(cache["fa"]["max_timestamp"]) and IsMatch(cache["fa"]["max_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
+              - 'set(attributes["logfire.query.min_start_timestamp"], cache["fa"]["request"]["min_start_timestamp"]) where IsMap(cache["fa"]) and IsMap(cache["fa"]["request"]) and IsString(cache["fa"]["request"]["min_start_timestamp"]) and IsMatch(cache["fa"]["request"]["min_start_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
+              - 'set(attributes["logfire.query.max_start_timestamp"], cache["fa"]["request"]["max_start_timestamp"]) where IsMap(cache["fa"]) and IsMap(cache["fa"]["request"]) and IsString(cache["fa"]["request"]["max_start_timestamp"]) and IsMatch(cache["fa"]["request"]["max_start_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
+              # Drop request arguments, LLM payloads, raw SQL/query plans, customer names/PII, raw HTTP headers, query strings, and client IPs.
+              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|db\\.statement|db\\.query\\.text|db\\.query\\.plan|db\\.query\\.summary|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
+              # Strip query strings (including multiline) and redact organization/project slugs in URLs, span names, status, and formatted messages.
+              - 'replace_pattern(attributes["url.full"], "(?s)\\?.*$", "") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["http.url"], "(?s)\\?.*$", "") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.target"], "(?s)\\?.*$", "") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["path"], "(?s)\\?.*$", "") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["url.full"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["url.full"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["http.url"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.url"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'']+", "") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"]) and IsMatch(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
+              - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(name, "\\?[^\\s\"'']+", "")'
+              - 'replace_pattern(name, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}")'
+              - 'replace_pattern(name, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}")'
+              - 'replace_pattern(status.message, "\\?[^\\s\"'']+", "")'
+              - 'replace_pattern(status.message, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}")'
+              - 'replace_pattern(status.message, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}")'
+              - 'replace_pattern(status.message, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsMatch(status.message, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
+              - 'replace_pattern(status.message, "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]")'
+              # Defense-in-depth regex redaction across remaining string attributes, span name, and status message.
+              # Run DSN credential redaction before email redaction so `user:pass@host` is fully scrubbed.
+              - 'replace_all_patterns(attributes, "value", "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
+              - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+              - 'replace_all_patterns(attributes, "value", "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]")'
+              - 'replace_all_patterns(attributes, "value", "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
+              - 'replace_pattern(name, "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
+              - 'replace_pattern(name, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+              - 'replace_pattern(name, "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]")'
+              - 'replace_pattern(name, "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
+              - 'replace_pattern(status.message, "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
+              - 'replace_pattern(status.message, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+              - 'replace_pattern(status.message, "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]")'
+              - 'replace_pattern(status.message, "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
+          - context: spanevent
+            statements:
+              - 'replace_pattern(attributes["exception.message"], "\\?[^\\s\"'']+", "") where IsString(attributes["exception.message"])'
+              - 'replace_pattern(attributes["exception.message"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["exception.message"])'
+              - 'replace_pattern(attributes["exception.message"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["exception.message"])'
+              - 'replace_pattern(attributes["exception.message"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["exception.message"]) and IsMatch(attributes["exception.message"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
+              - 'replace_pattern(attributes["exception.message"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["exception.message"])'
+              - 'replace_all_patterns(attributes, "value", "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
+              - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+              - 'replace_all_patterns(attributes, "value", "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]")'
+              - 'replace_all_patterns(attributes, "value", "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
+        metric_statements:
+          - context: datapoint
+            statements:
+              - 'delete_matching_keys(attributes, "^(organization_name|project_name|logfire\\.organization\\.name|mcp\\.(organization|project|user_name)|enduser\\.id|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
+              - 'replace_pattern(attributes["http.target"], "(?s)\\?.*$", "") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
+              - 'replace_all_patterns(attributes, "value", "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
+              - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+              - 'replace_all_patterns(attributes, "value", "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]")'
+              - 'replace_all_patterns(attributes, "value", "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
+        log_statements:
+          - context: log
+            statements:
+              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|db\\.statement|db\\.query\\.text|db\\.query\\.plan|db\\.query\\.summary|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
+              - 'replace_pattern(attributes["url.full"], "(?s)\\?.*$", "") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["http.url"], "(?s)\\?.*$", "") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.target"], "(?s)\\?.*$", "") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["path"], "(?s)\\?.*$", "") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["url.full"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["url.full"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["http.url"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.url"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'']+", "") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"]) and IsMatch(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
+              - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
+              - 'replace_all_patterns(attributes, "value", "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
+              - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
+              - 'replace_all_patterns(attributes, "value", "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]")'
+              - 'replace_all_patterns(attributes, "value", "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
+              - 'replace_pattern(body, "\\?[^\\s\"'']+", "") where IsString(body)'
+              - 'replace_pattern(body, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(body)'
+              - 'replace_pattern(body, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(body)'
+              - 'replace_pattern(body, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(body) and IsMatch(body, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
+              - 'replace_pattern(body, "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(body)'
+              - 'replace_pattern(body, "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@") where IsString(body)'
+              - 'replace_pattern(body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]") where IsString(body)'
+              - 'replace_pattern(body, "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]") where IsString(body)'
+              - 'replace_pattern(body, "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]") where IsString(body)'
+              - 'delete_key(body["object"]["metadata"], "managedFields") where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["metadata"])'
+              - 'delete_key(body["object"]["metadata"], "annotations") where IsMap(body) and IsMap(body["object"]) and IsMap(body["object"]["metadata"])'
+              - 'replace_pattern(body["object"]["note"], "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["note"])'
+              - 'replace_pattern(body["object"]["note"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["note"])'
+              - 'replace_pattern(body["object"]["note"], "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["note"])'
+              - 'replace_pattern(body["object"]["note"], "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["note"])'
+              - 'replace_pattern(body["object"]["note"], "\\?[^\\s\"'']+", "") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["note"])'
+              - 'replace_pattern(body["object"]["message"], "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["message"])'
+              - 'replace_pattern(body["object"]["message"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["message"])'
+              - 'replace_pattern(body["object"]["message"], "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["message"])'
+              - 'replace_pattern(body["object"]["message"], "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["message"])'
+              - 'replace_pattern(body["object"]["message"], "\\?[^\\s\"'']+", "") where IsMap(body) and IsMap(body["object"]) and IsString(body["object"]["message"])'
+      {{- end }}
       {{- with (get $otel "extraProcessors") }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
@@ -288,11 +430,11 @@ data:
         {{- end }}
         traces:
           receivers: [otlp]
-          processors: [memory_limiter, k8s_attributes]
+          processors: [memory_limiter, k8s_attributes{{ if $egressScrubbingEnabled }}, transform/egress_scrub{{ end }}]
           exporters: [{{ if $debugEnabled }}debug, {{ end }}otlp_http]
         metrics:
           receivers: [otlp]
-          processors: [memory_limiter, k8s_attributes]
+          processors: [memory_limiter, k8s_attributes{{ if $egressScrubbingEnabled }}, transform/egress_scrub{{ end }}]
           exporters: [{{ if $debugEnabled }}debug, {{ end }}otlp_http]
         {{- if $prometheusEnabled }}
         # The Prometheus exporter gets its own metrics pipeline so the otlp_http pipeline keeps
@@ -302,12 +444,12 @@ data:
         # including Kubernetes enrichment. Debug summaries are emitted only on the OTLP branch.
         metrics/prometheus:
           receivers: [otlp]
-          processors: [memory_limiter, k8s_attributes{{ if $delta_to_cumulative }}, delta_to_cumulative{{ end }}]
+          processors: [memory_limiter, k8s_attributes{{ if $egressScrubbingEnabled }}, transform/egress_scrub{{ end }}{{ if $delta_to_cumulative }}, delta_to_cumulative{{ end }}]
           exporters: [prometheus]
         {{- end }}
         logs:
           receivers: [otlp]
-          processors: [memory_limiter, k8s_attributes]
+          processors: [memory_limiter, k8s_attributes{{ if $egressScrubbingEnabled }}, transform/egress_scrub{{ end }}]
           exporters: [otlp_http]
         {{- with (get $otel "extraPipelines") }}
         {{- toYaml . | nindent 8 }}

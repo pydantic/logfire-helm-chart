@@ -357,3 +357,32 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+
+  - it: omits egress scrubbing processor by default
+    template: templates/logfire-otel-collector-cfg.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'transform/egress_scrub'
+
+  - it: wires transform/egress_scrub into traces, metrics, logs, and prometheus pipelines when enabled
+    set:
+      telemetry.collector.egressScrubbing.enabled: true
+      telemetry.collector.prometheus.enabled: true
+    template: templates/logfire-otel-collector-cfg.yaml
+    asserts:
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'transform/egress_scrub:'
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'traces:\n\s+receivers: \[otlp\]\n\s+processors: \[memory_limiter, k8s_attributes, transform/egress_scrub\]'
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'metrics:\n\s+receivers: \[otlp\]\n\s+processors: \[memory_limiter, k8s_attributes, transform/egress_scrub\]'
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'metrics/prometheus:\n\s+receivers: \[otlp\]\n\s+processors: \[memory_limiter, k8s_attributes, transform/egress_scrub, delta_to_cumulative\]'
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'logs:\n\s+receivers: \[otlp\]\n\s+processors: \[memory_limiter, k8s_attributes, transform/egress_scrub\]'
