@@ -531,4 +531,12 @@ fails. */ -}}
     {{- fail (printf "inClusterTls.httpsPort must not be %s when grpcIngest.enabled is true: that port is reserved for the OTLP/gRPC listener on logfire-service." (include "logfire.grpcIngest.haproxyPort" .)) -}}
   {{- end -}}
 {{- end -}}
+
+{{- /* logfire-dex renders its config as a ConfigMap and expands storage/connector credentials via
+       Dex's built-in `$VAR` expansion, so disabling DEX_EXPAND_ENV breaks extracted secrets or
+       would leave `$...` literal credentials exposed in the ConfigMap. */ -}}
+{{- $dexResolved := include "logfire.dex.configAndSecrets" . | fromJson -}}
+{{- if and (get $dexResolved "expandEnvDisabled") (get $dexResolved "hasExpandEnvSensitive") -}}
+  {{- fail "logfire-dex.env sets DEX_EXPAND_ENV to false, which is incompatible with chart-managed Dex ConfigMap secret expansion. Remove DEX_EXPAND_ENV=false and pass credentials (including values containing literal `$`) via logfire-dex.env (with valueFrom) and `$VAR` references in logfire-dex.config; Dex expands `$VAR` in a single pass and preserves `$` inside env values." -}}
+{{- end -}}
 {{- end -}}

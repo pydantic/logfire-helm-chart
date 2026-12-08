@@ -12,13 +12,13 @@
 {{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}
 {{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
 apiVersion: v1
-kind: Secret
+kind: ConfigMap
 metadata:
   name: logfire-haproxy-config
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
     app.kubernetes.io/component: logfire-haproxy-config
-stringData:
+data:
   haproxy.cfg: |+
     global
       daemon

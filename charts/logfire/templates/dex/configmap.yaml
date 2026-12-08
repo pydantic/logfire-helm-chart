@@ -1,0 +1,24 @@
+{{- $dex := include "logfire.dex.configAndSecrets" . | fromJson -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "logfire.dexSecretName" . }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml $dex.config | nindent 4 }}
+{{- with $dex.inlineSecrets }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "logfire.dex.inlineSecretsName" $ }}
+  labels:
+    {{- include "logfire.labels" $ | nindent 4 }}
+type: Opaque
+data:
+  {{- range $k := keys . | sortAlpha }}
+  {{ $k }}: {{ get $dex.inlineSecrets $k | toString | b64enc | quote }}
+  {{- end }}
+{{- end }}
