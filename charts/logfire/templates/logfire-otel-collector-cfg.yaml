@@ -266,9 +266,40 @@ data:
               - 'set(attributes["logfire.query.max_timestamp"], cache["fa"]["max_timestamp"]) where IsMap(cache["fa"]) and IsString(cache["fa"]["max_timestamp"]) and IsMatch(cache["fa"]["max_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
               - 'set(attributes["logfire.query.min_start_timestamp"], cache["fa"]["request"]["min_start_timestamp"]) where IsMap(cache["fa"]) and IsMap(cache["fa"]["request"]) and IsString(cache["fa"]["request"]["min_start_timestamp"]) and IsMatch(cache["fa"]["request"]["min_start_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
               - 'set(attributes["logfire.query.max_start_timestamp"], cache["fa"]["request"]["max_start_timestamp"]) where IsMap(cache["fa"]) and IsMap(cache["fa"]["request"]) and IsString(cache["fa"]["request"]["max_start_timestamp"]) and IsMatch(cache["fa"]["request"]["max_start_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
-              # Drop request arguments, LLM payloads, raw SQL/query plans, customer names/PII, raw HTTP headers, query strings, and client IPs.
-              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|db\\.statement|db\\.query\\.text|db\\.query\\.plan|db\\.query\\.summary|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              # Drop request arguments, LLM payloads, customer SQL/query plans, customer names/PII, raw HTTP headers, query strings, and client IPs.
+              # Internal parameterized Postgres SQL (`db.statement`, `db.query.text`, `db.query.plan`, `db.query.summary`) is preserved for DB debugging
+              # and still passes through the DSN/email/token regex safety net below.
+              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              # Default-deny all `http.*.header.*` attributes except a narrow allowlist of operational headers (restored before flatten + regex scrubbing).
+              - 'set(cache["h_pool"], attributes["http.response.header.x-ff-worker-pool"]) where attributes["http.response.header.x-ff-worker-pool"] != nil'
+              - 'set(cache["h_apiv"], attributes["http.response.header.x_api_version"]) where attributes["http.response.header.x_api_version"] != nil'
+              - 'set(cache["h_res_ct"], attributes["http.response.header.content-type"]) where attributes["http.response.header.content-type"] != nil'
+              - 'set(cache["h_res_ct2"], attributes["http.response.header.content_type"]) where attributes["http.response.header.content_type"] != nil'
+              - 'set(cache["h_res_cl"], attributes["http.response.header.content-length"]) where attributes["http.response.header.content-length"] != nil'
+              - 'set(cache["h_res_cl2"], attributes["http.response.header.content_length"]) where attributes["http.response.header.content_length"] != nil'
+              - 'set(cache["h_res_ce"], attributes["http.response.header.content-encoding"]) where attributes["http.response.header.content-encoding"] != nil'
+              - 'set(cache["h_req_ct"], attributes["http.request.header.content-type"]) where attributes["http.request.header.content-type"] != nil'
+              - 'set(cache["h_req_ct2"], attributes["http.request.header.content_type"]) where attributes["http.request.header.content_type"] != nil'
+              - 'set(cache["h_req_cl"], attributes["http.request.header.content-length"]) where attributes["http.request.header.content-length"] != nil'
+              - 'set(cache["h_req_cl2"], attributes["http.request.header.content_length"]) where attributes["http.request.header.content_length"] != nil'
+              - 'set(cache["h_cf_ray"], attributes["http.request.header.cf_ray"]) where attributes["http.request.header.cf_ray"] != nil'
+              - 'set(cache["h_mcp_m"], attributes["http.request.header.mcp_method"]) where attributes["http.request.header.mcp_method"] != nil'
+              - 'set(cache["h_mcp_v"], attributes["http.request.header.mcp_protocol_version"]) where attributes["http.request.header.mcp_protocol_version"] != nil'
               - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
+              - 'set(attributes["http.response.header.x-ff-worker-pool"], cache["h_pool"]) where cache["h_pool"] != nil'
+              - 'set(attributes["http.response.header.x_api_version"], cache["h_apiv"]) where cache["h_apiv"] != nil'
+              - 'set(attributes["http.response.header.content-type"], cache["h_res_ct"]) where cache["h_res_ct"] != nil'
+              - 'set(attributes["http.response.header.content_type"], cache["h_res_ct2"]) where cache["h_res_ct2"] != nil'
+              - 'set(attributes["http.response.header.content-length"], cache["h_res_cl"]) where cache["h_res_cl"] != nil'
+              - 'set(attributes["http.response.header.content_length"], cache["h_res_cl2"]) where cache["h_res_cl2"] != nil'
+              - 'set(attributes["http.response.header.content-encoding"], cache["h_res_ce"]) where cache["h_res_ce"] != nil'
+              - 'set(attributes["http.request.header.content-type"], cache["h_req_ct"]) where cache["h_req_ct"] != nil'
+              - 'set(attributes["http.request.header.content_type"], cache["h_req_ct2"]) where cache["h_req_ct2"] != nil'
+              - 'set(attributes["http.request.header.content-length"], cache["h_req_cl"]) where cache["h_req_cl"] != nil'
+              - 'set(attributes["http.request.header.content_length"], cache["h_req_cl2"]) where cache["h_req_cl2"] != nil'
+              - 'set(attributes["http.request.header.cf_ray"], cache["h_cf_ray"]) where cache["h_cf_ray"] != nil'
+              - 'set(attributes["http.request.header.mcp_method"], cache["h_mcp_m"]) where cache["h_mcp_m"] != nil'
+              - 'set(attributes["http.request.header.mcp_protocol_version"], cache["h_mcp_v"]) where cache["h_mcp_v"] != nil'
               # Strip query strings (including multiline) and redact organization/project slugs in URLs, span names, status, and formatted messages.
               - 'replace_pattern(attributes["url.full"], "(?s)\\?.*$", "") where IsString(attributes["url.full"])'
               - 'replace_pattern(attributes["http.url"], "(?s)\\?.*$", "") where IsString(attributes["http.url"])'
@@ -297,9 +328,6 @@ data:
               - 'replace_pattern(status.message, "\\?[^\\s\"'']+", "")'
               - 'replace_pattern(status.message, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}")'
               - 'replace_pattern(status.message, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}")'
-              - 'replace_pattern(status.message, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsMatch(status.message, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
-              - 'replace_pattern(status.message, "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]")'
-              - 'replace_pattern(status.message, "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]")'
               # Flatten nested Map/Slice attributes so regex redaction covers nested strings (preserving safe static logfire.tags arrays).
               - 'set(cache["tags"], attributes["logfire.tags"]) where IsList(attributes["logfire.tags"]) and IsMatch(Concat(attributes["logfire.tags"], ","), "^[A-Za-z0-9_.:/-]+(,[A-Za-z0-9_.:/-]+)*$") and not IsMatch(Concat(attributes["logfire.tags"], ","), "pylf_")'
               - 'delete_key(attributes, "logfire.tags") where cache["tags"] != nil'
@@ -321,18 +349,13 @@ data:
               - 'replace_pattern(status.message, "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
           - context: spanevent
             statements:
+              # Keep exception diagnostic text & stack frames intact; scrub query strings, org/project slugs, DSNs, emails, and tokens.
               - 'replace_pattern(attributes["exception.message"], "\\?[^\\s\"'']+", "") where IsString(attributes["exception.message"])'
               - 'replace_pattern(attributes["exception.message"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["exception.message"])'
               - 'replace_pattern(attributes["exception.message"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["exception.message"])'
-              - 'replace_pattern(attributes["exception.message"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["exception.message"]) and IsMatch(attributes["exception.message"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
-              - 'replace_pattern(attributes["exception.message"], "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(attributes["exception.message"])'
-              - 'replace_pattern(attributes["exception.message"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["exception.message"])'
               - 'replace_pattern(attributes["exception.stacktrace"], "\\?[^\\s\"'']+", "") where IsString(attributes["exception.stacktrace"])'
               - 'replace_pattern(attributes["exception.stacktrace"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["exception.stacktrace"])'
               - 'replace_pattern(attributes["exception.stacktrace"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["exception.stacktrace"])'
-              - 'replace_pattern(attributes["exception.stacktrace"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["exception.stacktrace"]) and IsMatch(attributes["exception.stacktrace"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
-              - 'replace_pattern(attributes["exception.stacktrace"], "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(attributes["exception.stacktrace"])'
-              - 'replace_pattern(attributes["exception.stacktrace"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["exception.stacktrace"])'
               - 'flatten(attributes)'
               - 'replace_all_patterns(attributes, "value", "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
               - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
@@ -357,7 +380,7 @@ data:
         log_statements:
           - context: log
             statements:
-              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|db\\.statement|db\\.query\\.text|db\\.query\\.plan|db\\.query\\.summary|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
               - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
               - 'replace_pattern(attributes["url.full"], "(?s)\\?.*$", "") where IsString(attributes["url.full"])'
               - 'replace_pattern(attributes["http.url"], "(?s)\\?.*$", "") where IsString(attributes["http.url"])'

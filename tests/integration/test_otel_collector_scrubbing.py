@@ -45,7 +45,6 @@ CANARIES = [
     "CANARY_QUERY_AST_LITERAL",
     "CANARY_PREDICATE_SECRET",
     "CANARY_WHERE_CLAUSE_LITERAL",
-    "CANARY_DB_STATEMENT_LITERAL",
     "CANARY_MCP_USER_JANE_DOE",
     "CANARY_MCP_NATURAL_LANGUAGE_INTENT",
     "CANARY_SECRET_ORG_SLUG",
@@ -70,7 +69,6 @@ CANARIES = [
     "CANARY_NESTED_TOKEN_999",
     "CANARY_POISONED_TAG_TOKEN",
     "CANARY_SELECT_NO_FROM_LITERAL",
-    "CANARY_STACKTRACE_SQL_SECRET",
     "CANARY_K8S_ANNOTATION_SECRET",
     "CANARY_K8S_MANAGED_FIELD",
 ]
@@ -366,6 +364,10 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     _kv("http.response.headers", '{"set-cookie": "CANARY_COOKIE_SESSION_666"}'),
                                     _kv("http.request.header.Authorization", "Bearer CANARY_MIXED_CASE_AUTH_HEADER"),
                                     _kv("http.response.header.x-logfire-context", "CANARY_X_LOGFIRE_CONTEXT_ORG/CANARY_SECRET_PROJECT_SLUG"),
+                                    _kv("http.response.header.x-ff-worker-pool", "interactive-pool-1"),
+                                    _kv("http.response.header.x_api_version", "2026-12-01"),
+                                    _kv("http.request.header.cf_ray", "8f1234567890abcd-IAD"),
+                                    _kv("http.request.header.content_type", "application/json"),
                                     {
                                         "key": "http.request.header.x_custom_slice",
                                         "value": {"arrayValue": {"values": [{"stringValue": "CANARY_SLICE_HEADER_VALUE"}]}},
@@ -441,7 +443,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                                 "exception.stacktrace",
                                                 "postgres://user:canary_db_password_777@db.internal:5432/crud "
                                                 "at /organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/?q=CANARY_QUERY_STRING_PARAM "
-                                                "SELECT 'CANARY_STACKTRACE_SQL_SECRET'",
+                                                "in query_runner.py:42: OutOfMemory",
                                             ),
                                         ],
                                     }
@@ -469,8 +471,8 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     _kv("query_ast", "CANARY_QUERY_AST_LITERAL"),
                                     _kv("predicate", "CANARY_PREDICATE_SECRET"),
                                     _kv("where", "CANARY_WHERE_CLAUSE_LITERAL"),
-                                    _kv("db.statement", "SELECT * FROM users WHERE email = 'CANARY_DB_STATEMENT_LITERAL'"),
-                                    _kv("db.query.text", "SELECT * FROM users WHERE email = 'CANARY_DB_STATEMENT_LITERAL'"),
+                                    _kv("db.statement", "SELECT id FROM organizations WHERE id = $1 -- alice.canary@secretcorp.example"),
+                                    _kv("db.query.text", "SELECT id FROM organizations WHERE id = $1"),
                                     _kv("db.operation.name", "SELECT"),
                                     _kv("db.namespace", "crud"),
                                     _kv("db.response.returned_rows", 7),
@@ -527,6 +529,13 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert fa_attrs["http.route"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
     assert fa_attrs["url.path"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
     assert fa_attrs["http.target"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
+    assert fa_attrs["http.response.header.x-ff-worker-pool"] == "interactive-pool-1"
+    assert fa_attrs["http.response.header.x_api_version"] == "2026-12-01"
+    assert fa_attrs["http.request.header.cf_ray"] == "8f1234567890abcd-IAD"
+    assert fa_attrs["http.request.header.content_type"] == "application/json"
+    assert "http.response.header.x-logfire-context" not in fa_attrs
+    assert "http.request.header.Authorization" not in fa_attrs
+    assert "http.request.header.x_custom_slice" not in fa_attrs
     assert fa_attrs["logfire.organization.id"] == "11111111-2222-3333-4444-555555555555"
     assert fa_attrs["logfire.fusionfire_query"] is True
     assert fa_attrs["logfire.tags"] == {
@@ -545,13 +554,15 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert "[REDACTED_TOKEN]" in exc_attrs["exception.message"]
     assert "://[REDACTED]@" in exc_attrs["exception.stacktrace"]
     assert "/organizations/{organization}/projects/{project}/" in exc_attrs["exception.stacktrace"]
-    assert "[REDACTED_SQL]" in exc_attrs["exception.stacktrace"]
+    assert "in query_runner.py:42: OutOfMemory" in exc_attrs["exception.stacktrace"]
 
     second_span = next(s for s in spans if s["spanId"] == "1112131415161718")
     s2_attrs = _attrs_to_dict(second_span["attributes"])
     assert "logfire.query.spans_since" not in s2_attrs  # poisoned non-ISO timestamp rejected
     assert "logfire.query.spans_until" not in s2_attrs  # timestamp with trailing payload rejected
     assert s2_attrs["logfire.query.min_timestamp"] == "2026-12-08T10:00:00.123456+00:00"
+    assert s2_attrs["db.statement"] == "SELECT id FROM organizations WHERE id = $1 -- [REDACTED_EMAIL]"
+    assert s2_attrs["db.query.text"] == "SELECT id FROM organizations WHERE id = $1"
     assert s2_attrs["db.operation.name"] == "SELECT"
     assert s2_attrs["db.namespace"] == "crud"
     assert s2_attrs["db.response.returned_rows"] == 7
