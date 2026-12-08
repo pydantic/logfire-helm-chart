@@ -138,6 +138,16 @@ tests:
       - failedTemplate:
           errorPattern: 'extraProcessors cannot replace chart-owned component "resource/self"'
 
+  - it: reserves transform/egress_scrub when egress scrubbing is enabled
+    set:
+      telemetry.collector.egressScrubbing.enabled: true
+      telemetry.collector.extraProcessors:
+        transform/egress_scrub:
+          error_mode: ignore
+    asserts:
+      - failedTemplate:
+          errorPattern: 'extraProcessors cannot replace chart-owned component "transform/egress_scrub"'
+
   - it: preserves custom self-metric components when built-in forwarding is disabled
     set:
       otel_collector.selfMetrics.enabled: false

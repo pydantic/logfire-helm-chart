@@ -386,14 +386,3 @@ tests:
       - matchRegex:
           path: data["otel-collector-config.yaml"]
           pattern: 'logs:\n\s+receivers: \[otlp\]\n\s+processors: \[memory_limiter, k8s_attributes, transform/egress_scrub\]'
-
-  - it: forbids overriding transform/egress_scrub via extraProcessors when egress scrubbing is enabled
-    set:
-      telemetry.collector.egressScrubbing.enabled: true
-      telemetry.collector.extraProcessors:
-        transform/egress_scrub:
-          error_mode: ignore
-    template: templates/logfire-otel-collector-cfg.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'cannot replace chart-owned component "transform/egress_scrub"'
