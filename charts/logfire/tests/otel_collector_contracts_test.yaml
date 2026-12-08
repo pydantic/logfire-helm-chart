@@ -391,7 +391,8 @@ tests:
     set:
       telemetry.collector.egressScrubbing.enabled: true
       telemetry.collector.extraProcessors:
-        transform/egress_scrub: {}
+        transform/egress_scrub:
+          error_mode: ignore
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - failedTemplate:
