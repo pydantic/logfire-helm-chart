@@ -59,6 +59,12 @@ CANARIES = [
     "CANARY_COOKIE_SESSION_666",
     "203.0.113.42",
     "CANARY_POISONED_NOT_A_TIMESTAMP",
+    "CANARY_TRAILING_TIMESTAMP_BYPASS",
+    "CANARY_X_LOGFIRE_CONTEXT_ORG",
+    "CANARY_MIXED_CASE_AUTH_HEADER",
+    "CANARY_SLICE_HEADER_VALUE",
+    "CANARY_MULTILINE_QUERY_LINE2",
+    "CANARY_CTE_SQL_SECRET",
     "CANARY_K8S_ANNOTATION_SECRET",
     "CANARY_K8S_MANAGED_FIELD",
 ]
@@ -298,7 +304,8 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     poisoned_args = json.dumps(
         {
             "spans_since": "CANARY_POISONED_NOT_A_TIMESTAMP",
-            "min_timestamp": "2026-12-08T10:00:00Z",
+            "spans_until": "2026-12-08T10:00:00Z; CANARY_TRAILING_TIMESTAMP_BYPASS",
+            "min_timestamp": "2026-12-08T10:00:00.123456+00:00",
         }
     )
     now_ns = str(time.time_ns())
@@ -308,8 +315,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                 "resource": {
                     "attributes": [
                         _kv("service.name", "logfire-backend"),
-                        _kv("deployment.environment.name", "test-us-east4-gcp"),
-                        _kv("pydantic.tenant_id", "test"),
+                        _kv("deployment.environment.name", "staging"),
                     ]
                 },
                 "scopeSpans": [
@@ -325,7 +331,11 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                 "endTimeUnixNano": now_ns,
                                 "status": {
                                     "code": 2,
-                                    "message": "Failed for alice.canary@secretcorp.example with Bearer CANARY_BEARER_TOKEN_99999",
+                                    "message": (
+                                        "Failed for alice.canary@secretcorp.example on "
+                                        "/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/?q=CANARY_QUERY_STRING_PARAM "
+                                        "with Bearer CANARY_BEARER_TOKEN_99999"
+                                    ),
                                 },
                                 "attributes": [
                                     _kv("fastapi.arguments.values", fastapi_args),
@@ -334,7 +344,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     _kv("http.method", "POST"),
                                     _kv("http.response.status_code", 500),
                                     _kv("url.path", "/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"),
-                                    _kv("url.full", "https://tenant.example.com/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/?token=CANARY_QUERY_STRING_PARAM"),
+                                    _kv("url.full", "https://tenant.example.com/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/?token=CANARY_QUERY_STRING_PARAM\nCANARY_MULTILINE_QUERY_LINE2"),
                                     _kv("http.target", "/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/?q=CANARY_QUERY_STRING_PARAM"),
                                     _kv("http.url", "https://tenant.example.com/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/?q=CANARY_QUERY_STRING_PARAM"),
                                     _kv("url.query", "q=CANARY_QUERY_STRING_PARAM"),
@@ -348,13 +358,19 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     _kv("user_provider_groups", "CANARY_IDP_GROUP_EXECS"),
                                     _kv("http.request.headers", '{"cookie": "CANARY_COOKIE_SESSION_666"}'),
                                     _kv("http.response.headers", '{"set-cookie": "CANARY_COOKIE_SESSION_666"}'),
-                                    _kv("http.request.header.authorization", "Bearer CANARY_BEARER_TOKEN_99999"),
+                                    _kv("http.request.header.Authorization", "Bearer CANARY_MIXED_CASE_AUTH_HEADER"),
+                                    _kv("http.response.header.x-logfire-context", "CANARY_X_LOGFIRE_CONTEXT_ORG/CANARY_SECRET_PROJECT_SLUG"),
+                                    {
+                                        "key": "http.request.header.x_custom_slice",
+                                        "value": {"arrayValue": {"values": [{"stringValue": "CANARY_SLICE_HEADER_VALUE"}]}},
+                                    },
                                     _kv("http.request.header.cookie", "session=CANARY_COOKIE_SESSION_666"),
                                     _kv("http.request.header.cf_connecting_ip", "203.0.113.42"),
                                     _kv("http.request.header.x_forwarded_for", "203.0.113.42"),
                                     _kv("client.address", "203.0.113.42"),
+                                    _kv("http.client_ip", "203.0.113.42"),
                                     _kv("net.peer.ip", "203.0.113.42"),
-                                    _kv("logfire.msg", "POST /ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"),
+                                    _kv("logfire.msg", "POST /ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/?q=CANARY_QUERY_STRING_PARAM"),
                                 ],
                                 "events": [
                                     {
@@ -461,7 +477,8 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     second_span = next(s for s in spans if s["spanId"] == "1112131415161718")
     s2_attrs = _attrs_to_dict(second_span["attributes"])
     assert "logfire.query.spans_since" not in s2_attrs  # poisoned non-ISO timestamp rejected
-    assert s2_attrs["logfire.query.min_timestamp"] == "2026-12-08T10:00:00Z"
+    assert "logfire.query.spans_until" not in s2_attrs  # timestamp with trailing payload rejected
+    assert s2_attrs["logfire.query.min_timestamp"] == "2026-12-08T10:00:00.123456+00:00"
     assert s2_attrs["db.operation.name"] == "SELECT"
     assert s2_attrs["db.namespace"] == "crud"
     assert s2_attrs["db.response.returned_rows"] == 7
@@ -480,7 +497,7 @@ def test_metrics_scrub_org_and_project_names_while_preserving_routes(collector: 
                 "resource": {
                     "attributes": [
                         _kv("service.name", "logfire-ff-ingest"),
-                        _kv("deployment.environment.name", "test-us-east4-gcp"),
+                        _kv("deployment.environment.name", "staging"),
                     ]
                 },
                 "scopeMetrics": [
@@ -556,7 +573,7 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
                 "resource": {
                     "attributes": [
                         _kv("service.name", "logfire-ff-query-api"),
-                        _kv("deployment.environment.name", "test-us-east4-gcp"),
+                        _kv("deployment.environment.name", "staging"),
                     ]
                 },
                 "scopeLogs": [
@@ -568,6 +585,7 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
                                 "body": {
                                     "stringValue": (
                                         "User alice.canary@secretcorp.example ran "
+                                        "WITH secret_cte AS (SELECT 'CANARY_CTE_SQL_SECRET') "
                                         "SELECT * FROM records WHERE x = 'CANARY_SELECT_CUSTOMER_RECORDS' "
                                         "on /organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG "
                                         "with Bearer CANARY_BEARER_TOKEN_99999 and pylf_v1_us_canary_secret_token_888"
@@ -577,6 +595,15 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
                                     _kv("sql", "SELECT * FROM records -- CANARY_SELECT_CUSTOMER_RECORDS"),
                                     _kv("query_ast", "CANARY_QUERY_AST_LITERAL"),
                                     _kv("http.request.headers", '{"cookie": "CANARY_COOKIE_SESSION_666"}'),
+                                    _kv("organization_id", "11111111-2222-3333-4444-555555555555"),
+                                ],
+                            },
+                            {
+                                "timeUnixNano": now_ns,
+                                "body": {
+                                    "stringValue": "Request failed with timeout from upstream worker"
+                                },
+                                "attributes": [
                                     _kv("organization_id", "11111111-2222-3333-4444-555555555555"),
                                 ],
                             },
@@ -666,7 +693,7 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
         for sl in rl.get("scopeLogs", [])
         for lr in sl.get("logRecords", [])
     ]
-    assert len(records) == 2
+    assert len(records) == 3
     app_log = records[0]
     app_attrs = _attrs_to_dict(app_log["attributes"])
     assert app_attrs["organization_id"] == "11111111-2222-3333-4444-555555555555"
@@ -675,7 +702,11 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
     assert "[REDACTED_EMAIL]" in app_log["body"]["stringValue"]
     assert "[REDACTED_SQL]" in app_log["body"]["stringValue"]
 
-    k8s_log = records[1]
+    # Normal English prose containing "with ... from" must NOT be falsely redacted as SQL.
+    english_log = records[1]
+    assert english_log["body"]["stringValue"] == "Request failed with timeout from upstream worker"
+
+    k8s_log = records[2]
     k8s_obj = _attrs_to_dict(
         _attrs_to_dict(k8s_log["body"]["kvlistValue"]["values"])["object"]["kvlistValue"]["values"]
     )
