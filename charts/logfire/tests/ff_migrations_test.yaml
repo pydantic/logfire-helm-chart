@@ -1,0 +1,45 @@
+suite: fusionfire migrations
+templates:
+  - templates/logfire-ff-migrations.yaml
+release:
+  name: lf
+  namespace: default
+set:
+  adminEmail: test@example.com
+  objectStore:
+    uri: s3://test-bucket
+tests:
+  - it: inherits logfire-ff-ingest.image.tag when logfire-ff-migrations.image.tag is unset
+    set:
+      logfire-ff-ingest:
+        image:
+          tag: local-ff
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":local-ff$"
+
+  - it: honors an explicit logfire-ff-migrations.image.tag over logfire-ff-ingest.image.tag
+    set:
+      logfire-ff-ingest:
+        image:
+          tag: local-ff
+      logfire-ff-migrations:
+        image:
+          tag: pinned-ff-migrations
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":pinned-ff-migrations$"
+
+  - it: falls back safely when logfire-ff-migrations.image is explicitly null
+    set:
+      logfire-ff-ingest:
+        image:
+          tag: local-ff
+      logfire-ff-migrations:
+        image: null
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":local-ff$"

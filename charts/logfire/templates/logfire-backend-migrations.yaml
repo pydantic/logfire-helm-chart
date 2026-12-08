@@ -1,5 +1,9 @@
 {{- $serviceName := "logfire-backend-migrations" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
+{{- $imageTagOwner := "logfire-backend" }}
+{{- if ((index .Values $serviceName | default dict).image | default dict).tag }}
+  {{- $imageTagOwner = $serviceName }}
+{{- end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -40,7 +44,7 @@ spec:
       {{- include "logfire.securityContext" (include "logfire.podSecurityContext" . | fromJson) | nindent 6 }}
       containers:
         - name: logfire-backend-migrations
-          image: '{{ .Values.image.repository | default "" }}{{ include "logfire.pythonImage" (dict "Values" .Values "key" "backendImage") }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
+          image: '{{ .Values.image.repository | default "" }}{{ include "logfire.pythonImage" (dict "Values" .Values "key" "backendImage") }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $imageTagOwner "Chart" .Chart) }}'
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           command:
@@ -50,7 +54,7 @@ spec:
           env:
             - name: LOGFIRE_SEND_TO_LOGFIRE
               value: "false"
-            {{- include "logfire.otlpExporterEnv" (dict "root" . "serviceName" $serviceName "codeWorkDir" "/app") | nindent 12 }}
+            {{- include "logfire.otlpExporterEnv" (dict "root" . "serviceName" $serviceName "imageTagOwner" $imageTagOwner "codeWorkDir" "/app") | nindent 12 }}
             - name: ON_PREM
               value: "true"
             - name: CRUD_MIGRATIONS_RESPECT_AUTO_RUN_FLAG

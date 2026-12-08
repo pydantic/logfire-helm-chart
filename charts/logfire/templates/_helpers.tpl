@@ -71,7 +71,7 @@ fall back to default.
 {{- end -}}
 
 {{- define "logfire.serviceVersion" -}}
-{{- include "logfire.serviceTag" (dict "Values" .root.Values "serviceName" .serviceName
+{{- include "logfire.serviceTag" (dict "Values" .root.Values "serviceName" (.imageTagOwner | default .serviceName)
     "Chart" .root.Chart) -}}
 {{- end -}}
 
