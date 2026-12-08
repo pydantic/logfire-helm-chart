@@ -75,6 +75,33 @@ fall back to default.
     "Chart" .root.Chart) -}}
 {{- end -}}
 
+{{/*
+Platform release tag reported in `APP_VERSION` / `Logfire-Version`.
+
+Workloads running the chart's own `appVersion` images report `Chart.yaml`'s
+`annotations["logfire.pydantic.dev/releaseVersion"]` when present. Earlier charts (0.13.45 through
+0.16.4) defaulted `values.yaml` `releaseVersion` to the bundled tag, which `helm upgrade
+--reuse-values` carries forward across upgrades; reading the bundled release from `Chart.yaml`
+ensures upgrades advance `APP_VERSION` with `appVersion` instead of staying pinned to the initially
+installed chart's tag.
+
+When a workload overrides its image tag (`image.tag` or `<service>.image.tag`) to something other
+than `.Chart.AppVersion`, or when the chart carries no release annotation, an explicit
+`.Values.releaseVersion` is used if set, falling back to `logfire.serviceVersion`.
+*/}}
+{{- define "logfire.releaseVersion" -}}
+{{- $serviceVersion := include "logfire.serviceVersion" . -}}
+{{- $chartReleaseVersion := "" -}}
+{{- with .root.Chart.Annotations -}}
+  {{- $chartReleaseVersion = index . "logfire.pydantic.dev/releaseVersion" | default "" -}}
+{{- end -}}
+{{- if and $chartReleaseVersion (eq $serviceVersion .root.Chart.AppVersion) -}}
+  {{- $chartReleaseVersion -}}
+{{- else -}}
+  {{- .root.Values.releaseVersion | default $serviceVersion -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "logfire.otelResourceAttributes" -}}
 {{- $version := include "logfire.serviceVersion" . -}}
 {{- $attrs := dict

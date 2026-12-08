@@ -62,7 +62,7 @@ def _chart_yaml_runtime_changed(before: str, after: str) -> bool:
         return True
     if not isinstance(old, dict) or not isinstance(new, dict):
         return True
-    runtime_keys = ('appVersion', 'dependencies', 'kubeVersion', 'apiVersion')
+    runtime_keys = ('appVersion', 'annotations', 'dependencies', 'kubeVersion', 'apiVersion')
     return any(old.get(k) != new.get(k) for k in runtime_keys)
 
 

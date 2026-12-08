@@ -104,7 +104,7 @@ spec:
             periodSeconds: 5
           env:
             - name: APP_VERSION
-              value: {{ .Values.releaseVersion | default (include "logfire.serviceVersion" (dict "root" . "serviceName" $serviceName)) | quote }}
+              value: {{ include "logfire.releaseVersion" (dict "root" . "serviceName" $serviceName) | quote }}
             - name: IMAGE_TAG
               value: {{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) | quote }}
             - name: POSTHOG_API_KEY

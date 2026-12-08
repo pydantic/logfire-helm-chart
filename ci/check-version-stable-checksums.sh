@@ -109,3 +109,31 @@ for custom in (False, True):
         default_snapshot = snapshots[0]
     print(f"PASS real Dex Secret, checksum, and version stability: {'custom' if custom else 'default'}")
 PY
+
+render "$tmp_dir/base" --set-string releaseVersion=v2026-10-06.01 >"$tmp_dir/reuse-values.yaml"
+python3 - "$tmp_dir" "$repo_root/charts/logfire/Chart.yaml" <<'PY'
+from pathlib import Path
+import sys
+import yaml
+
+chart = yaml.safe_load(Path(sys.argv[2]).read_text())
+chart_release = (chart.get("annotations") or {}).get("logfire.pydantic.dev/releaseVersion") or ""
+cases = [("base", chart_release or chart["appVersion"])]
+if chart_release:
+    cases.append(("reuse-values", chart_release))
+
+for name, expected in cases:
+    app_versions = {}
+    for raw in (Path(sys.argv[1]) / f"{name}.yaml").read_text().split("\n---\n"):
+        resource = yaml.safe_load(raw)
+        if resource and resource.get("kind") == "Deployment":
+            dep_name = resource["metadata"]["name"]
+            if dep_name in ("logfire-backend", "logfire-frontend-service"):
+                env = resource["spec"]["template"]["spec"]["containers"][0]["env"]
+                app_versions[dep_name] = next(e["value"] for e in env if e["name"] == "APP_VERSION")
+    assert app_versions == {
+        "logfire-backend": expected,
+        "logfire-frontend-service": expected,
+    }, f"{name}: expected APP_VERSION={expected!r}, got {app_versions!r}"
+print(f"PASS APP_VERSION tracks Chart.yaml releaseVersion ({chart_release or chart['appVersion']}) across default and --reuse-values")
+PY
