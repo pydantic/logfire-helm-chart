@@ -14,7 +14,6 @@ Runs sequentially (like `test_replays.py`) because it upgrades and restores the 
 from __future__ import annotations
 
 import base64
-import copy
 import json
 import os
 import re
@@ -244,7 +243,7 @@ def _kubectl(context: str, namespace: str, *args: str, stdin_text: str | None = 
     return result.stdout
 
 
-def _helm_release_name(context: str, namespace: str) -> str:
+def _helm_release_info(context: str, namespace: str) -> tuple[str, str]:
     raw = subprocess.run(
         ["helm", "list", "--kube-context", context, "-n", namespace, "-o", "json"],
         check=True,
@@ -255,7 +254,7 @@ def _helm_release_name(context: str, namespace: str) -> str:
     releases = json.loads(raw)
     for rel in releases:
         if str(rel.get("chart", "")).startswith("logfire-"):
-            return str(rel["name"])
+            return str(rel["name"]), str(rel["revision"])
     raise AssertionError(f"No logfire Helm release found in {context}/{namespace}: {releases}")
 
 
@@ -446,14 +445,12 @@ async def _run_oidc_authorization_code_flow(
     return dex_code, redirect_uri
 
 
-async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance_scopes(
-    client: httpx.AsyncClient,
-) -> None:
+async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance_scopes() -> None:
     """Verify OIDC connector SSO, `$VAR` secret expansion, group mapping sync/revoke,
     `auth.passwordLogin: false`, and `instance:scim`/`instance:billing` admin API keys.
     """
     context, namespace = _cluster_target()
-    release = _helm_release_name(context, namespace)
+    release, prev_revision = _helm_release_info(context, namespace)
 
     suffix = secrets.token_hex(4)
     oidc_client_secret = f"oidc-secret-{secrets.token_hex(16)}"
@@ -463,7 +460,10 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
     sso_user_email = f"sso-user-{suffix}@example.dev"
     sso_username = f"sso-it-{suffix}"
 
-    # Capture current user-supplied Helm values before applying the temporary SSO overlay.
+    # Read existing user values only so we append to any existing lists (env, connectors, admin keys)
+    # when applying the temporary overlay with `--reuse-values`. Using `--reuse-values` + `helm rollback`
+    # preserves unrelated workloads (such as `logfire-service` after a 0.14.0 -> HEAD `--reuse-values`
+    # upgrade) instead of rolling them and breaking outer port-forwards.
     prev_values_raw = subprocess.run(
         ["helm", "get", "values", release, "--kube-context", context, "-n", namespace, "-o", "json"],
         check=True,
@@ -473,50 +473,56 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
     ).stdout
     prev_values = json.loads(prev_values_raw) or {}
 
-    sso_values = copy.deepcopy(prev_values)
-    sso_values.pop("groupOrganizationMapping", None)
-    sso_values.setdefault("auth", {})
-    sso_values["auth"]["passwordLogin"] = False
-    sso_values["auth"]["groupOrganizationMapping"] = [
-        {
-            "group_id": _SSO_GROUP,
-            "organization_roles": [
+    prev_dex = prev_values.get("logfire-dex") if isinstance(prev_values.get("logfire-dex"), dict) else {}
+    prev_dex_env = list(prev_dex.get("env") or [])
+    prev_dex_config = prev_dex.get("config") if isinstance(prev_dex.get("config"), dict) else {}
+    prev_dex_connectors = list(prev_dex_config.get("connectors") or [])
+
+    sso_overlay: dict[str, object] = {
+        "groupOrganizationMapping": [],
+        "auth": {
+            "passwordLogin": False,
+            "groupOrganizationMapping": [
                 {
-                    "organization_name": "logfire-meta",
-                    "role": "member",
-                    "project_roles": [{"project_name": "logfire-meta", "role": "read"}],
+                    "group_id": _SSO_GROUP,
+                    "organization_roles": [
+                        {
+                            "organization_name": "logfire-meta",
+                            "role": "member",
+                            "project_roles": [{"project_name": "logfire-meta", "role": "read"}],
+                        }
+                    ],
                 }
             ],
-        }
-    ]
-
-    dex_values = sso_values.setdefault("logfire-dex", {})
-    dex_env = list(dex_values.get("env") or [])
-    dex_env.append(
-        {
-            "name": "MOCK_OIDC_CLIENT_SECRET",
-            "valueFrom": {"secretKeyRef": {"name": _SSO_SECRET_NAME, "key": "oidc-client-secret"}},
-        }
-    )
-    dex_values["env"] = dex_env
-    dex_config = dex_values.setdefault("config", {})
-    dex_connectors = list(dex_config.get("connectors") or [])
-    dex_connectors.append(
-        {
-            "type": "oidc",
-            "id": _CONNECTOR_ID,
-            "name": "Mock OIDC",
+        },
+        "logfire-dex": {
+            "env": [
+                *prev_dex_env,
+                {
+                    "name": "MOCK_OIDC_CLIENT_SECRET",
+                    "valueFrom": {"secretKeyRef": {"name": _SSO_SECRET_NAME, "key": "oidc-client-secret"}},
+                },
+            ],
             "config": {
-                "issuer": f"http://{_MOCK_OIDC_NAME}:5556",
-                "clientID": _OIDC_CLIENT_ID,
-                "clientSecret": "$MOCK_OIDC_CLIENT_SECRET",
-                "insecureSkipEmailVerified": False,
-                "insecureEnableGroups": True,
-                "scopes": ["openid", "email", "profile", "groups"],
+                "connectors": [
+                    *prev_dex_connectors,
+                    {
+                        "type": "oidc",
+                        "id": _CONNECTOR_ID,
+                        "name": "Mock OIDC",
+                        "config": {
+                            "issuer": f"http://{_MOCK_OIDC_NAME}:5556",
+                            "clientID": _OIDC_CLIENT_ID,
+                            "clientSecret": "$MOCK_OIDC_CLIENT_SECRET",
+                            "insecureSkipEmailVerified": False,
+                            "insecureEnableGroups": True,
+                            "scopes": ["openid", "email", "profile", "groups"],
+                        },
+                    },
+                ],
             },
-        }
-    )
-    dex_config["connectors"] = dex_connectors
+        },
+    }
 
     extra_admin_keys = [
         {
@@ -532,17 +538,15 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
             "secretKey": "billing-api-key",
         },
     ]
-    admin_section = sso_values.get("admin")
+    admin_section = prev_values.get("admin")
     if isinstance(admin_section, dict) and admin_section.get("apiKeys") is not None:
-        admin_section["apiKeys"] = [*list(admin_section["apiKeys"]), *extra_admin_keys]
+        sso_overlay["admin"] = {"apiKeys": [*list(admin_section["apiKeys"]), *extra_admin_keys]}
     else:
-        sso_values["adminApiKeys"] = [*list(sso_values.get("adminApiKeys") or []), *extra_admin_keys]
+        sso_overlay["adminApiKeys"] = [*list(prev_values.get("adminApiKeys") or []), *extra_admin_keys]
 
     with tempfile.TemporaryDirectory(prefix="helm-it-sso-") as tmp:
-        prev_file = Path(tmp) / "prev-values.yaml"
-        sso_file = Path(tmp) / "sso-values.yaml"
-        prev_file.write_text(yaml.safe_dump(prev_values))
-        sso_file.write_text(yaml.safe_dump(sso_values))
+        sso_file = Path(tmp) / "sso-overlay.yaml"
+        sso_file.write_text(yaml.safe_dump(sso_overlay))
 
         upgrade_attempted = False
         test_exc: BaseException | None = None
@@ -578,7 +582,7 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
                     context,
                     "-n",
                     namespace,
-                    "--reset-values",
+                    "--reuse-values",
                     "-f",
                     str(sso_file),
                     "--wait",
@@ -593,173 +597,187 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
             )
             assert upgrade_res.returncode == 0, f"{upgrade_res.stdout}\n{upgrade_res.stderr}"
 
-            # 1. Wait for HAProxy to drain terminating pre-upgrade backend/dex pods (`preStop: 5s`),
-            #    confirming `auth.passwordLogin: false` hides `local` and exposes `mock-oidc`.
-            async def upgraded_providers() -> list[str] | None:
-                try:
-                    res = await client.get("/ui-api/auth/providers")
-                except httpx.HTTPError:
-                    return None
-                if not res.is_success:
-                    return None
-                ids = [p["id"] for p in res.json()]
-                if _CONNECTOR_ID in ids and "local" not in ids:
-                    return ids
-                return None
+            # Open a fresh port-forward to `logfire-service` after the upgrade so the test is immune
+            # to any HAProxy pod restart during `helm upgrade`.
+            with _port_forward(context, namespace, "logfire-service", 8080) as logfire_url:
+                async with httpx.AsyncClient(base_url=logfire_url, timeout=30.0) as client:
+                    # 1. Wait for HAProxy to drain terminating pre-upgrade backend/dex pods (`preStop: 5s`),
+                    #    confirming `auth.passwordLogin: false` hides `local` and exposes `mock-oidc`.
+                    last_providers_state: str = "no response yet"
 
-            provider_ids = await wait_for(upgraded_providers, timeout=30.0, interval=1.0)
-            assert _CONNECTOR_ID in provider_ids, provider_ids
-            assert "local" not in provider_ids, provider_ids
+                    async def upgraded_providers() -> list[str] | None:
+                        nonlocal last_providers_state
+                        try:
+                            res = await client.get("/ui-api/auth/providers")
+                        except httpx.HTTPError as exc:
+                            last_providers_state = f"HTTPError: {exc!r}"
+                            return None
+                        if not res.is_success:
+                            last_providers_state = f"HTTP {res.status_code}: {res.text[:200]}"
+                            return None
+                        ids = [p["id"] for p in res.json()]
+                        last_providers_state = f"HTTP 200 ids={ids!r}"
+                        if _CONNECTOR_ID in ids and "local" not in ids:
+                            return ids
+                        return None
 
-            async def oidc_public_url() -> str | None:
-                try:
-                    res = await client.get("/auth-api/.well-known/openid-configuration")
-                except httpx.HTTPError:
-                    return None
-                if not res.is_success:
-                    return None
-                issuer = res.json().get("issuer")
-                return issuer.removesuffix("/auth-api") if isinstance(issuer, str) else None
+                    try:
+                        provider_ids = await wait_for(upgraded_providers, timeout=30.0, interval=1.0)
+                    except TimeoutError as exc:
+                        raise AssertionError(
+                            f"Timed out waiting for upgraded auth providers (last: {last_providers_state})"
+                        ) from exc
+                    assert _CONNECTOR_ID in provider_ids, provider_ids
+                    assert "local" not in provider_ids, provider_ids
 
-            public_url = await wait_for(oidc_public_url, timeout=30.0, interval=1.0)
+                    async def oidc_public_url() -> str | None:
+                        try:
+                            res = await client.get("/auth-api/.well-known/openid-configuration")
+                        except httpx.HTTPError:
+                            return None
+                        if not res.is_success:
+                            return None
+                        issuer = res.json().get("issuer")
+                        return issuer.removesuffix("/auth-api") if isinstance(issuer, str) else None
 
-            # 2. `auth.groupOrganizationMapping` overrides the Group Mappings API (PUT -> 409).
-            admin_token = _secret_value(context, namespace, "logfire-tokens", "logfire-admin-api-key")
-            admin_headers = {"Authorization": f"Bearer {admin_token}"}
-            gm_get = await client.get("/api/v1/instance/group-mappings/", headers=admin_headers)
-            assert gm_get.status_code == 200, gm_get.text
-            assert gm_get.json()["api_mapping_status"] == "overridden_by_environment", gm_get.json()
+                    public_url = await wait_for(oidc_public_url, timeout=30.0, interval=1.0)
 
-            gm_put = await client.put(
-                "/api/v1/instance/group-mappings/",
-                headers=admin_headers,
-                json={"group_organization_mapping": []},
-            )
-            assert gm_put.status_code == 409, gm_put.text
+                    # 2. `auth.groupOrganizationMapping` overrides the Group Mappings API (PUT -> 409).
+                    admin_token = _secret_value(context, namespace, "logfire-tokens", "logfire-admin-api-key")
+                    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+                    gm_get = await client.get("/api/v1/instance/group-mappings/", headers=admin_headers)
+                    assert gm_get.status_code == 200, gm_get.text
+                    assert gm_get.json()["api_mapping_status"] == "overridden_by_environment", gm_get.json()
 
-            # 3. `instance:scim` and `instance:billing` chart-declared admin API keys work
-            #    and cannot cross into other instance scopes.
-            scim_headers = {"Authorization": f"Bearer {scim_api_key}"}
-            scim_res = await client.get("/api/scim/Users", headers=scim_headers)
-            assert scim_res.status_code == 200, scim_res.text
-            assert "Resources" in scim_res.json(), scim_res.json()
-            assert (await client.get("/api/v1/instance/organizations/", headers=scim_headers)).status_code == 403
-            assert (await client.get("/api/v1/instance/usage-report/", headers=scim_headers)).status_code == 403
-
-            billing_headers = {"Authorization": f"Bearer {billing_api_key}"}
-            billing_res = await client.get("/api/v1/instance/usage-report/", headers=billing_headers)
-            assert billing_res.status_code == 200, billing_res.text
-            assert isinstance(billing_res.json(), list), billing_res.text
-            assert (await client.get("/api/v1/instance/organizations/", headers=billing_headers)).status_code == 403
-            assert (await client.get("/api/scim/Users", headers=billing_headers)).status_code == 403
-
-            with _port_forward(context, namespace, _MOCK_OIDC_NAME, 5556) as mock_url:
-                async with httpx.AsyncClient(base_url=mock_url, timeout=30.0) as mock_client:
-                    # 4. Full OIDC Authorization Code sign-up with group membership.
-                    dex_code, redirect_uri = await _run_oidc_authorization_code_flow(
-                        client, mock_client, public_url=public_url
+                    gm_put = await client.put(
+                        "/api/v1/instance/group-mappings/",
+                        headers=admin_headers,
+                        json={"group_organization_mapping": []},
                     )
-                    cb_signup = await client.post(
-                        "/ui-api/auth/callback",
-                        json={
-                            "code": dex_code,
-                            "provider": _CONNECTOR_ID,
-                            "redirect_uri": redirect_uri,
-                        },
-                    )
-                    assert cb_signup.status_code == 200, cb_signup.text
-                    id_token = cb_signup.json()
-                    assert isinstance(id_token, str) and id_token.count(".") == 2, id_token
+                    assert gm_put.status_code == 409, gm_put.text
 
-                    created_user = await client.post(
-                        "/ui-api/auth/users",
-                        json={
-                            "username": sso_username,
-                            "company_name": None,
-                            "company_role": None,
-                            "referral_source": None,
-                            "gclid": None,
-                            "flarelytics_cookie": None,
-                            "user_info_jwt": id_token,
-                        },
-                    )
-                    assert created_user.status_code == 200, created_user.text
-                    sso_headers = {"Authorization": f"Bearer {created_user.json()['access_token']}"}
+                    # 3. `instance:scim` and `instance:billing` chart-declared admin API keys work
+                    #    and cannot cross into other instance scopes.
+                    scim_headers = {"Authorization": f"Bearer {scim_api_key}"}
+                    scim_res = await client.get("/api/scim/Users", headers=scim_headers)
+                    assert scim_res.status_code == 200, scim_res.text
+                    assert "Resources" in scim_res.json(), scim_res.json()
+                    assert (await client.get("/api/v1/instance/organizations/", headers=scim_headers)).status_code == 403
+                    assert (await client.get("/api/v1/instance/usage-report/", headers=scim_headers)).status_code == 403
 
-                    # Group mapping granted access to `logfire-meta`, and the SSO session is accepted.
-                    meta_projects = await client.get(
-                        "/ui-api/organizations/logfire-meta/projects/",
-                        headers=sso_headers,
-                    )
-                    assert meta_projects.status_code == 200, meta_projects.text
-                    assert "logfire-meta" in [p["project_name"] for p in meta_projects.json()], meta_projects.text
+                    billing_headers = {"Authorization": f"Bearer {billing_api_key}"}
+                    billing_res = await client.get("/api/v1/instance/usage-report/", headers=billing_headers)
+                    assert billing_res.status_code == 200, billing_res.text
+                    assert isinstance(billing_res.json(), list), billing_res.text
+                    assert (
+                        await client.get("/api/v1/instance/organizations/", headers=billing_headers)
+                    ).status_code == 403
+                    assert (await client.get("/api/scim/Users", headers=billing_headers)).status_code == 403
 
-                    # SSO user can also create and access a new organization without session lockout.
-                    sso_org_name = f"helm-sso-org-{suffix}"
-                    created_org = await client.post(
-                        "/ui-api/organizations/",
-                        headers=sso_headers,
-                        json={"organization_name": sso_org_name},
-                    )
-                    assert created_org.status_code == 200, created_org.text
-                    sso_org_projects = await client.get(
-                        f"/ui-api/organizations/{sso_org_name}/projects/",
-                        headers=sso_headers,
-                    )
-                    assert sso_org_projects.status_code == 200, sso_org_projects.text
+                    with _port_forward(context, namespace, _MOCK_OIDC_NAME, 5556) as mock_url:
+                        async with httpx.AsyncClient(base_url=mock_url, timeout=30.0) as mock_client:
+                            # 4. Full OIDC Authorization Code sign-up with group membership.
+                            dex_code, redirect_uri = await _run_oidc_authorization_code_flow(
+                                client, mock_client, public_url=public_url
+                            )
+                            cb_signup = await client.post(
+                                "/ui-api/auth/callback",
+                                json={
+                                    "code": dex_code,
+                                    "provider": _CONNECTOR_ID,
+                                    "redirect_uri": redirect_uri,
+                                },
+                            )
+                            assert cb_signup.status_code == 200, cb_signup.text
+                            id_token = cb_signup.json()
+                            assert isinstance(id_token, str) and id_token.count(".") == 2, id_token
 
-                    # 5. Remove the user from the mapped group and re-login: access to `logfire-meta` is revoked.
-                    ctrl = await mock_client.post("/_control", json={"groups": []})
-                    assert ctrl.status_code == 200, ctrl.text
+                            created_user = await client.post(
+                                "/ui-api/auth/users",
+                                json={
+                                    "username": sso_username,
+                                    "company_name": None,
+                                    "company_role": None,
+                                    "referral_source": None,
+                                    "gclid": None,
+                                    "flarelytics_cookie": None,
+                                    "user_info_jwt": id_token,
+                                },
+                            )
+                            assert created_user.status_code == 200, created_user.text
+                            sso_headers = {"Authorization": f"Bearer {created_user.json()['access_token']}"}
 
-                    dex_code_2, redirect_uri_2 = await _run_oidc_authorization_code_flow(
-                        client, mock_client, public_url=public_url
-                    )
-                    cb_login = await client.post(
-                        "/ui-api/auth/callback",
-                        json={
-                            "code": dex_code_2,
-                            "provider": _CONNECTOR_ID,
-                            "redirect_uri": redirect_uri_2,
-                        },
-                    )
-                    assert cb_login.status_code == 200, cb_login.text
-                    login_body = cb_login.json()
-                    assert isinstance(login_body, dict) and login_body.get("access_token"), login_body
-                    sso_headers_2 = {"Authorization": f"Bearer {login_body['access_token']}"}
+                            # Group mapping granted access to `logfire-meta`, and the SSO session is accepted.
+                            meta_projects = await client.get(
+                                "/ui-api/organizations/logfire-meta/projects/",
+                                headers=sso_headers,
+                            )
+                            assert meta_projects.status_code == 200, meta_projects.text
+                            assert "logfire-meta" in [p["project_name"] for p in meta_projects.json()], meta_projects.text
 
-                    meta_revoked = await client.get(
-                        "/ui-api/organizations/logfire-meta/projects/",
-                        headers=sso_headers_2,
-                    )
-                    assert meta_revoked.status_code in (403, 404), meta_revoked.text
+                            # SSO user can also create and access a new organization without session lockout.
+                            sso_org_name = f"helm-sso-org-{suffix}"
+                            created_org = await client.post(
+                                "/ui-api/organizations/",
+                                headers=sso_headers,
+                                json={"organization_name": sso_org_name},
+                            )
+                            assert created_org.status_code == 200, created_org.text
+                            sso_org_projects = await client.get(
+                                f"/ui-api/organizations/{sso_org_name}/projects/",
+                                headers=sso_headers,
+                            )
+                            assert sso_org_projects.status_code == 200, sso_org_projects.text
 
-                    # Access to the user's own non-mapped organization stays intact.
-                    own_org_still_ok = await client.get(
-                        f"/ui-api/organizations/{sso_org_name}/projects/",
-                        headers=sso_headers_2,
-                    )
-                    assert own_org_still_ok.status_code == 200, own_org_still_ok.text
+                            # 5. Remove the user from the mapped group and re-login: access to `logfire-meta` is revoked.
+                            ctrl = await mock_client.post("/_control", json={"groups": []})
+                            assert ctrl.status_code == 200, ctrl.text
+
+                            dex_code_2, redirect_uri_2 = await _run_oidc_authorization_code_flow(
+                                client, mock_client, public_url=public_url
+                            )
+                            cb_login = await client.post(
+                                "/ui-api/auth/callback",
+                                json={
+                                    "code": dex_code_2,
+                                    "provider": _CONNECTOR_ID,
+                                    "redirect_uri": redirect_uri_2,
+                                },
+                            )
+                            assert cb_login.status_code == 200, cb_login.text
+                            login_body = cb_login.json()
+                            assert isinstance(login_body, dict) and login_body.get("access_token"), login_body
+                            sso_headers_2 = {"Authorization": f"Bearer {login_body['access_token']}"}
+
+                            meta_revoked = await client.get(
+                                "/ui-api/organizations/logfire-meta/projects/",
+                                headers=sso_headers_2,
+                            )
+                            assert meta_revoked.status_code in (403, 404), meta_revoked.text
+
+                            # Access to the user's own non-mapped organization stays intact.
+                            own_org_still_ok = await client.get(
+                                f"/ui-api/organizations/{sso_org_name}/projects/",
+                                headers=sso_headers_2,
+                            )
+                            assert own_org_still_ok.status_code == 200, own_org_still_ok.text
         except BaseException as exc:
             test_exc = exc
             raise
         finally:
             restore_error: Exception | None = None
             try:
-                if upgrade_attempted:
+                if upgrade_attempted and _helm_release_info(context, namespace)[1] != prev_revision:
                     restore = subprocess.run(
                         [
                             "helm",
-                            "upgrade",
+                            "rollback",
                             release,
-                            str(CHART_DIR),
+                            prev_revision,
                             "--kube-context",
                             context,
                             "-n",
                             namespace,
-                            "--reset-values",
-                            "-f",
-                            str(prev_file),
                             "--wait",
                             "--wait-for-jobs",
                             "--timeout",
@@ -772,7 +790,7 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
                     )
                     if restore.returncode != 0:
                         restore_error = AssertionError(
-                            f"Failed to restore Helm release after SSO test:\n{restore.stdout}\n{restore.stderr}"
+                            f"Failed to roll back Helm release after SSO test:\n{restore.stdout}\n{restore.stderr}"
                         )
             except Exception as exc:
                 restore_error = exc

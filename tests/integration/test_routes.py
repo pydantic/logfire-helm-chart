@@ -10,9 +10,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 pytestmark = pytest.mark.anyio
 
@@ -40,9 +42,15 @@ async def test_intake_oauth_protected_resource_metadata(client: httpx.AsyncClien
 
 
 async def test_logfire_version_header_matches_chart_release_version(client: httpx.AsyncClient) -> None:
+    chart = yaml.safe_load((Path(__file__).resolve().parents[2] / "charts" / "logfire" / "Chart.yaml").read_text())
+    expected_chart_release = (chart.get("annotations") or {}).get("logfire.pydantic.dev/releaseVersion") or chart[
+        "appVersion"
+    ]
+
     response = await client.get("/ui-api/platform-config/")
     assert response.is_success, response.text
     version = response.headers.get("logfire-version", "")
+    assert version == expected_chart_release, (version, expected_chart_release)
     assert re.fullmatch(r"v\d{4}-\d{2}-\d{2}\.\d+", version), response.headers
 
     context = os.environ.get("LOGFIRE_TEST_KUBE_CONTEXT")
