@@ -11,6 +11,9 @@ set:
 tests:
   - it: runs the post-deploy migration module of the backend migration image in both jobs
     set:
+      logfire-backend:
+        image:
+          tag: local-backend
       logfire-backend-migrations:
         image:
           tag: pinned-migrations
@@ -27,6 +30,14 @@ tests:
         documentSelector:
           path: kind
           value: Job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: pinned-migrations
+        documentSelector:
+          path: kind
+          value: Job
       - equal:
           path: spec.jobTemplate.spec.template.spec.containers[0].command
           value: ["python", "-m", "logfire_db.migrations.post_deploy"]
@@ -39,6 +50,91 @@ tests:
         documentSelector:
           path: kind
           value: CronJob
+
+  - it: inherits logfire-backend.image.tag in both jobs when migration tags are unset
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":local-backend$"
+        documentSelector:
+          path: kind
+          value: Job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: local-backend
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          pattern: ":local-backend$"
+        documentSelector:
+          path: kind
+          value: CronJob
+
+  - it: honors logfire-backend-post-deploy-migrations.image.tag over backend and pre-deploy tags
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+      logfire-backend-migrations:
+        image:
+          tag: pinned-migrations
+      logfire-backend-post-deploy-migrations:
+        image:
+          tag: pinned-post-deploy
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":pinned-post-deploy$"
+        documentSelector:
+          path: kind
+          value: Job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: pinned-post-deploy
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          pattern: ":pinned-post-deploy$"
+        documentSelector:
+          path: kind
+          value: CronJob
+
+  - it: falls back safely when migration image blocks are explicitly null
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+      logfire-backend-migrations:
+        image: null
+      logfire-backend-post-deploy-migrations:
+        image: null
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":local-backend$"
+        documentSelector:
+          path: kind
+          value: Job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: local-backend
+        documentSelector:
+          path: kind
+          value: Job
 
   - it: keeps the Job of a previous upgrade running instead of waiting for it as a hook
     documentSelector:
