@@ -20,7 +20,7 @@ Some managed services allow only the extensions on a list.
 For example, Azure Database for PostgreSQL requires both extensions in the `azure.extensions` server parameter.
 On such a service, allow both extensions before you install.
 
-[values.prod.yaml](../values.prod.yaml) shows the connection values: `postgres.dsn`, `postgres.ffDsn`, and the Dex storage under `logfire-dex.config.storage`.
+[values.prod.yaml](../values.prod.yaml) shows the connection values: `postgres.dsn`, `postgres.ffDsn`, and `postgres.dex` (which populates `logfire-dex.config.storage` automatically; setting `postgres.dex.password.valueFrom` or `postgres.existingSecret.dexPassword: true` keeps Dex's password out of chart-managed Secrets).
 
 PostgreSQL stores metadata only. Telemetry data is in object storage.
 Start with 2 vCPU and 16 GB of memory, and resize from the CPU and connection use that you see.

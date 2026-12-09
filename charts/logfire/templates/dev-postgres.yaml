@@ -69,7 +69,12 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" "dev-postgres") | nindent 4 }}
     app.kubernetes.io/component: logfire-postgres
+  {{- with (include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" "dev-postgres") | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: 1
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
@@ -83,8 +88,10 @@ spec:
     metadata:
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" "dev-postgres") | nindent 8 }}
         app.kubernetes.io/component: logfire-postgres
       annotations:
+        {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" "dev-postgres") | nindent 8 }}
         checksum/postgres-initdb: {{ $initdbScripts | toYaml | sha256sum }}
     spec:
       {{- with .Values.imagePullSecrets }}

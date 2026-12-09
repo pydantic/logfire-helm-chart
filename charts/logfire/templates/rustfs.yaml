@@ -63,7 +63,12 @@ metadata:
   name: {{ $serviceName }}
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
+  {{- with (include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" $serviceName) | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: 1
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
@@ -77,8 +82,10 @@ spec:
     metadata:
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
         app.kubernetes.io/component: {{ $serviceName }}
       annotations:
+        {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
         checksum/rustfs-credentials: {{ printf "%s:%s" $accessKey $secretKey | sha256sum }}
     spec:
       {{- with .Values.imagePullSecrets }}
@@ -99,7 +106,7 @@ spec:
       {{- $rustfsImage := $rustfs.image }}
       containers:
         - name: rustfs
-          image: {{ include "logfire.imageRef" (dict "image" $rustfsImage) }}
+          image: {{ include "logfire.imageRef" (dict "root" . "image" $rustfsImage) }}
           imagePullPolicy: {{ default .Values.image.pullPolicy $rustfsImage.pullPolicy | quote }}
           {{- $rustfsSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "rustfs" "serviceName" "dev.rustfs" "readOnlyRootFilesystem" true) | fromJson }}
           {{- include "logfire.securityContext" $rustfsSecurityContext | nindent 10 }}

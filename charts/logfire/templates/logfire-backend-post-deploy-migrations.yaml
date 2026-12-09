@@ -31,8 +31,10 @@ metadata:
     {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
   annotations:
-    "helm.sh/resource-policy": keep
-    "argocd.argoproj.io/sync-options": Prune=false
+    {{- $jobAnns := dict "helm.sh/resource-policy" "keep" "argocd.argoproj.io/sync-options" "Prune=false" -}}
+    {{- $jobAnns = mergeOverwrite $jobAnns (deepCopy (.Values.annotations | default dict)) -}}
+    {{- $jobAnns = mergeOverwrite $jobAnns (deepCopy (dig "annotations" dict (index .Values $serviceName | default dict))) -}}
+    {{- include "logfire.renderStringMap" $jobAnns | nindent 4 }}
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: {{ dig "activeDeadlineSeconds" 21600 $settings }}
@@ -54,6 +56,10 @@ metadata:
     {{- include "logfire.labels" $ | nindent 4 }}
     {{- include "logfire.workloadLabels" (dict "Values" $.Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
+  {{- with (include "logfire.workloadAnnotations" (dict "Values" $.Values "serviceName" $serviceName) | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   schedule: {{ . | quote }}
   concurrencyPolicy: Forbid
@@ -81,6 +87,10 @@ metadata:
     {{- include "logfire.selectorLabels" $ctx | nindent 4 }}
     {{- include "logfire.podLabels" (dict "Values" $ctx.Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
+  {{- with (include "logfire.podAnnotations" (dict "Values" $ctx.Values "serviceName" $serviceName) | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   serviceAccountName: {{ include "logfire.serviceAccountName" $ctx }}
   {{- with $ctx.Values.imagePullSecrets }}
@@ -95,7 +105,7 @@ spec:
   {{- include "logfire.securityContext" (include "logfire.podSecurityContext" $ctx | fromJson) | nindent 2 }}
   containers:
     - name: {{ $serviceName }}
-      image: '{{ $ctx.Values.image.repository | default "" }}{{ include "logfire.pythonImage" (dict "Values" $ctx.Values "key" "backendImage") }}:{{ include "logfire.serviceTag" (dict "Values" $ctx.Values "serviceName" $imageTagOwner "Chart" $ctx.Chart) }}'
+      image: {{ include "logfire.platformImage" (dict "root" $ctx "imageName" (include "logfire.pythonImage" (dict "Values" $ctx.Values "key" "backendImage")) "imageTagOwner" $imageTagOwner) | quote }}
       imagePullPolicy: "{{ $ctx.Values.image.pullPolicy }}"
       {{- include "logfire.securityContext" .containerSecurityContext | nindent 6 }}
       command:

@@ -50,7 +50,7 @@ kubectl -n logfire create secret docker-registry logfire-image-key \
   --docker-email=YOUR-EMAIL@example.com
 ```
 
-Reference it in your values file (`imagePullSecrets: [logfire-image-key]`). If mirroring images to a private registry, keep mirrored image tags aligned with the chart's `appVersion`.
+Reference it in your values file (`imagePullSecrets: [logfire-image-key]`). If mirroring images to a private registry, set `image.registry` (e.g. `123456789012.dkr.ecr.us-east-1.amazonaws.com` or `registry.internal/mirror`) to rewrite every chart image to your mirror in one line, and keep mirrored image tags aligned with the chart's `appVersion`.
 
 ### 3a. Local evaluation
 
@@ -115,7 +115,7 @@ See [Networking & Istio](https://github.com/pydantic/logfire-helm-chart/blob/mai
 
 ### PostgreSQL
 
-Requires PostgreSQL 16+ with three pre-created databases (`crud`, `ff`, `dex`) owned by their DSN user(s) and extensions `btree_gist` (`crud`, `ff`) and `intarray` (`ff`). Configure `postgres.dsn`, `postgres.ffDsn`, and `logfire-dex.config.storage` (or `postgres.existingSecret`).
+Requires PostgreSQL 16+ with three pre-created databases (`crud`, `ff`, `dex`) owned by their DSN user(s) and extensions `btree_gist` (`crud`, `ff`) and `intarray` (`ff`). Configure `postgres.dsn`, `postgres.ffDsn`, and `postgres.dex` (or `postgres.existingSecret`, with optional `dexPassword: true`).
 
 See [PostgreSQL](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#postgresql) and [Connection poolers](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#connection-poolers) for post-deploy migrations, PgBouncer transaction/session DSNs, and per-workload connection counts.
 

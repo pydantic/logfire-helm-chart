@@ -11,17 +11,23 @@ metadata:
   name: {{ printf "%s-incluster-tls-wait" .Release.Name }}
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" "incluster-tls-wait") | nindent 4 }}
   annotations:
-    helm.sh/hook: post-install,post-upgrade
-    helm.sh/hook-weight: "0"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    {{- $waitAnns := dict "helm.sh/hook" "post-install,post-upgrade" "helm.sh/hook-weight" "0" "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded" -}}
+    {{- $waitAnns = mergeOverwrite $waitAnns (deepCopy (.Values.annotations | default dict)) -}}
+    {{- include "logfire.renderStringMap" $waitAnns | nindent 4 }}
 spec:
   backoffLimit: 0
   template:
     metadata:
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" "incluster-tls-wait") | nindent 8 }}
         app.kubernetes.io/component: {{ printf "%s-incluster-tls-wait" .Release.Name }}
+      {{- with (include "logfire.podAnnotations" (dict "Values" .Values "serviceName" "incluster-tls-wait") | trim) }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -33,7 +39,7 @@ spec:
       {{- include "logfire.securityContext" (include "logfire.podSecurityContext" . | fromJson) | nindent 6 }}
       containers:
         - name: wait
-          image: {{ include "logfire.imageRef" (dict "image" $waitImage "defaultRepository" "curlimages/curl" "defaultTag" "8.12.1") }}
+          image: {{ include "logfire.imageRef" (dict "root" . "image" $waitImage "defaultRepository" "curlimages/curl" "defaultTag" "8.12.1") }}
           imagePullPolicy: {{ default .Values.image.pullPolicy (get $waitImage "pullPolicy") | quote }}
           {{- $waitSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "tls-wait" "readOnlyRootFilesystem" true) | fromJson }}
           {{- include "logfire.securityContext" $waitSecurityContext | nindent 10 }}

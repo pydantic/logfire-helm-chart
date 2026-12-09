@@ -3,6 +3,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -102,47 +103,60 @@ class ValuesSchemaTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('helm'), 'helm CLI required')
     def test_notes_render_break_glass_and_secrets_summaries(self):
-        base = [
-            'helm',
-            'install',
-            '--dry-run=client',
-            'lf',
-            str(CHART_DIR),
-            '--set',
-            'objectStore.uri=s3://example-bucket',
-            '--set',
-            'dev.postgres.enabled=true',
-            '--set',
-            'secrets.existingSecret.name=my-app-sec',
-        ]
-        res_on = subprocess.run(
-            [
-                *base,
-                '--set-json',
-                'logfire-dex.config.connectors=[{"type":"oidc","id":"okta","name":"Okta","config":{"clientID":"c","clientSecret":"inline-sec"}}]',
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        notes_on = res_on.stdout.split('\nNOTES:\n', 1)[1]
-        self.assertIn('admin.breakGlassToken: true', notes_on)
-        self.assertIn('kubectl get secret my-app-sec', notes_on)
-        self.assertIn('logfire-meta-frontend-token', notes_on)
-        self.assertIn('lf-logfire-dex-inline-secrets', notes_on)
+        # Render against a temporary chart copy without `dependencies` so this test works
+        # both before and after `helm dependency build` in CI.
+        with tempfile.TemporaryDirectory() as tmp:
+            chart_copy = pathlib.Path(tmp) / 'logfire'
+            shutil.copytree(CHART_DIR, chart_copy, ignore=shutil.ignore_patterns('charts'))
+            chart_yaml_path = chart_copy / 'Chart.yaml'
+            chart_meta = yaml.safe_load(chart_yaml_path.read_text())
+            chart_meta.pop('dependencies', None)
+            chart_yaml_path.write_text(yaml.safe_dump(chart_meta, sort_keys=False))
+            lock_path = chart_copy / 'Chart.lock'
+            if lock_path.exists():
+                lock_path.unlink()
 
-        res_off = subprocess.run(
-            [*base, '--set', 'admin.breakGlassToken=false'],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        notes_off = res_off.stdout.split('\nNOTES:\n', 1)[1]
-        self.assertIn('admin.breakGlassToken: false', notes_off)
-        self.assertNotIn('kubectl get secret my-app-sec', notes_off)
-        external_secrets_section = notes_off.split('External Secrets configured', 1)[1]
-        self.assertNotIn('logfire-meta-frontend-token', external_secrets_section)
-        self.assertNotIn('Chart-managed inline Secrets rendered', notes_off)
+            base = [
+                'helm',
+                'install',
+                '--dry-run=client',
+                'lf',
+                str(chart_copy),
+                '--set',
+                'objectStore.uri=s3://example-bucket',
+                '--set',
+                'dev.postgres.enabled=true',
+                '--set',
+                'secrets.existingSecret.name=my-app-sec',
+            ]
+            res_on = subprocess.run(
+                [
+                    *base,
+                    '--set-json',
+                    'logfire-dex.config.connectors=[{"type":"oidc","id":"okta","name":"Okta","config":{"clientID":"c","clientSecret":"inline-sec"}}]',
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            notes_on = res_on.stdout.split('\nNOTES:\n', 1)[1]
+            self.assertIn('admin.breakGlassToken: true', notes_on)
+            self.assertIn('kubectl get secret my-app-sec', notes_on)
+            self.assertIn('logfire-meta-frontend-token', notes_on)
+            self.assertIn('lf-logfire-dex-inline-secrets', notes_on)
+
+            res_off = subprocess.run(
+                [*base, '--set', 'admin.breakGlassToken=false'],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            notes_off = res_off.stdout.split('\nNOTES:\n', 1)[1]
+            self.assertIn('admin.breakGlassToken: false', notes_off)
+            self.assertNotIn('kubectl get secret my-app-sec', notes_off)
+            external_secrets_section = notes_off.split('External Secrets configured', 1)[1]
+            self.assertNotIn('logfire-meta-frontend-token', external_secrets_section)
+            self.assertNotIn('Chart-managed inline Secrets rendered', notes_off)
 
 
 if __name__ == '__main__':

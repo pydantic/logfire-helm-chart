@@ -353,9 +353,38 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
   {{- fail (printf "MailDev hostname %q is also a UI or ingest-only hostname. Use a hostname of its own." $maildevHost) -}}
 {{- end -}}
 
+{{- $pg := $values.postgres | default dict -}}
+{{- $pgDex := get $pg "dex" | default dict -}}
+{{- $pgDexHost := get $pgDex "host" | default "" | toString | trim -}}
+{{- $pgDexSslMode := get $pgDex "sslMode" | default "" | toString | trim -}}
+{{- $pgDexSslCaFile := get $pgDex "sslCaFile" | default "" | toString | trim -}}
+{{- $pgDexRawPw := hasKey $pgDex "password" | ternary (index $pgDex "password") nil -}}
+{{- $pgDexHasPw := and (not (kindIs "invalid" $pgDexRawPw)) (or (and (kindIs "map" $pgDexRawPw) (not (empty $pgDexRawPw))) (and (not (kindIs "map" $pgDexRawPw)) (ne (toString $pgDexRawPw) ""))) -}}
+{{- $pgDexNonDefaultOther := or
+    (and (hasKey $pgDex "port") (not (kindIs "invalid" (index $pgDex "port"))) (ne (int (index $pgDex "port")) 5432))
+    (and (hasKey $pgDex "database") (not (kindIs "invalid" (index $pgDex "database"))) (ne (toString (index $pgDex "database")) "dex") (ne (toString (index $pgDex "database")) ""))
+    (and (hasKey $pgDex "user") (not (kindIs "invalid" (index $pgDex "user"))) (ne (toString (index $pgDex "user")) "postgres") (ne (toString (index $pgDex "user")) "")) -}}
+{{- if and (not $pgDexHost) (or $pgDexHasPw $pgDexSslMode $pgDexSslCaFile $pgDexNonDefaultOther) -}}
+  {{- fail "postgres.dex.host is required when setting other postgres.dex.* options (password, sslMode, sslCaFile, port, user, database)." -}}
+{{- end -}}
+{{- if and $pgDexSslMode (not (has $pgDexSslMode (list "disable" "require" "verify-ca" "verify-full"))) -}}
+  {{- fail (printf "postgres.dex.sslMode must be one of disable, require, verify-ca, verify-full, got %q." $pgDexSslMode) -}}
+{{- end -}}
+{{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson -}}
+{{- $dexStorage := dig "config" "storage" dict (index $values "logfire-dex" | default dict) -}}
+{{- $dexStorageType := lower (toString (dig "type" "postgres" $dexStorage)) -}}
+{{- if get $pgSecret "dexPassword" -}}
+  {{- if not (get $pgSecret "enabled") -}}
+    {{- fail "postgres.existingSecret.dexPassword requires postgres.existingSecret.name (or secrets.shareExistingSecret: true with dev.postgres.enabled: false)." -}}
+  {{- end -}}
+  {{- if ne $dexStorageType "postgres" -}}
+    {{- fail (printf "postgres.existingSecret.dexPassword cannot be used with logfire-dex.config.storage.type=%q." $dexStorageType) -}}
+  {{- end -}}
+  {{- if and (not $pgDexHost) (include "logfire.dev.postgresEnabled" .) -}}
+    {{- fail "postgres.existingSecret.dexPassword requires external PostgreSQL (set dev.postgres.enabled=false or postgres.dex.host)." -}}
+  {{- end -}}
+{{- end -}}
 {{- if not (include "logfire.dev.postgresEnabled" .) -}}
-  {{- $pg := $values.postgres | default dict -}}
-  {{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson -}}
   {{- if get $pgSecret "enabled" -}}
     {{- if not (get $pgSecret "name") -}}
       {{- fail
@@ -369,10 +398,10 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
         "postgres.ffDsn is required when not using dev.postgres.enabled or postgres.existingSecret. Provide a PostgreSQL DSN for the ff database." -}}
   {{- end -}}
   {{- $dexStorage := dig "config" "storage" dict (index $values "logfire-dex" | default dict) -}}
-  {{- if and (eq (dig "type" "" $dexStorage) "postgres")
+  {{- if and (not $pgDexHost) (eq (dig "type" "" $dexStorage) "postgres")
       (not (dig "config" dict $dexStorage).host) -}}
     {{- fail
-        "logfire-dex.config.storage.config.host is required when using postgres storage type. Configure the Dex storage to point to your PostgreSQL instance." -}}
+        "postgres.dex.host (or logfire-dex.config.storage.config.host) is required when using postgres storage type. Configure the Dex storage to point to your PostgreSQL instance." -}}
   {{- end -}}
 {{- end -}}
 

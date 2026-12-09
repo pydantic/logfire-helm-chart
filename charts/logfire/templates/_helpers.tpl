@@ -234,10 +234,41 @@ Values files load numbers as float64, so print whole numbers without an exponent
 {{- end -}}
 {{- end -}}
 
-{{- define "logfire.hooksAnnotations" -}}
-{{- range $key, $value := dig "annotations" dict (.Values.migrations | default dict) }}
-{{ $key }}: {{ $value | quote }}
+{{- define "logfire.renderStringMap" -}}
+{{- range $key := keys . | sortAlpha }}
+{{- $val := get $ $key -}}
+{{- if not (kindIs "invalid" $val) }}
+{{ $key }}: {{ $val | toString | quote }}
 {{- end }}
+{{- end }}
+{{- end -}}
+
+{{- define "logfire.hooksAnnotations" -}}
+{{- $merged := mergeOverwrite (deepCopy (.Values.podAnnotations | default dict)) (deepCopy (dig "annotations" dict (.Values.migrations | default dict))) -}}
+{{- include "logfire.renderStringMap" $merged -}}
+{{- end -}}
+
+{{- define "logfire.migrationJobAnnotations" -}}
+{{- $ctx := .ctx -}}
+{{- $serviceName := .serviceName -}}
+{{- $merged := dict -}}
+{{- if not (include "logfire.dev.postgresEnabled" $ctx) -}}
+  {{- $_ := set $merged "helm.sh/hook" "pre-install,pre-upgrade" -}}
+  {{- $_ := set $merged "helm.sh/hook-weight" "0" -}}
+  {{- $_ := set $merged "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded" -}}
+{{- end -}}
+{{- $merged = mergeOverwrite $merged (deepCopy ($ctx.Values.annotations | default dict)) -}}
+{{- $merged = mergeOverwrite $merged (deepCopy (dig "annotations" dict ($ctx.Values.migrations | default dict))) -}}
+{{- $merged = mergeOverwrite $merged (deepCopy (dig "annotations" dict (index $ctx.Values $serviceName | default dict))) -}}
+{{- include "logfire.renderStringMap" $merged -}}
+{{- end -}}
+
+{{- define "logfire.migrationPodAnnotations" -}}
+{{- $ctx := .ctx -}}
+{{- $serviceName := .serviceName -}}
+{{- $merged := mergeOverwrite (deepCopy ($ctx.Values.podAnnotations | default dict)) (deepCopy (dig "annotations" dict ($ctx.Values.migrations | default dict))) -}}
+{{- $merged = mergeOverwrite $merged (deepCopy (dig "podAnnotations" dict (index $ctx.Values $serviceName | default dict))) -}}
+{{- include "logfire.renderStringMap" $merged -}}
 {{- end -}}
 
 {{- define "isPrometheusExporterEnabled" -}}
@@ -278,9 +309,43 @@ that name with the image of the workload. Otherwise the upgrade pulls a tag that
 {{- $name -}}
 {{- end }}
 
+{{- define "logfire.applyImageRegistry" -}}
+{{- $repo := .repository | default "" -}}
+{{- $registry := (.registry | default "") | toString | trim | trimAll "/" -}}
+{{- if and $registry $repo -}}
+  {{- if hasPrefix (printf "%s/" $registry) $repo -}}
+    {{- $repo -}}
+  {{- else -}}
+    {{- $parts := splitList "/" $repo -}}
+    {{- $first := first $parts -}}
+    {{- if and (gt (len $parts) 1) (or (contains "." $first) (contains ":" $first) (eq $first "localhost")) -}}
+      {{- printf "%s/%s" $registry (slice $parts 1 | join "/") -}}
+    {{- else -}}
+      {{- printf "%s/%s" $registry $repo -}}
+    {{- end -}}
+  {{- end -}}
+{{- else -}}
+  {{- $repo -}}
+{{- end -}}
+{{- end }}
+
+{{- define "logfire.platformImage" -}}
+{{- $ctx := .root -}}
+{{- $repoBase := hasKey . "repository" | ternary (.repository | default "") ($ctx.Values.image.repository | default "") -}}
+{{- $repo := printf "%s%s" $repoBase .imageName -}}
+{{- $repo = include "logfire.applyImageRegistry" (dict "repository" $repo "registry" (dig "registry" "" ($ctx.Values.image | default dict))) -}}
+{{- $tag := include "logfire.serviceTag" (dict "Values" $ctx.Values "serviceName" (.imageTagOwner | default .serviceName) "Chart" $ctx.Chart) -}}
+{{- printf "%s:%s" $repo $tag -}}
+{{- end }}
+
 {{- define "logfire.imageRef" -}}
 {{- $image := .image | default dict -}}
 {{- $repository := $image.repository | default .defaultRepository -}}
+{{- $registry := "" -}}
+{{- if .root -}}
+  {{- $registry = dig "registry" "" (.root.Values.image | default dict) -}}
+{{- end -}}
+{{- $repository = include "logfire.applyImageRegistry" (dict "repository" $repository "registry" $registry) -}}
 {{- $tag := hasKey $image "tag" | ternary $image.tag .defaultTag -}}
 {{- if $tag }}
   {{- printf "%s:%s" $repository $tag -}}
@@ -312,7 +377,7 @@ per-workload annotations have final precedence.
 {{- define "logfire.workloadAnnotations" -}}
 {{- $values := .Values -}}
 {{- $ctx := dict "Values" $values -}}
-{{- $merged := dict -}}
+{{- $merged := deepCopy ($values.annotations | default dict) -}}
 {{- range .secretSources | default list }}
   {{- $secret := dict -}}
   {{- if eq . "postgres" -}}
@@ -332,26 +397,29 @@ per-workload annotations have final precedence.
 {{- with (index $values .serviceName | default dict).annotations -}}
   {{- $merged = mergeOverwrite $merged . -}}
 {{- end -}}
-{{- with $merged -}}
-{{- toYaml . -}}
+{{- with (include "logfire.renderStringMap" $merged | trim) -}}
+{{- . -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "logfire.podAnnotations" -}}
-{{- with dig "podAnnotations" dict (index .Values .serviceName | default dict) -}}
-{{- toYaml . -}}
+{{- $merged := mergeOverwrite (deepCopy (.Values.podAnnotations | default dict)) (deepCopy (dig "podAnnotations" dict (index .Values .serviceName | default dict))) -}}
+{{- with (include "logfire.renderStringMap" $merged | trim) -}}
+{{- . -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "logfire.workloadLabels" -}}
-{{- with dig "labels" dict (index .Values .serviceName | default dict) -}}
-{{- toYaml . -}}
+{{- $merged := mergeOverwrite (deepCopy (.Values.labels | default dict)) (deepCopy (dig "labels" dict (index .Values .serviceName | default dict))) -}}
+{{- with (include "logfire.renderStringMap" $merged | trim) -}}
+{{- . -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "logfire.podLabels" -}}
-{{- with dig "podLabels" dict (index .Values .serviceName | default dict) -}}
-{{- toYaml . -}}
+{{- $merged := mergeOverwrite (deepCopy (.Values.podLabels | default dict)) (deepCopy (dig "podLabels" dict (index .Values .serviceName | default dict))) -}}
+{{- with (include "logfire.renderStringMap" $merged | trim) -}}
+{{- . -}}
 {{- end -}}
 {{- end -}}
 
@@ -448,7 +516,7 @@ partial. Every reader goes through here so that upgrade fails clearly.
 
 {{/* The database wait init container runs the same image, so a mirrored image reaches both. */}}
 {{- define "logfire.devPostgres.image" -}}
-{{- include "logfire.imageRef" (dict "image" (include "logfire.devPostgres.values" .
+{{- include "logfire.imageRef" (dict "root" . "image" (include "logfire.devPostgres.values" .
     | fromJson).image) -}}
 {{- end -}}
 
@@ -497,9 +565,7 @@ initContainers:
 {{- end }}
 
   - name: trusted-ca-bundle
-    image: '{{ $ctx.Values.image.repository | default "" }}{{ include "logfire.pythonImage"
-        (dict "Values" $ctx.Values "key" "backendImage") }}:{{ include "logfire.serviceTag"
-        (dict "Values" $ctx.Values "serviceName" "logfire-backend" "Chart" $ctx.Chart) }}'
+    image: {{ include "logfire.platformImage" (dict "root" $ctx "imageName" (include "logfire.pythonImage" (dict "Values" $ctx.Values "key" "backendImage")) "serviceName" "logfire-backend") | quote }}
     imagePullPolicy: "{{ $ctx.Values.image.pullPolicy }}"
     command:
       - python
@@ -545,9 +611,7 @@ initContainers:
     (dict "ctx" $ctx "serviceName" $serviceName) | fromJson }}
 
   - name: wait-for-absurd-schema
-    image: '{{ $ctx.Values.image.repository | default "" }}{{ include "logfire.pythonImage"
-        (dict "Values" $ctx.Values "key" "taskRunnerImage") }}:{{ include "logfire.serviceTag"
-        (dict "Values" $ctx.Values "serviceName" $serviceName "Chart" $ctx.Chart) }}'
+    image: {{ include "logfire.platformImage" (dict "root" $ctx "imageName" (include "logfire.pythonImage" (dict "Values" $ctx.Values "key" "taskRunnerImage")) "serviceName" $serviceName) | quote }}
     imagePullPolicy: "{{ $ctx.Values.image.pullPolicy }}"
     command:
       - python

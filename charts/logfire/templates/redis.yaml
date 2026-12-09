@@ -57,6 +57,10 @@ metadata:
     {{- include "logfire.labels" . | nindent 4 }}
     {{- include "logfire.workloadLabels" (dict "Values" $redisValuesMap "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
+  {{- with (include "logfire.workloadAnnotations" (dict "Values" $redisValuesMap "serviceName" $serviceName) | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: 1
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
@@ -97,7 +101,7 @@ spec:
       {{- $redisImagePullPolicy := default "IfNotPresent" (default .Values.image.pullPolicy $redisImage.pullPolicy) }}
       containers:
         - name: redis
-          image: {{ include "logfire.imageRef" (dict "image" $redisImage "defaultRepository" "redis" "defaultTag" "7.2") }}
+          image: {{ include "logfire.imageRef" (dict "root" . "image" $redisImage "defaultRepository" "redis" "defaultTag" "7.2") }}
           imagePullPolicy: {{ $redisImagePullPolicy | quote }}
           {{- $redisSecurityContext := include "logfire.mergeSecurityContext" (dict "ctx" $redisCtx "serviceName" $serviceName "defaults" (dict)) | fromJson }}
           {{- include "logfire.securityContext" $redisSecurityContext | nindent 10 }}

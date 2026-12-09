@@ -1,4 +1,9 @@
 {{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
+{{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson }}
+{{- $dexSecretSources := list "existing" }}
+{{- if and (get $pgSecret "enabled") (get $pgSecret "dexPassword") }}
+  {{- $dexSecretSources = append $dexSecretSources "postgres" }}
+{{- end }}
 {{- $serviceName := "logfire-dex" }}
 {{- $dex := include "logfire.dex.configAndSecrets" . | fromJson }}
 apiVersion: v1
@@ -40,9 +45,10 @@ metadata:
   name: {{ $serviceName }}
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
   annotations:
-    {{- include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" $serviceName "secretSources" (list "existing")) | nindent 4 }}
+    {{- include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" $serviceName "secretSources" $dexSecretSources) | nindent 4 }}
 spec:
   {{- include "logfire.replicas" (dict "Values" .Values "serviceName" $serviceName) | nindent 2 }}
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
@@ -81,7 +87,7 @@ spec:
         - name: {{ $serviceName }}
           {{- $dexSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "logfire-dex" "readOnlyRootFilesystem" true) | fromJson }}
           {{- include "logfire.securityContext" $dexSecurityContext | nindent 10 }}
-          image: '{{ .Values.image.repository | default "" }}{{ .Values.image.dexImage }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
+          image: {{ include "logfire.platformImage" (dict "root" . "imageName" .Values.image.dexImage "serviceName" $serviceName) | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
           args:
@@ -106,7 +112,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-dex-client-secret") }}
                   key: logfire-dex-client-secret
-            {{- if $dex.useDevPostgresPassword }}
+            {{- if $dex.dexDbPasswordValueFrom }}
+            - name: DEX_DB_PASSWORD
+              valueFrom:
+                {{- toYaml $dex.dexDbPasswordValueFrom | nindent 16 }}
+            {{- else if $dex.useDevPostgresPassword }}
             {{- $devPostgres := include "logfire.devPostgres.values" . | fromJson }}
             - name: DEX_DB_PASSWORD
               valueFrom:

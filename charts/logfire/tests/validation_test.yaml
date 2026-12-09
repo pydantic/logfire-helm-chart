@@ -701,7 +701,7 @@ tests:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'storage\.config\.host is required'
+          errorPattern: 'postgres\.dex\.host \(or logfire-dex\.config\.storage\.config\.host\) is required'
 
   # --- secrets ---
   - it: rejects removed admin.existingSecret

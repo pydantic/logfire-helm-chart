@@ -20,6 +20,22 @@ tolerations: []
 # -- topologySpreadConstraints applied to all workloads
 topologySpreadConstraints: []
 
+# -- Labels applied to all chart-managed workloads (Deployments, StatefulSets, Jobs).
+# Per-workload `labels` override duplicate keys.
+labels: {}
+
+# -- Annotations applied to all chart-managed workloads (Deployments, StatefulSets, Jobs).
+# External Secret reload annotations and per-workload `annotations` override duplicate keys.
+annotations: {}
+
+# -- Labels applied to all chart-managed Pods (including migration Jobs).
+# Per-workload `podLabels` override duplicate keys.
+podLabels: {}
+
+# -- Annotations applied to all chart-managed Pods (including migration Jobs).
+# `migrations.annotations` and per-workload `podAnnotations` override duplicate keys.
+podAnnotations: {}
+
 # -- Kubernetes cluster domain for service discovery.
 clusterDomain: cluster.local
 
@@ -442,8 +458,30 @@ postgres:
   # index rebuilds of `logfire-ff-maintenance-scheduler` then use it, because they need session state:
   # advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README.
   ffSessionDsn: ""
+  # -- External PostgreSQL settings for Dex (`dex` database). When `host` is set, the chart populates
+  # `logfire-dex.config.storage` automatically so all three PostgreSQL databases can be configured
+  # under `postgres`. Leave `host` empty to keep using `logfire-dex.config.storage` directly (or
+  # `dev.postgres.enabled: true` for local development).
+  dex:
+    # -- PostgreSQL hostname for Dex (must point at PostgreSQL directly or a session-mode pool).
+    host: ""
+    # -- PostgreSQL port for Dex.
+    port: 5432
+    # -- PostgreSQL database name for Dex.
+    database: dex
+    # -- PostgreSQL username for Dex.
+    user: postgres
+    # -- PostgreSQL password for Dex. Accepts a plain string (automatically extracted into
+    # `<release>-dex-inline-secrets`), a `valueFrom` map (e.g. `secretKeyRef`, for zero-Secret GitOps
+    # rendering), or `nil` for IAM / passwordless auth (or when `postgres.existingSecret.dexPassword` is true).
+    # @default -- `nil`
+    password:
+    # -- TLS mode for Dex's PostgreSQL connection: `disable`, `require`, `verify-ca`, or `verify-full`.
+    sslMode: ""
+    # -- Optional path to a CA certificate mounted in the `logfire-dex` container for `verify-ca`/`verify-full`.
+    sslCaFile: ""
   # -- User-provided Secret containing the `postgresDsn` and `postgresFFDsn` keys (and optionally
-  # `postgresSessionDsn` / `postgresFFSessionDsn`). Setting `name` enables it automatically
+  # `postgresSessionDsn` / `postgresFFSessionDsn` / `dexPassword`). Setting `name` enables it automatically
   # (recommended for GitOps / Argo CD users).
   existingSecret:
     # -- Name of the Kubernetes Secret resource. Leave empty to let the chart manage it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true` and `dev.postgres.enabled: false`).
@@ -456,6 +494,9 @@ postgres:
     sessionDsn: false
     # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgres.ffSessionDsn`.
     ffSessionDsn: false
+    # -- Set to true when the Secret also has a `dexPassword` key for Dex's PostgreSQL password
+    # (wires `DEX_DB_PASSWORD` automatically with zero chart-managed Secrets).
+    dexPassword: false
 
 
 # ==============================================================================
@@ -2003,6 +2044,12 @@ securityContext: {}
 # ==============================================================================
 
 image:
+  # -- Optional container registry prefix applied to ALL chart images (Logfire, AI Gateway,
+  # HAProxy, OTEL Collector, Redis, wait hooks, and dev images) when mirroring to a private
+  # registry (e.g. `123456789012.dkr.ecr.us-east-1.amazonaws.com` or `registry.internal/mirror`).
+  # Replaces any upstream registry host on every image repository and prefixes bare Docker Hub
+  # images directly. Leave empty to use each image's default upstream registry.
+  registry: ""
   # -- Image pull policy
   pullPolicy: IfNotPresent
   # @ignored

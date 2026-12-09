@@ -66,7 +66,7 @@ External Secrets configured (ensure these Secrets & keys exist in namespace {{ .
   - {{ get $appSecret "name" }} (application tokens): logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token{{- if $breakGlass }}, logfire-meta-frontend-token{{- end }}, logfire-jwt-secret, logfire-unsubscribe-secret, logfire-mcp-oauth-client-secret{{- if include "logfire.fleet.enabled" . | eq "true" }}, logfire-fleet-transport-token{{- end }}{{- if and .Values.webPush.enabled (not (kindIs "map" .Values.webPush.privateKey)) }}, logfire-web-push-vapid-key{{- end }}{{- if and (include "logfire.slackApp.enabled" .) (not (kindIs "map" .Values.integrations.slack.clientSecret)) }}, logfire-slack-client-secret{{- end }}{{- if and (include "logfire.slackApp.enabled" .) (not (kindIs "map" .Values.integrations.slack.signingSecret)) }}, logfire-slack-signing-secret{{- end }}
 {{- end }}
 {{- if get $pgSecret "enabled" }}
-  - {{ get $pgSecret "name" }} (postgres): postgresDsn, postgresFFDsn{{- if get $pgSecret "sessionDsn" }}, postgresSessionDsn{{- end }}{{- if get $pgSecret "ffSessionDsn" }}, postgresFFSessionDsn{{- end }}
+  - {{ get $pgSecret "name" }} (postgres): postgresDsn, postgresFFDsn{{- if get $pgSecret "sessionDsn" }}, postgresSessionDsn{{- end }}{{- if get $pgSecret "ffSessionDsn" }}, postgresFFSessionDsn{{- end }}{{- if get $pgSecret "dexPassword" }}, dexPassword{{- end }}
 {{- end }}
 {{- if get $redisSecret "enabled" }}
   - {{ get $redisSecret "name" }} (redis): sharedDsn, tailDsn, tokenDsn, usageDsn

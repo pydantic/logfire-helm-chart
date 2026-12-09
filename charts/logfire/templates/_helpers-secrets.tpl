@@ -76,6 +76,7 @@ Rules:
 {{- if eq $source "postgres" -}}
   {{- $_ := set $res "sessionDsn" (get $raw "sessionDsn" | default false) -}}
   {{- $_ := set $res "ffSessionDsn" (get $raw "ffSessionDsn" | default false) -}}
+  {{- $_ := set $res "dexPassword" (get $raw "dexPassword" | default false) -}}
 {{- end -}}
 {{- $res | toJson -}}
 {{- end -}}
@@ -549,10 +550,93 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
   {{- end -}}
 {{- end -}}
 
-{{- /* 1. Storage password: collect all case-insensitive `password` keys so non-empty
-          `Password` is never shadowed by values.yaml's empty `password: ""`. */ -}}
+{{- /* 1. Storage configuration: apply `postgres.dex` if configured, then handle password extraction. */ -}}
+{{- $pgDex := dig "dex" dict (.Values.postgres | default dict) -}}
+{{- $pgDexHost := get $pgDex "host" | default "" | toString | trim -}}
+{{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson -}}
+{{- $pgDexPwFromSecret := and (get $pgSecret "enabled") (get $pgSecret "dexPassword") -}}
+{{- $dexDbPasswordValueFrom := dict -}}
+{{- $pgDexPasswordHandled := false -}}
+{{- if $pgDexHost -}}
+  {{- $curStorage := get $dexConfig "storage" | default dict -}}
+  {{- $curType := lower (toString (get $curStorage "type" | default "postgres")) -}}
+  {{- if and $curType (ne $curType "postgres") -}}
+    {{- fail (printf "postgres.dex.host cannot be combined with logfire-dex.config.storage.type=%q." $curType) -}}
+  {{- end -}}
+  {{- $curCfg := get $curStorage "config" | default dict -}}
+  {{- $curHost := get $curCfg "host" | default "" | toString | trim -}}
+  {{- if and $curHost (ne $curHost "logfire-postgres") (ne $curHost $pgDexHost) -}}
+    {{- fail (printf "Conflicting Dex Postgres host: postgres.dex.host (%q) conflicts with logfire-dex.config.storage.config.host (%q). Configure only postgres.dex." $pgDexHost $curHost) -}}
+  {{- end -}}
+  {{- $mergedCfg := deepCopy $curCfg -}}
+  {{- range $k := keys $mergedCfg | sortAlpha -}}
+    {{- if eq (lower $k) "password" -}}
+      {{- $legacyPw := get $mergedCfg $k | default "" | toString -}}
+      {{- if $legacyPw -}}
+        {{- fail "Conflicting Dex Postgres password: logfire-dex.config.storage.config sets `password` while postgres.dex.host is set. Configure Dex Postgres password via postgres.dex.password or postgres.existingSecret.dexPassword." -}}
+      {{- end -}}
+      {{- $_ := unset $mergedCfg $k -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $_ := set $mergedCfg "host" $pgDexHost -}}
+  {{- if hasKey $pgDex "port" -}}
+    {{- $p := index $pgDex "port" -}}
+    {{- if not (kindIs "invalid" $p) -}}
+      {{- $_ := set $mergedCfg "port" (int $p) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- with (get $pgDex "database" | default "" | toString | trim) -}}
+    {{- $_ := set $mergedCfg "database" . -}}
+  {{- end -}}
+  {{- with (get $pgDex "user" | default "" | toString | trim) -}}
+    {{- $_ := set $mergedCfg "user" . -}}
+  {{- end -}}
+  {{- $sslCfg := deepCopy (get $mergedCfg "ssl" | default dict) -}}
+  {{- with (get $pgDex "sslMode" | default "" | toString | trim) -}}
+    {{- $_ := set $sslCfg "mode" . -}}
+  {{- end -}}
+  {{- with (get $pgDex "sslCaFile" | default "" | toString | trim) -}}
+    {{- $_ := set $sslCfg "caFile" . -}}
+  {{- end -}}
+  {{- if not (empty $sslCfg) -}}
+    {{- $_ := set $mergedCfg "ssl" $sslCfg -}}
+  {{- end -}}
+  {{- $rawPgDexPw := hasKey $pgDex "password" | ternary (index $pgDex "password") nil -}}
+  {{- $pgDexPwVfJson := include "logfire.credentialValueFrom" (dict "value" $rawPgDexPw "path" "postgres.dex.password") | trim -}}
+  {{- $pgDexPwStr := ternary "" (ternary "" (toString $rawPgDexPw) (kindIs "invalid" $rawPgDexPw)) (kindIs "map" $rawPgDexPw) -}}
+  {{- if and $pgDexPwFromSecret (or $pgDexPwVfJson $pgDexPwStr) -}}
+    {{- fail "Set either postgres.dex.password or postgres.existingSecret.dexPassword, not both." -}}
+  {{- end -}}
+  {{- $pgDexPasswordHandled = true -}}
+  {{- if $pgDexPwVfJson -}}
+    {{- if has "DEX_DB_PASSWORD" $userEnvNames -}}
+      {{- fail "logfire-dex.env sets DEX_DB_PASSWORD, which conflicts with postgres.dex.password.valueFrom. Remove one of them." -}}
+    {{- end -}}
+    {{- $dexDbPasswordValueFrom = $pgDexPwVfJson | fromJson -}}
+    {{- $_ := set $mergedCfg "password" "$DEX_DB_PASSWORD" -}}
+    {{- $_ := set $state "hasExpandEnvSensitive" true -}}
+  {{- else if $pgDexPwFromSecret -}}
+    {{- if has "DEX_DB_PASSWORD" $userEnvNames -}}
+      {{- fail "logfire-dex.env sets DEX_DB_PASSWORD, which conflicts with postgres.existingSecret.dexPassword. Remove one of them." -}}
+    {{- end -}}
+    {{- $dexDbPasswordValueFrom = dict "secretKeyRef" (dict "name" (get $pgSecret "name") "key" "dexPassword") -}}
+    {{- $_ := set $mergedCfg "password" "$DEX_DB_PASSWORD" -}}
+    {{- $_ := set $state "hasExpandEnvSensitive" true -}}
+  {{- else if $pgDexPwStr -}}
+    {{- $envVar := "DEX_INLINE_STORAGE_PASSWORD" -}}
+    {{- if has $envVar $userEnvNames -}}
+      {{- fail (printf "logfire-dex.env sets %s, which the chart reserves for extracted Dex storage credentials. Rename or remove it from logfire-dex.env." $envVar) -}}
+    {{- end -}}
+    {{- $_ := set $inlineSecrets $envVar $pgDexPwStr -}}
+    {{- $_ := set $mergedCfg "password" (printf "$%s" $envVar) -}}
+    {{- $_ := set $state "hasExpandEnvSensitive" true -}}
+  {{- else -}}
+    {{- $_ := set $mergedCfg "password" "" -}}
+  {{- end -}}
+  {{- $_ := set $dexConfig "storage" (dict "type" "postgres" "config" $mergedCfg) -}}
+{{- end -}}
 {{- $storage := get $dexConfig "storage" -}}
-{{- if kindIs "map" $storage -}}
+{{- if and (not $pgDexPasswordHandled) (kindIs "map" $storage) -}}
   {{- $storageType := lower (toString (get $storage "type" | default "")) -}}
   {{- $storageCfg := get $storage "config" -}}
   {{- if kindIs "map" $storageCfg -}}
@@ -576,7 +660,17 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
         {{- $_ := unset $storageCfg $k -}}
       {{- end -}}
     {{- end -}}
-    {{- if and (include "logfire.dev.postgresEnabled" .) (eq $storageType "postgres") (or (eq $pwVal "") (eq $pwVal "postgres")) -}}
+    {{- if and $pgDexPwFromSecret (eq $storageType "postgres") (not (include "logfire.dev.postgresEnabled" .)) -}}
+      {{- if and $pwVal (ne $pwVal "$DEX_DB_PASSWORD") -}}
+        {{- fail "Set either logfire-dex.config.storage.config.password or postgres.existingSecret.dexPassword, not both." -}}
+      {{- end -}}
+      {{- if has "DEX_DB_PASSWORD" $userEnvNames -}}
+        {{- fail "logfire-dex.env sets DEX_DB_PASSWORD, which conflicts with postgres.existingSecret.dexPassword. Remove one of them." -}}
+      {{- end -}}
+      {{- $dexDbPasswordValueFrom = dict "secretKeyRef" (dict "name" (get $pgSecret "name") "key" "dexPassword") -}}
+      {{- $_ := set $storageCfg "password" "$DEX_DB_PASSWORD" -}}
+      {{- $_ := set $state "hasExpandEnvSensitive" true -}}
+    {{- else if and (include "logfire.dev.postgresEnabled" .) (eq $storageType "postgres") (or (eq $pwVal "") (eq $pwVal "postgres")) -}}
       {{- $_ := set $storageCfg "password" "$DEX_DB_PASSWORD" -}}
       {{- $_ := set $state "hasExpandEnvSensitive" true -}}
       {{- if not (has "DEX_DB_PASSWORD" $userEnvNames) -}}
@@ -825,6 +919,7 @@ database stays on while password sign-in is on, for installs that have no other 
     "config" $dexConfig
     "inlineSecrets" $inlineSecrets
     "useDevPostgresPassword" (get $state "useDevPostgresPassword")
+    "dexDbPasswordValueFrom" $dexDbPasswordValueFrom
     "expandEnvDisabled" (get $state "expandEnvDisabled")
     "hasExpandEnvSensitive" (get $state "hasExpandEnvSensitive")
     | toJson -}}

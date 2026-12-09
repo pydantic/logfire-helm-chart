@@ -140,20 +140,14 @@ CI installs the chart into Istio sidecar mode with STRICT mTLS and runs the inte
 Istio must inject native sidecars.
 Istio 1.27 and later do this by default on Kubernetes 1.29 and later.
 With classic sidecars, migration Jobs never complete, and init containers that reach PostgreSQL start before the sidecar.
-If your mesh still uses classic sidecars, request native sidecars on Logfire pods:
+If your mesh still uses classic sidecars, request native sidecars globally across all Logfire pods (including migration Jobs):
 
 ```yaml
-migrations:
-  annotations:
-    sidecar.istio.io/nativeSidecar: "true"
-logfire-backend:
-  podAnnotations:
-    sidecar.istio.io/nativeSidecar: "true"
-# Repeat podAnnotations for every other Logfire workload.
+podAnnotations:
+  sidecar.istio.io/nativeSidecar: "true"
 ```
 
-`migrations.annotations` reaches the migration Job pods.
-Each workload's `podAnnotations` reaches its own pods.
+Top-level `podAnnotations` applies to every workload and migration Job pod; `migrations.annotations` and per-workload `podAnnotations` override duplicate keys.
 
 In a namespace that enforces the `baseline` or `restricted` Pod Security level, install Istio with its CNI plugin.
 The default `istio-init` container needs the `NET_ADMIN` capability, which those levels reject.

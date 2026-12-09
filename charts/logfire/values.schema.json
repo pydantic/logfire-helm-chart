@@ -244,6 +244,18 @@
         "type": "object"
       }
     },
+    "labels": {
+      "$ref": "#/definitions/stringMap"
+    },
+    "annotations": {
+      "$ref": "#/definitions/stringMap"
+    },
+    "podLabels": {
+      "$ref": "#/definitions/stringMap"
+    },
+    "podAnnotations": {
+      "$ref": "#/definitions/stringMap"
+    },
     "clusterDomain": {
       "type": [
         "string",
@@ -867,6 +879,64 @@
             "null"
           ]
         },
+        "dex": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "database": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "user": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "password": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "sslMode": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "",
+                "disable",
+                "require",
+                "verify-ca",
+                "verify-full",
+                null
+              ]
+            },
+            "sslCaFile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
         "existingSecret": {
           "type": "object",
           "additionalProperties": false,
@@ -893,6 +963,12 @@
               ]
             },
             "ffSessionDsn": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "dexPassword": {
               "type": [
                 "boolean",
                 "null"
@@ -1607,6 +1683,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "registry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pullPolicy": {
           "type": [
             "string",
