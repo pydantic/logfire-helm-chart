@@ -17,6 +17,7 @@ metadata:
     {{- include "logfire.migrationJobAnnotations" (dict "ctx" . "serviceName" $serviceName) | nindent 4 }}
 spec:
   backoffLimit: 5
+  activeDeadlineSeconds: {{ dig "activeDeadlineSeconds" 3600 (.Values.migrations | default dict) }}
   template:
     metadata:
       annotations:

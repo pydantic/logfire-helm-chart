@@ -63,8 +63,14 @@ The chart does not hash a Secret that a `valueFrom` reads, so a workload restart
 Put its annotation on every workload that reads the Secret.
 The Slack and web push credentials are read by `logfire-backend`, `logfire-worker`, and `logfire-task-runner`, so set `annotations` on all three.
 
-Add the reload controller's workload annotations to the Secret values.
-The chart copies them only to workloads that consume that Secret, and omits its own Helm checksum annotations there:
+Add the reload controller's workload annotations globally (simplest for Stakater Reloader, covering every Deployment and StatefulSet including `logfire-dex`, `logfire-otel-collector`, `logfire-ai-gateway`, and any `valueFrom` Secret):
+
+```yaml
+annotations:
+  reloader.stakater.com/auto: "true"
+```
+
+Or add them per Secret so the chart copies them only to workloads that consume that Secret and omits its own Helm `lookup` checksum annotations there. When multiple `existingSecret.annotations` or per-workload `annotations` set `secret.reloader.stakater.com/reload` or `configmap.reloader.stakater.com/reload`, the chart merges the comma-separated lists instead of overwriting earlier names:
 
 ```yaml
 postgres:

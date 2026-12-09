@@ -18,6 +18,7 @@ metadata:
     {{- include "logfire.renderStringMap" $waitAnns | nindent 4 }}
 spec:
   backoffLimit: 0
+  activeDeadlineSeconds: 1800
   template:
     metadata:
       labels:

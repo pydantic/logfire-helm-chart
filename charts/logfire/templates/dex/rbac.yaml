@@ -1,4 +1,7 @@
 {{- $serviceName := "logfire-dex" }}
+{{- $dexConfig := dig "config" dict (index .Values "logfire-dex" | default dict) }}
+{{- $dexStorage := get $dexConfig "storage" | default dict }}
+{{- $dexStorageType := lower (toString (get $dexStorage "type" | default "postgres")) }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -6,6 +9,7 @@ metadata:
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
+{{- if eq $dexStorageType "kubernetes" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -34,3 +38,4 @@ subjects:
 - kind: ServiceAccount
   namespace: {{ .Release.Namespace }}
   name: {{ $serviceName }}
+{{- end }}

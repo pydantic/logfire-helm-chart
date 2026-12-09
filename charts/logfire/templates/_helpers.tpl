@@ -371,8 +371,52 @@ that name with the image of the workload. Otherwise the upgrade pulls a tag that
 {{- end }}
 
 {{/*
-Secret annotations are copied for external secret reload controllers. Later sources win, and
-per-workload annotations have final precedence.
+Merge an annotation map into `.dest`. Comma-separated Stakater Reloader list annotations are
+union-joined in order (deduplicated) across layers instead of overwriting earlier secret/configmap
+names; setting a key to `null` clears it.
+*/}}
+{{- define "logfire.mergeWorkloadAnnotationsLayer" -}}
+{{- $dest := .dest -}}
+{{- $src := .src -}}
+{{- $reloaderListKeys := list "secret.reloader.stakater.com/reload" "configmap.reloader.stakater.com/reload" -}}
+{{- range $k := keys $src | sortAlpha -}}
+  {{- $v := index $src $k -}}
+  {{- if has $k $reloaderListKeys -}}
+    {{- if kindIs "invalid" $v -}}
+      {{- $_ := set $dest $k nil -}}
+    {{- else -}}
+      {{- $items := list -}}
+      {{- $prev := index $dest $k -}}
+      {{- if not (kindIs "invalid" $prev) -}}
+        {{- range splitList "," (toString $prev) -}}
+          {{- $trimmed := trim . -}}
+          {{- if and $trimmed (not (has $trimmed $items)) -}}
+            {{- $items = append $items $trimmed -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+      {{- range splitList "," (toString $v) -}}
+        {{- $trimmed := trim . -}}
+        {{- if and $trimmed (not (has $trimmed $items)) -}}
+          {{- $items = append $items $trimmed -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if $items -}}
+        {{- $_ := set $dest $k (join "," $items) -}}
+      {{- else -}}
+        {{- $_ := set $dest $k $v -}}
+      {{- end -}}
+    {{- end -}}
+  {{- else -}}
+    {{- $_ := set $dest $k $v -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Secret annotations are copied for external secret reload controllers. Later sources win, except
+comma-separated Reloader list annotations which are joined across layers; per-workload annotations
+have final precedence (and can set a key to `null` to clear it).
 */}}
 {{- define "logfire.workloadAnnotations" -}}
 {{- $values := .Values -}}
@@ -391,11 +435,11 @@ per-workload annotations have final precedence.
   {{- end -}}
   {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGatewayEnabled" $ctx)) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}
-    {{- $merged = mergeOverwrite $merged (get $secret "annotations") -}}
+    {{- $_ := include "logfire.mergeWorkloadAnnotationsLayer" (dict "dest" $merged "src" (get $secret "annotations")) -}}
   {{- end -}}
 {{- end -}}
 {{- with (index $values .serviceName | default dict).annotations -}}
-  {{- $merged = mergeOverwrite $merged . -}}
+  {{- $_ := include "logfire.mergeWorkloadAnnotationsLayer" (dict "dest" $merged "src" .) -}}
 {{- end -}}
 {{- with (include "logfire.renderStringMap" $merged | trim) -}}
 {{- . -}}

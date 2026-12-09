@@ -869,3 +869,132 @@ tests:
           content:
             name: FF_PG_POOL_MAX_CONNECTIONS
             value: "16"
+
+  - it: omits Dex CRD Role and RoleBinding when Dex uses default postgres storage
+    templates:
+      - templates/dex/rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - documentIndex: 0
+        isKind:
+          of: ServiceAccount
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: logfire-dex
+
+  - it: renders Dex CRD Role and RoleBinding when Dex uses kubernetes storage
+    set:
+      logfire-dex:
+        config:
+          storage:
+            type: Kubernetes
+    templates:
+      - templates/dex/rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+      - documentIndex: 0
+        isKind:
+          of: ServiceAccount
+      - documentIndex: 1
+        isKind:
+          of: Role
+      - documentIndex: 1
+        contains:
+          path: rules
+          content:
+            apiGroups: ["dex.coreos.com"]
+            resources: ["*"]
+            verbs: ["*"]
+      - documentIndex: 2
+        isKind:
+          of: RoleBinding
+
+  - it: drops deprecated extensions/replicasets from logfire-otel-collector Role
+    templates:
+      - templates/logfire-otel-collector.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    asserts:
+      - equal:
+          path: metadata.name
+          value: logfire-otel-collector
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "watch", "list"]
+            - apiGroups: ["apps"]
+              resources: ["replicasets", "deployments", "statefulsets", "daemonsets"]
+              verbs: ["get", "list", "watch"]
+
+  - it: sets activeDeadlineSeconds on the in-cluster TLS wait hook Job
+    set:
+      inClusterTls:
+        enabled: true
+        certs:
+          mode: certManager
+      dev:
+        certManager:
+          enabled: true
+    templates:
+      - templates/logfire-incluster-tls-wait-hook.yaml
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 1800
+
+  - it: comma-joins Reloader list annotations across global, secret sources, and per-workload layers and clears on null
+    set:
+      annotations:
+        configmap.reloader.stakater.com/reload: "global-cm"
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-secret
+          annotations:
+            secret.reloader.stakater.com/reload: "pg-secret, shared-secret"
+      secrets:
+        existingSecret:
+          name: app-secret
+          annotations:
+            secret.reloader.stakater.com/reload: "shared-secret, app-secret"
+      logfire-backend:
+        annotations:
+          secret.reloader.stakater.com/reload: "extra-secret"
+          configmap.reloader.stakater.com/reload: "backend-cm, global-cm"
+      logfire-worker:
+        annotations:
+          secret.reloader.stakater.com/reload: null
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/logfire-worker.yaml
+    asserts:
+      - template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        equal:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+          value: "pg-secret,shared-secret,app-secret,extra-secret"
+      - template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        equal:
+          path: metadata.annotations["configmap.reloader.stakater.com/reload"]
+          value: "global-cm,backend-cm"
+      - template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        isNull:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]

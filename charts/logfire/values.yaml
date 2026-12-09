@@ -82,7 +82,7 @@ frontend:
 
 # -- CRUD database migration Job settings.
 migrations:
-  # -- Maximum time the backend migration Job may run, in seconds. The deadline covers all retries. Raise it for large databases where a concurrent index build takes several minutes.
+  # -- Maximum time each pre-deploy migration Job (`logfire-backend-migrations` and `logfire-ff-migrations`) may run, in seconds. The deadline covers all retries. Raise it for large databases where a migration takes several minutes.
   activeDeadlineSeconds: 3600
   # -- Custom annotations applied to migration Job hooks and pre-install/pre-upgrade hook Secrets (for example Argo CD sync hooks or native Istio sidecars).
   annotations: {}
