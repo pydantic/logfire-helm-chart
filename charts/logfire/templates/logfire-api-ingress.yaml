@@ -1,5 +1,5 @@
 {{- if .Values.ingress.enabled -}}
-{{- $hosts := (include "logfire.ingress_hostnames" . | fromJson).hosts -}}
+{{- $hosts := (include "logfire.effective_hostnames" . | fromJson).hosts -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $ingressTls := include "logfire.ingress_tls" . | eq "true" -}}
 {{- $backendPort := 8080 -}}

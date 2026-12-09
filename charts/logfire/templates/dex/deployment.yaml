@@ -1,3 +1,4 @@
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-dex" }}
 {{- $dex := include "logfire.dex.configAndSecrets" . | fromJson }}
 apiVersion: v1
@@ -54,7 +55,7 @@ spec:
       annotations:
         checksum/config: {{ include "logfire.configChecksum" (include (print $.Template.BasePath "/dex/configmap.yaml") .) }}
         {{- include "logfire.inClusterTls.server.checksumAnnotation" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-dex-client-secret")) | nindent 8 }}
         {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
@@ -103,7 +104,7 @@ spec:
             - name: LOGFIRE_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-dex-client-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-dex-client-secret") }}
                   key: logfire-dex-client-secret
             {{- if $dex.useDevPostgresPassword }}
             {{- $devPostgres := include "logfire.devPostgres.values" . | fromJson }}

@@ -3,7 +3,8 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
+  admin:
+    email: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -92,7 +93,7 @@ tests:
       smtp:
         host: smtp.example.com
         fromAddress: logfire@example.com
-        validate_certs: false
+        validateCerts: false
     templates:
       - templates/logfire-task-runner.yaml
       - templates/logfire-worker.yaml
@@ -177,7 +178,7 @@ tests:
       dev:
         deployMaildev: true
       smtp:
-        validate_certs: false
+        validateCerts: false
         caBundle:
           existingConfigMap:
             name: smtp-ca

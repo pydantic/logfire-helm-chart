@@ -29,11 +29,14 @@ Trace sampling for high-volume workloads. Spans of a sampled parent stay sampled
 services that these workloads call follow the same decision.
 */}}
 {{- define "logfire.otelSamplerEnv" -}}
-{{- $ratio := include "logfire.telemetry.traceSampleRatio" . -}}
+{{- $ratio := index (.Values.telemetry | default dict) "traceSampleRatio" -}}
+{{- if kindIs "invalid" $ratio -}}
+  {{- $ratio = 0.05 -}}
+{{- end -}}
 - name: OTEL_TRACES_SAMPLER
   value: parentbased_traceidratio
 - name: OTEL_TRACES_SAMPLER_ARG
-  value: {{ $ratio | quote }}
+  value: {{ printf "%v" $ratio | quote }}
 {{- end -}}
 
 {{/*
@@ -137,9 +140,10 @@ before the chart managed them, and a duplicate env name can fail an upgrade.
     {{- $entries = append $entries (dict "name" "INTEGRATION_GCP_DELEGATE_PRINCIPAL" "value" (include "logfire.envString" .)) -}}
   {{- end -}}
 {{- end -}}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "app") | fromJson -}}
 {{- range $name, $key := $secrets -}}
   {{- $secretName := include "logfire.externalSecretName"
-      (dict "external" $ctx.Values.existingSecret "secretName" $key) | trim -}}
+      (dict "external" $appSecret "secretName" $key) | trim -}}
   {{- $entries = append $entries (dict "name" $name "valueFrom"
       (dict "secretKeyRef" (dict "name" $secretName "key" $key))) -}}
 {{- end -}}
@@ -209,7 +213,8 @@ Rolls the workloads that hold the Slack App credentials when they change.
 */}}
 {{- define "logfire.slackAppChecksumAnnotation" -}}
 {{- if include "logfire.slackApp.enabled" . -}}
-{{- if .Values.existingSecret.enabled -}}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson -}}
+{{- if get $appSecret "enabled" -}}
 {{- $slack := .Values.integrations.slack -}}
 {{- $keys := list -}}
 {{- range $field, $key := dict "clientSecret" "logfire-slack-client-secret" "signingSecret"

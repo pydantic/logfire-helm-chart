@@ -31,10 +31,9 @@ admin:
   #  - logfire-admin-password
   #  - logfire-admin-totp-secret
   #  - logfire-admin-totp-recovery-codes (string containing a JSON list)
+  # Setting `name` enables it automatically (recommended for Argo CD / ExternalSecrets users).
   existingSecret:
-    # -- Use an existing Secret (recommended for Argo CD users).
-    enabled: false
-    # -- Name of the Kubernetes Secret resource.
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart generate it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true`).
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
@@ -49,24 +48,17 @@ admin:
   #    secretName: logfire-automation
   #    secretKey: token
 
-# -- @deprecated Use `admin.email` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `admin.email`)
-adminEmail:
-
-# -- @deprecated Use `auth.allowOrganizationCreation` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `auth.allowOrganizationCreation`)
-allowOrganizationCreation: null
-
-# -- Client-safe API key used by the frontend to evaluate external managed variables through OFREP.
-# The key is written to the public runtime configuration, so it must only have the
-# `project:read_external_variables` scope.
-variablesApiKey: ""
-
-# -- Public write token (`pylf_v1_<region>_pub<random>`) for the chart's own browser telemetry.
-# The chart serves this token in the frontend runtime configuration, so it must carry the
-# public `pub` body marker and only the `project:write_otlp` scope. Leave empty to derive a
-# stable token from the release. Set it to pin or rotate the value. Do not use a private token.
-frontendApplicationToken: ""
+# -- Frontend runtime configuration served to browsers.
+frontend:
+  # -- Client-safe API key used by the frontend to evaluate external managed variables through OFREP.
+  # The key is written to the public runtime configuration, so it must only have the
+  # `project:read_external_variables` scope.
+  variablesApiKey: ""
+  # -- Public write token (`pylf_v1_<region>_pub<random>`) for the chart's own browser telemetry.
+  # The chart serves this token in the frontend runtime configuration, so it must carry the
+  # public `pub` body marker and only the `project:write_otlp` scope. Leave empty to derive a
+  # stable token from the release. Set it to pin or rotate the value. Do not use a private token.
+  applicationToken: ""
 
 # -- Optional platform release tag override reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. By default, workloads running the chart's bundled `appVersion` report the release tag from `Chart.yaml` (`annotations["logfire.pydantic.dev/releaseVersion"]`). Set this only when running custom image tags (`image.tag` or `<service>.image.tag`) or a chart with no release annotation; when empty in that case, workloads report their image identity, which clients treat as an unknown version.
 releaseVersion: ""
@@ -83,14 +75,6 @@ migrations:
     ttlSecondsAfterFinished: 604800
     # -- Cron schedule of the `logfire-backend-post-deploy-migrations-retry` CronJob, which retries pending `post_deploy` migrations without an upgrade. Set it to `""` to not create the CronJob. A failed migration then runs again only on the next upgrade.
     retrySchedule: "17 3 * * *"
-
-# -- Idle keep-alive timeout for the HAProxy entry point. Keep it above the idle timeout of
-# the ingress or tunnel in front of the release; if HAProxy closes an idle connection first,
-# the client sees a 502/520 when it reuses it.
-keepAliveTimeout: 120s
-
-# -- @deprecated Use `auth.groupOrganizationMapping` instead (will be removed in 0.17.0).
-groupOrganizationMapping: []
 
 # Sign-in and organization access settings. The chart sets each one on `logfire-backend`. A variable of the same name in
 # `logfire-backend.env` takes precedence.
@@ -143,13 +127,6 @@ fusionfire:
     # -- Read whole hours and days from the derived views when the requested bucket width allows. Requires `derivedMembers`.
     derivedBaseReads: false
 
-# -- @deprecated Use `fusionfire.forceConsoleLogging` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `fusionfire.forceConsoleLogging`)
-fusionfireForceConsoleLogging:
-
-# -- @deprecated Use `fusionfire.materializedViews` instead (will be removed in 0.17.0).
-fusionfireMaterializedViews: {}
-
 # ==============================================================================
 # Public Hostnames & Exposure
 # ==============================================================================
@@ -159,16 +136,11 @@ fusionfireMaterializedViews: {}
 # Used by the app (URLs, OAuth, Dex, CORS, CSP), HAProxy, and whichever
 # Kubernetes exposure resource is enabled (`ingress`, `gateway`, or an external
 # proxy/tunnel when both are disabled).
-#
-# Existing installs that set `ingress.hostnames` / `ingress.tls` or
-# `gateway.hostnames` / `gateway.tls` continue to work unchanged when
-# `public.hostname` and `public.tls` are left unset.
 public:
   # -- Canonical public hostname for Logfire (bare lowercase DNS name without a
   # scheme or wildcard, e.g. `logfire.example.com`). Owns the primary UI URL,
   # OAuth issuer, Dex callback, emails, passkeys, and MCP/AI gateway audiences.
-  # When empty, falls back to legacy `gateway.hostnames` / `ingress.hostnames`.
-  hostname: ""
+  hostname: "logfire.example.com"
 
   # -- Additional UI/API hostnames (aliases). Routed alongside `public.hostname`
   # and allowed in CORS, CSP, Dex redirect URIs, and MCP `ALLOWED_HOSTS`.
@@ -182,17 +154,20 @@ public:
   # `/health`; every other path returns `404`. Allowed in browser `connect-src`,
   # excluded from CORS origins, Dex redirect URIs, and nginx server names.
   # The first entry becomes the default intake OAuth resource
-  # (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set), the UI
+  # (`https://<first>/v1`, unless `public.intakeOauthResourceUrl` is set), the UI
   # telemetry setup snippet base URL (`window.appConfig.otlpBaseUrl`), and the
   # browser telemetry target.
   intake: []
   #   - ingest.example.com
 
+  # -- Public OTLP intake OAuth resource URL (RFC 8707 audience). When empty, derived from
+  # the first `public.intake` entry or primary Logfire URL (`<url>/v1`).
+  intakeOauthResourceUrl: ""
+
   # -- Public URL scheme (`true` for `https://`, `false` for `http://`).
   # Also sets the default TLS state for `ingress` and `gateway` unless
   # overridden by `ingress.tls` or `gateway.tls`.
-  # @default -- nil (falls back to legacy gateway.tls / ingress.tls, default false)
-  tls:
+  tls: false
 
   # -- Refuse UI requests (`/`, `/ui-api`, `/auth-api`) on unlisted `Host`
   # headers with `421 Misdirected Request`. Internal callers (`logfire-service`,
@@ -210,16 +185,10 @@ ingress:
   enabled: true
 
   # -- Enable TLS on the Ingress resource (`spec.tls`).
-  # Inherits `public.tls` when unset (default `false`). Set explicitly to `false`
-  # with `public.tls: true` when TLS is terminated upstream of the Ingress.
-  # @default -- nil (inherits public.tls, default false)
+  # Inherits `public.tls` when unset. Set explicitly to `false` with
+  # `public.tls: true` when TLS is terminated upstream of the Ingress.
+  # @default -- nil (inherits public.tls)
   tls:
-
-  # -- Legacy hostname(s) for Pydantic Logfire.
-  # Prefer `public.hostname` and `public.aliases` for new installs.
-  # Supports one or more hostnames; put the primary domain first.
-  hostnames:
-    - logfire.example.com
 
   # -- IngressClass to use (e.g., nginx)
   ingressClassName: nginx
@@ -256,16 +225,10 @@ gateway:
   # Common values: istio, cilium, nginx, envoy-gateway, gke-l7-rilb, gke-l7-global-external-managed
   gatewayClassName: ""
 
-  # -- Legacy hostname(s) for the Gateway listener and HTTPRoute.
-  # Prefer `public.hostname` and `public.aliases` for new installs.
-  # When `public.hostname` is empty, overrides `ingress.hostnames` whenever set.
-  hostnames: []
-  #   - logfire.example.com
-
   # -- Enable TLS/HTTPS on the Gateway listener.
-  # Inherits `public.tls` when unset, falling back to `ingress.tls` (default `false`).
-  # Set explicitly to `false` with `public.tls: true` when TLS is terminated upstream.
-  # @default -- nil (inherits public.tls, then ingress.tls, default false)
+  # Inherits `public.tls` when unset. Set explicitly to `false` with
+  # `public.tls: true` when TLS is terminated upstream.
+  # @default -- nil (inherits public.tls)
   tls:
 
   # -- TLS Secret name for the Gateway listener certificate.
@@ -331,13 +294,6 @@ gateway:
   timeouts: {}
   #   request: 60s
   #   backendRequest: 30s
-
-  # -- Legacy hostname for the maildev HTTPRoute (only used when dev.deployMaildev is true).
-  # Prefer `maildev.hostname` for new installs.
-  # If neither is set, no hostname filter is applied to the maildev HTTPRoute. A Gateway that the
-  # chart creates gets a listener for it, after the UI and ingest listeners, unless another hostname
-  # is the same.
-  maildevHostname: ""
 
 
 # ==============================================================================
@@ -483,11 +439,10 @@ postgres:
   # advisory locks, `SET`, and concurrent index DDL. See "Connection poolers" in the README.
   ffSessionDsn: ""
   # -- User-provided Secret containing the `postgresDsn` and `postgresFFDsn` keys (and optionally
-  # `postgresSessionDsn` / `postgresFFSessionDsn`). Recommended for GitOps / Argo CD users.
+  # `postgresSessionDsn` / `postgresFFSessionDsn`). Setting `name` enables it automatically
+  # (recommended for GitOps / Argo CD users).
   existingSecret:
-    # -- Set to true to use an existing Secret.
-    enabled: false
-    # -- Name of the Kubernetes Secret resource.
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart manage it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true` and `dev.deployPostgres: false`).
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
@@ -498,34 +453,12 @@ postgres:
     # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgres.ffSessionDsn`.
     ffSessionDsn: false
 
-# -- @deprecated Use `postgres.existingSecret` instead (will be removed in 0.17.0).
-postgresSecret:
-  enabled: false
-  name: ""
+# -- Helm hook settings (migration Jobs and pre-install/pre-upgrade hook Secrets).
+hooks:
+  # -- Custom annotations applied to Helm hook resources (for example Argo CD sync hooks).
   annotations: {}
-  sessionDsn: false
-  ffSessionDsn: false
-
-# -- Custom annotations for migration Jobs (uncomment as needed, e.g., with Argo CD hooks)
-hooksAnnotations:
-  # argocd.argoproj.io/hook: PreSync
-  # argocd.argoproj.io/hook-delete-policy: HookSucceeded
-
-# -- @deprecated Use `postgres.dsn` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `postgres.dsn`)
-postgresDsn:
-
-# -- @deprecated Use `postgres.ffDsn` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `postgres.ffDsn`)
-postgresFFDsn:
-
-# -- @deprecated Use `postgres.sessionDsn` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `postgres.sessionDsn`)
-postgresSessionDsn:
-
-# -- @deprecated Use `postgres.ffSessionDsn` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `postgres.ffSessionDsn`)
-postgresFFSessionDsn:
+  #   argocd.argoproj.io/hook: PreSync
+  #   argocd.argoproj.io/hook-delete-policy: HookSucceeded
 
 
 # ==============================================================================
@@ -545,12 +478,6 @@ smtp:
   useTls: false
   # -- (bool) Verify the SMTP server certificate. If it is not set, Logfire verifies it. Setting it to false sends email, including password reset links, over a connection open to interception. Prefer `smtp.caBundle` for a relay signed by an internal CA.
   validateCerts:
-  # -- @deprecated Use `smtp.useTls` instead (will be removed in 0.17.0).
-  # @default -- nil (falls back to `smtp.useTls`)
-  use_tls:
-  # -- @deprecated Use `smtp.validateCerts` instead (will be removed in 0.17.0).
-  # @default -- nil (falls back to `smtp.validateCerts`)
-  validate_certs:
   # -- CA bundle (PEM) that verifies the SMTP server certificate, for a relay signed by an internal CA. Provide exactly one of existingConfigMap or existingSecret, in the release namespace. `logfire-task-runner` and `logfire-worker` trust these certificates in addition to the system trust store. `trustedCaBundle` does the same for these and the other workloads that connect to Redis, so prefer it for new installs.
   caBundle:
     existingConfigMap:
@@ -579,7 +506,7 @@ smtp:
 #       secretKeyRef:
 #         name: smtp
 #         key: password
-#   use_tls: true
+#   useTls: true
 
 
 # ==============================================================================
@@ -592,7 +519,7 @@ webPush:
   # While this is false the settings panel reports push as unavailable.
   enabled: false
   # -- Contact the push service operator can reach you on, a `mailto:` or `https:` URL
-  # (RFC 8292). Defaults to `mailto:` and `adminEmail`.
+  # (RFC 8292). Defaults to `mailto:` and `admin.email`.
   subject: ""
   # -- VAPID private key: 32 bytes of P-256 private scalar, unpadded base64url, as
   # `npx web-push generate-vapid-keys` prints it. Leave empty to have the chart generate one
@@ -1157,10 +1084,9 @@ aiGateway:
   # -- Existing Secret for the AI Gateway with the following keys:
   #  - key (gateway encryption key)
   #  - internalSecret (gateway internal secret)
+  # Setting `name` enables it automatically (recommended for Argo CD / ExternalSecrets users).
   existingSecret:
-    # -- Use an existing Secret (recommended for Argo CD users).
-    enabled: false
-    # -- Name of the Kubernetes Secret resource.
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart generate it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true`).
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
@@ -1168,14 +1094,7 @@ aiGateway:
     annotations: {}
 
 # -- Autoscaling & resources for the `logfire-ai-gateway` pod
-# @default -- disabled
-logfire-ai-gateway:
-  # -- @deprecated Use `aiGateway.enabled` instead (will be removed in 0.17.0).
-  # @default -- nil (falls back to `aiGateway.enabled`)
-  enabled:
-  # -- @deprecated Use `aiGateway.proxyTimeout` instead (will be removed in 0.17.0).
-  # @default -- nil (falls back to `aiGateway.proxyTimeout`)
-  proxyTimeout:
+logfire-ai-gateway: {}
 #   # -- Workload labels
 #   labels: {}
 #   # -- Workload annotations
@@ -1216,19 +1135,6 @@ logfire-ai-gateway:
 #     minAvailable: 1
 #   # -- Additional environment variables (list or map)
 #   env: []
-
-# -- @deprecated Use `aiGateway.oauth` instead (will be removed in 0.17.0).
-aiGatewayOauth:
-  resourceUrl: ""
-  issuer: ""
-
-# -- OTLP intake OAuth metadata configuration.
-# When `resourceUrl` is empty, the chart derives the self-hosted resource URL from the first
-# `public.intake` entry, or else from the primary Logfire URL:
-#   resourceUrl = <first public.intake hostname or logfire.url>/v1
-intakeOauth:
-  # -- Public OTLP intake resource URL (RFC 8707 audience).
-  resourceUrl: ""
 
 
 # -- Fleet: manage OpenTelemetry Collectors, Logfire SDKs and the Kubernetes Operator from Logfire
@@ -1271,11 +1177,7 @@ mcp:
   enabled: true
 
 # -- Autoscaling & resources for the `logfire-remote-mcp` pod
-logfire-remote-mcp:
-  # -- @deprecated Use `mcp.enabled` instead (will be removed in 0.17.0).
-  # @default -- nil (falls back to `mcp.enabled`)
-  enabled:
-# logfire-remote-mcp:
+logfire-remote-mcp: {}
 #   # -- Workload labels
 #   labels: {}
 #   # -- Workload annotations
@@ -2137,8 +2039,12 @@ image:
   # @ignored
   gatewayImage: gateway
 
-# -- HAProxy image configuration (used by the service and feature-flag proxies)
+# -- HAProxy entry-point and proxy configuration (used by the service and feature-flag proxies)
 haproxy:
+  # -- Idle keep-alive timeout for the HAProxy entry point. Keep it above the idle timeout of
+  # the ingress or tunnel in front of the release; if HAProxy closes an idle connection first,
+  # the client sees a 502/520 when it reuses it.
+  keepAliveTimeout: 120s
   image:
     repository: haproxy
     tag: "3.4"
@@ -2189,11 +2095,10 @@ redis:
   #  - `usageDsn`   usage, autocomplete, and rate limiting data
   #
   # The chart reads the DSNs only from a Secret, so a password never reaches a
-  # ConfigMap or a plain env value. When `enabled` is false the chart creates its
-  # own Secret from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`.
+  # ConfigMap or a plain env value. Setting `name` enables it automatically; when empty,
+  # the chart creates its own Secret from `redis.dsn`, `redis.token.dsn` and `redis.usage.dsn`
+  # (or inherits `secrets.existingSecret` when `secrets.shareExistingSecret: true` and `redis.bundled.enabled: false`).
   existingSecret:
-    # -- Set to true to use an existing Secret (recommended for Argo CD users).
-    enabled: false
     # -- Name of the Kubernetes Secret resource.
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
@@ -2203,7 +2108,6 @@ redis:
 
   # -- Bundled single-node Redis instance (intended for development, evaluation, and simple
   # self-contained installs; disable and set `redis.dsn` or `redis.existingSecret` for production).
-  # Keep defaults in sync with `logfire.redis.bundledDefaults` in `templates/_helpers-values.tpl`.
   bundled:
     # -- Deploy Redis as part of this chart.
     enabled: true
@@ -2287,29 +2191,6 @@ redis:
     #   maxUnavailable: 0
     pdb: {}
 
-# -- @deprecated Use `redis.bundled` instead (will be removed in 0.17.0).
-logfire-redis: {}
-
-# -- @deprecated Use `redis.existingSecret` instead (will be removed in 0.17.0).
-redisSecret:
-  enabled: false
-  name: ""
-  annotations: {}
-
-# -- @deprecated Use `redis.dsn` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `redis.dsn`)
-redisDsn:
-
-# -- @deprecated Use `redis.token` instead (will be removed in 0.17.0).
-tokenRedis:
-  dsn: ""
-  prefix: ""
-
-# -- @deprecated Use `redis.usage` instead (will be removed in 0.17.0).
-usageRedis:
-  dsn: ""
-  prefix: ""
-
 # ==============================================================================
 # Trusted CA certificates
 # ==============================================================================
@@ -2351,7 +2232,6 @@ telemetry:
   # ingest and bcache workloads.
   traceSampleRatio: 0.05
   # -- OpenTelemetry Collector configuration.
-  # Keep defaults in sync with `logfire.telemetry.collectorDefaults` in `templates/_helpers-values.tpl`.
   collector:
     serviceAccount:
       # -- Annotations for the collector's ServiceAccount, for example a Workload Identity binding.
@@ -2469,29 +2349,16 @@ telemetry:
       resource_to_telemetry_conversion:
         enabled: true
 
-# -- @deprecated Use `telemetry.resourceAttributes` instead (will be removed in 0.17.0).
-otelResourceAttributes: {}
-
-# -- @deprecated Use `telemetry.traceSampleRatio` instead (will be removed in 0.17.0).
-# @default -- nil (falls back to `telemetry.traceSampleRatio`)
-otelTraceSampleRatio:
-
-# -- @deprecated Use `telemetry.collector` instead (will be removed in 0.17.0).
-# `image` stays populated with the default collector image in 0.16.x for downstream templates
-# (such as extraObjects) that read `.Values.otel_collector.image`.
-# Keep `image` in sync with `telemetry.collector.image` and `logfire.telemetry.collectorDefaults`.
-otel_collector:
-  image:
-    repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
-    tag: "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"
-    pullPolicy: IfNotPresent
-
 
 # ==============================================================================
 # Secrets (JWT/tokens and admin credentials)
 # ==============================================================================
 
 # -- Existing Secret with the following keys:
+#  - logfire-dex-client-secret
+# -- Kubernetes Secret management for Logfire application tokens and shared external Secrets.
+# Recommended for Argo CD / ExternalSecrets users so Helm never generates random Secrets on sync.
+# Expected keys in `secrets.existingSecret`:
 #  - logfire-dex-client-secret
 #  - logfire-encryption-key
 #  - logfire-meta-write-token
@@ -2506,30 +2373,20 @@ otel_collector:
 #  - logfire-fleet-transport-token (only when fleet.enabled is true; at least 32 characters)
 #  - logfire-fleet-transport-rotating-token (optional, at least 32 characters; accepted alongside
 #    logfire-fleet-transport-token by logfire-fleet-control during zero-downtime rotation)
-existingSecret:
-  # -- Use an existing Secret (recommended for Argo CD users).
-  enabled: false
-  # -- Name of the Kubernetes Secret resource.
-  name: ""
-  # -- Optional workload annotations for external Secret reload controllers.
-  #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-  #    Per-workload `annotations` override duplicate keys.
-  annotations: {}
-
-# -- @deprecated Use `aiGateway.existingSecret` instead (will be removed in 0.17.0).
-existingGatewaySecret:
-  enabled: false
-  name: ""
-  annotations: {}
-
-# -- @deprecated Use `admin.existingSecret` instead (will be removed in 0.17.0).
-adminSecret:
-  enabled: false
-  name: ""
-  annotations: {}
-
-# -- @deprecated Use `admin.apiKeys` instead (will be removed in 0.17.0).
-adminApiKeys: []
+secrets:
+  # -- Existing Secret for Logfire application tokens. Setting `name` enables it automatically.
+  existingSecret:
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart generate Secrets.
+    name: ""
+    # -- Optional workload annotations for external Secret reload controllers.
+    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
+    #    Per-workload `annotations` override duplicate keys.
+    annotations: {}
+  # -- Use `secrets.existingSecret` as the default existing Secret for `admin`, `aiGateway` (when
+  # enabled), external `postgres` (when `dev.deployPostgres: false`), and external `redis` (when
+  # `redis.bundled.enabled: false`), unless overridden by that subsystem's own `existingSecret.name`.
+  # Ideal for Argo CD / ExternalSecrets users who manage all Logfire keys in one Secret.
+  shareExistingSecret: false
 
 
 # ==============================================================================
@@ -2554,8 +2411,7 @@ cert-manager:
 
 # -- MailDev configuration (only used when `dev.deployMaildev` is true)
 maildev:
-  # -- Hostname for the MailDev Ingress or HTTPRoute (overrides legacy
-  # `ingress.maildevHostname` / `gateway.maildevHostname`).
+  # -- Hostname for the MailDev Ingress or HTTPRoute.
   hostname: ""
   image:
     repository: maildev/maildev

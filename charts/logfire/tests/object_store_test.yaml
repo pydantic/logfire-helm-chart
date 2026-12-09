@@ -10,7 +10,8 @@ templates:
   - templates/logfire-backend.yaml
   - templates/logfire-worker.yaml
 set:
-  adminEmail: test@example.com
+  admin:
+    email: test@example.com
   objectStore:
     uri: s3://logfire/replays
   dev:

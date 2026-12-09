@@ -7,7 +7,7 @@ set:
     uri: s3://test-bucket
   logfire-ff-query-worker:
     enabled: true
-  logfire-ai-gateway:
+  aiGateway:
     enabled: true
   trustedCaBundle:
     existingConfigMap:

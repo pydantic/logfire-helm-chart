@@ -4,7 +4,7 @@ These tests send real requests through the installed chart's public service. CI 
 chart-testing and `ci/run-kind-tests.sh` in parallel, each in its own Kind cluster.
 The runner uses its prepared `logfire-restricted` namespace.
 
-The runner installs published chart 0.14.0, ingests a unique trace and confirms its exact
+The runner installs published chart 0.16.0, ingests a unique trace and confirms its exact
 record, upgrades to the current chart, and queries that same trace again. It then runs
 the full suite in the default combined query topology, enables the optional query
 worker, repeats query, SQL-format, and MCP telemetry checks, and restores combined mode.
@@ -12,7 +12,7 @@ It repeats the MCP telemetry check after the restore. It leaves the current char
 installed and removes its port-forwards and temporary token state.
 
 Use a fresh prepared local Kind namespace with the CI development services and Secrets.
-Each stable-upgrade run starts from 0.14.0 database state; reuse a namespace only for
+Each stable-upgrade run starts from 0.16.0 database state; reuse a namespace only for
 HTTP-only test runs against its current installation.
 
 ```sh
@@ -25,7 +25,7 @@ The runner refuses other cluster contexts. It expects the `logfire-tokens` Secre
 the database, admin, and gateway Secrets used by `charts/logfire/ci/ci-values.yaml`.
 Set `LOGFIRE_TEST_VALUES` to an additional values file for image pull credentials or
 local resource sizing. Set `LOGFIRE_TEST_BASELINE_CHART` to an already downloaded
-0.14.0 `.tgz` to avoid fetching the baseline package again.
+0.16.0 `.tgz` to avoid fetching the baseline package again.
 Keep `logfire-ff-query-api.replicas=2` in local overrides so the installed replica-count
 check exercises the same disabled-autoscaler configuration as CI.
 
