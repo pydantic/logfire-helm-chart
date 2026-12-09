@@ -55,7 +55,8 @@ contract tests keep the image `USER` and these numbers in step.
     "logfire-opamp" "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"
     "logfire-ff-crud-api" "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
-    "logfire-ff-compaction-worker" "logfire-ff-bcache" "logfire-ff-migrations")) -}}
+    "logfire-ff-compaction-worker" "logfire-ff-bcache" "logfire-ff-migrations"
+    "logfire-ff-debug-artifacts" "logfire-ff-debug-artifacts-migrations")) -}}
   {{- fail
       (printf "logfire.containerImageIdentity: unknown chart-owned service %q; add its verified image identity"
       $serviceName) -}}

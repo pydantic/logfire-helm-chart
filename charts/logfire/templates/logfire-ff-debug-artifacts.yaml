@@ -1,0 +1,216 @@
+{{- if include "logfire.debugArtifacts.enabled" . | eq "true" }}
+{{- $serviceName := "logfire-ff-debug-artifacts" }}
+{{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
+{{- $podSecurityContext := include "logfire.fusionfirePodSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson -}}
+{{- $debugArtifacts := .Values.debugArtifacts | default dict -}}
+{{- $internalPort := dig "internalPort" 8444 $debugArtifacts -}}
+{{- $spool := get $debugArtifacts "spool" | default dict -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $serviceName }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
+  annotations:
+    {{- include "logfire.serviceAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
+spec:
+  selector:
+    {{- include "logfire.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
+  ports:
+  - name: http
+    port: 8015
+    targetPort: http
+  {{- include "logfire.inClusterTls.https.servicePort" (dict "ctx" . "targetPort" "https") | nindent 2 }}
+  - name: internal
+    port: {{ $internalPort }}
+    targetPort: internal
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $serviceName }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
+  annotations:
+    {{- include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" $serviceName "secretSources" (list "postgres" "redis")) | nindent 4 }}
+spec:
+  {{- include "logfire.replicas" (dict "Values" .Values "serviceName" $serviceName) | nindent 2 }}
+  revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "logfire.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: {{ $serviceName }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 50%
+  template:
+    metadata:
+      labels:
+        {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
+        app.kubernetes.io/component: {{ $serviceName }}
+      annotations:
+        checksum/ff-config: {{ include "logfire.configChecksum" (include (print $.Template.BasePath "/logfire-ff-config.yaml") .) }}
+        {{- include "logfire.inClusterTls.server.checksumAnnotation" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
+        {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" "postgresDsn") | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "logfire.rustfsChecksumAnnotation" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "objectStore.")) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
+    spec:
+      {{- include "logfire.standardPodSpecFields" (dict "ctx" . "serviceName" $serviceName "podSecurityContext" $podSecurityContext) | nindent 6 }}
+      containers:
+        - name: {{ $serviceName }}
+          image: '{{ .Values.image.repository | default "" }}{{ .Values.image.debugArtifactsImage }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
+          imagePullPolicy: "{{ .Values.image.pullPolicy }}"
+          {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
+          {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
+          args:
+            - serve
+            - --host=0.0.0.0
+            - --port=8015
+          ports:
+            - name: http
+              containerPort: 8015
+            {{- include "logfire.inClusterTls.https.containerPort" (dict "ctx" .) | nindent 12 }}
+            - name: internal
+              containerPort: {{ $internalPort }}
+          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 15 "probe" true) | nindent 10 }}
+          envFrom:
+            - configMapRef:
+                name: logfire-ff-base-config
+          env:
+            {{- include "logfire.ffRedisEnv" . | nindent 12 }}
+            {{- include "logfire.ffShutdownEnv" (dict "preStopSeconds" 15) | nindent 12 }}
+            {{- include "logfire.otelSamplerEnv" . | nindent 12 }}
+            {{- include "logfire.otlpExporterEnv" (dict "root" . "serviceName" $serviceName "codeWorkDir" "/app") | nindent 12 }}
+            {{- include "logfire.ffResourceEnv" (dict "Values" .Values "serviceName" $serviceName) | nindent 12 }}
+            - name: FF_BACKEND_SERVICE_URL
+              value: "{{ include "logfire.scheme" . }}://logfire-backend-auth:{{ include "logfire.port" (dict "port" 8000 "root" .) }}"
+            - name: FF_DEBUG_ARTIFACTS_ENABLED
+              value: "true"
+            - name: FF_DEBUG_ARTIFACTS_OBJECT_STORE_URI
+              value: {{ include "logfire.featureObjectStoreUri" (dict "root" . "value" "debugArtifactsUri" "suffix" "debug-artifacts") | quote }}
+            - name: FF_DEBUG_ARTIFACTS_PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "logfire.postgresSecretName" . }}
+                  key: postgresDsn
+            - name: FF_SOURCE_MAPS_INTERNAL_PORT
+              value: {{ $internalPort | quote }}
+            # The read routes compile through the internal listener of these pods.
+            - name: FF_SOURCE_MAPS_COMPILER_URL
+              value: {{ include "logfire.debugArtifacts.internalUrl" . | quote }}
+            {{- if include "logfire.inClusterTls.enabled" . | eq "true" }}
+            - name: FF_TLS_CLIENT_CERT_PATH
+              value: /etc/tls/tls.crt
+            - name: FF_TLS_CLIENT_KEY_PATH
+              value: /etc/tls/tls.key
+            {{- end }}
+            - name: FF_TEMP_DIR
+              value: /tmp
+            - name: FF_DEBUG_ARTIFACTS_SPOOL_DIR
+              value: /spool
+            - name: FF_DEBUG_ARTIFACTS_SPOOL_BYTES
+              value: {{ get $spool "uploadBudgetBytes" | default "4294967296" | toString | quote }}
+            {{- include "logfire.objectStoreEnv" . | nindent 12 -}}
+            {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
+              {{- . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8015
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 5
+          readinessProbe:
+            {{- include "logfire.ffReadinessProbe" (dict "port" 8015) | nindent 12 }}
+          startupProbe:
+            {{- include "logfire.ffStartupProbe" (dict "port" 8015) | nindent 12 }}
+          volumeMounts:
+            {{- include "logfire.tmpVolumeMounts" . | nindent 12 }}
+            - name: spool
+              mountPath: /spool
+            {{- include "logfire.inClusterTls.caBundle.volumeMount" (dict "ctx" . "mountPath" "/etc/logfire/incluster-ca") | nindent 12 }}
+            {{- include "logfire.trustedCa.volumeMount" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- include "logfire.objectStoreVolumeMounts" . | nindent 12 }}
+            {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "mountPath" "/etc/tls") | nindent 12 }}
+      volumes:
+        {{- include "logfire.tmpVolume" . | nindent 8 }}
+        - name: spool
+        {{- if get $spool "storage" }}
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ "ReadWriteOnce" ]
+                {{- include "logfire.storageClassName" (dict "root" . "values" $spool) | nindent 16 }}
+                resources:
+                  requests:
+                    storage: {{ get $spool "storage" }}
+        {{- else }}
+          emptyDir:
+            sizeLimit: 8Gi
+        {{- end }}
+        {{- include "logfire.inClusterTls.caBundle.volume" (dict "ctx" .) | nindent 8 }}
+        {{- include "logfire.trustedCa.volumes" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
+        {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
+        {{- include "logfire.objectStoreVolumes" . | nindent 8 }}
+{{- if dig "networkPolicy" "enabled" true $debugArtifacts }}
+---
+# The internal listener starts compiles and symbolization for any organization and takes no token.
+# So only the ingest processor, the query pods and these pods may reach it. The public port
+# authenticates each upload and each read itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $serviceName }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "logfire.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: {{ $serviceName }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8015
+        {{- if include "logfire.inClusterTls.enabled" . | eq "true" }}
+        - protocol: TCP
+          port: {{ .Values.inClusterTls.httpsPort }}
+        {{- end }}
+    - from:
+        {{- range $component := list "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker" $serviceName }}
+        - podSelector:
+            matchLabels:
+              {{- include "logfire.selectorLabels" $ | nindent 14 }}
+              app.kubernetes.io/component: {{ $component }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $internalPort }}
+{{- end }}
+{{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}
+{{- end }}

@@ -1498,3 +1498,14 @@ tests:
       fleet: {enabled: true, drainSeconds: 120}
     asserts:
       - notFailedTemplate: {}
+
+  - it: rejects a debug-artifacts internal port that collides with the in-cluster HTTPS port
+    set:
+      debugArtifacts:
+        enabled: true
+        internalPort: 8443
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'debugArtifacts.internalPort must differ from inClusterTls.httpsPort'
