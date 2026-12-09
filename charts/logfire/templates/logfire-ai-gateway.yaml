@@ -1,7 +1,8 @@
-{{- if (include "logfire.aiGateway.enabled" .) }}
+{{- if include "logfire.aiGatewayEnabled" . }}
 {{- $serviceName := "logfire-ai-gateway" }}
-{{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
-{{- $gwOauth := include "logfire.aiGateway.oauth" . | fromJson }}
+{{- $gw := .Values.aiGateway | default dict }}
+{{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson }}
+{{- $gwOauth := get $gw "oauth" | default dict }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $gatewayPort := 8788 }}
 {{- include "logfire.validateConfig" . -}}
@@ -27,7 +28,7 @@
       {{- include "logfire.standardPodSpecFields" (dict "ctx" . "serviceName" $serviceName) | nindent 6 }}
       containers:
         - name: {{ $serviceName }}
-          image: '{{ .Values.image.gatewayRepository | default "" }}{{ .Values.image.gatewayImage }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
+          image: {{ include "logfire.platformImage" (dict "root" . "repository" (.Values.image.gatewayRepository | default "") "imageName" .Values.image.gatewayImage "serviceName" $serviceName) | quote }}
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}

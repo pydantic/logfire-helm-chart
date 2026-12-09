@@ -5,7 +5,6 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -43,3 +42,18 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].image
           pattern: ":local-ff$"
+
+  - it: sets default activeDeadlineSeconds from migrations.activeDeadlineSeconds
+    asserts:
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 3600
+
+  - it: honors custom migrations.activeDeadlineSeconds
+    set:
+      migrations:
+        activeDeadlineSeconds: 7200
+    asserts:
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 7200

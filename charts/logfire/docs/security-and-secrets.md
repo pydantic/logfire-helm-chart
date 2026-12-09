@@ -31,9 +31,9 @@ integrations:
 ```
 
 Dex renders `<release>-dex-config` as a `ConfigMap` (and `logfire-haproxy-config` is likewise a `ConfigMap`).
-Dex reads `$VAR` references in `logfire-dex.config` (`storage`, `connectors`, and `signer`) from `logfire-dex.env`, which also accepts `valueFrom`; for `staticClients` and `staticPasswords`, use Dex's `secretEnv` and `hashFromEnv` fields instead of `secret` and `hash`.
-Any literal credentials left in `logfire-dex.config` (storage password, `signer.config.token`, `staticClients[].secret`, `staticPasswords[].hash`, or connector secrets) are automatically extracted into a `<release>-dex-inline-secrets` `Secret` mounted via `envFrom`. Note that composite `$VAR` expressions (e.g. `prefix_${VAR}`) should be assembled in the env var value rather than inline.
-When all Dex credentials use `$VAR` / `secretEnv` / `hashFromEnv` + `logfire-dex.env` (`valueFrom`) alongside the chart's existing-Secret options (and `dev.deployPostgres: false`, `dev.deployRustfs: false`, `redis.bundled.enabled: false`), the chart emits **0 `kind: Secret`** manifests—ready for least-privilege Argo CD deployments.
+Any field inside `auth.connectors[].config` (or `logfire-dex.config.connectors[].config`) and `postgres.dex.password` accepts `{ valueFrom: { secretKeyRef: ... } }` directly, which the chart injects into `logfire-dex` environment variables with `$VAR` references in the ConfigMap. Power users can also reference `$VAR` / `secretEnv` / `hashFromEnv` from `logfire-dex.env`.
+Any literal credentials left in `auth.connectors` / `logfire-dex.config` / `postgres.dex.password` are automatically extracted into a `<release>-dex-inline-secrets` `Secret` mounted via `envFrom`. Note that composite `$VAR` expressions (e.g. `prefix_${VAR}`) should be assembled in the env var value rather than inline.
+When all Dex credentials use `valueFrom` (or `$VAR` / `secretEnv` / `hashFromEnv` + `logfire-dex.env`) alongside the chart's existing-Secret options (and `dev.postgres.enabled: false`, `dev.rustfs.enabled: false`, `redis.bundled.enabled: false`), the chart emits **0 `kind: Secret`** manifests—ready for least-privilege Argo CD deployments.
 On upgrades from earlier releases under Argo CD with `Prune=false`, delete the superseded `Secret/logfire-haproxy-config` and `Secret/<release>-dex-config` after rollout (`helm upgrade` removes them automatically).
 The collector works the same way for `telemetry.collector.extraExporters`, `extraProcessors`, and `extraPipelines`, which the chart writes into a ConfigMap as given.
 Write `${env:VAR}` there and set `VAR` in `logfire-otel-collector.env`:
@@ -63,19 +63,24 @@ The chart does not hash a Secret that a `valueFrom` reads, so a workload restart
 Put its annotation on every workload that reads the Secret.
 The Slack and web push credentials are read by `logfire-backend`, `logfire-worker`, and `logfire-task-runner`, so set `annotations` on all three.
 
-Add the reload controller's workload annotations to the Secret values.
-The chart copies them only to workloads that consume that Secret, and omits its own Helm checksum annotations there:
+Add the reload controller's workload annotations globally (simplest for Stakater Reloader, covering every Deployment and StatefulSet including `logfire-dex`, `logfire-otel-collector`, `logfire-ai-gateway`, and any `valueFrom` Secret):
+
+```yaml
+annotations:
+  reloader.stakater.com/auto: "true"
+```
+
+Or add them per Secret so the chart copies them only to workloads that consume that Secret and omits its own Helm `lookup` checksum annotations there. When multiple `existingSecret.annotations` or per-workload `annotations` set `secret.reloader.stakater.com/reload` or `configmap.reloader.stakater.com/reload`, the chart merges the comma-separated lists instead of overwriting earlier names:
 
 ```yaml
 postgres:
   existingSecret:
-    enabled: true
     name: logfire-postgres
     annotations:
       reloader.stakater.com/auto: "true"
 ```
 
-`existingSecret`, `redis.existingSecret`, `admin.existingSecret`, and `aiGateway.existingSecret` accept the same `annotations`.
+`secrets.existingSecret`, `redis.existingSecret`, and `aiGateway.existingSecret` accept the same `annotations`. Setting `secrets.shareExistingSecret: true` shares `secrets.existingSecret.name` (and its `annotations`) across every subsystem that does not define its own `existingSecret.name` (except bundled dev Postgres and bundled Redis). Setting `existingSecret.name` automatically activates it without needing `enabled: true`.
 
 To keep a collector exporter header out of the values, give it a `valueFrom` that reads your own Secret.
 The chart then passes the value to the collector as an environment variable:
@@ -107,16 +112,16 @@ FusionFire readers dial the headless `logfire-ff-bcache-internal` service direct
 So the bcache certificate must include the bare `logfire-ff-bcache-internal` DNS name, plus the `logfire-ff-bcache` names and their namespace and cluster-domain variants.
 bcache loads its certificate at startup. After you rotate the Secret, restart `statefulset/logfire-ff-bcache`, or use a reload controller as [External secrets and automatic reloads](#external-secrets-and-automatic-reloads) describes.
 
-For Kind or local development, `dev.deployCertManager` deploys cert-manager as a subchart.
+For Kind or local development, `dev.certManager.enabled: true` deploys cert-manager as a subchart.
 From this repository, run `helm dependency build charts/logfire` first.
 
 With bundled cert-manager on a fresh install, omit `--wait`, and omit `--atomic` on Helm 3 or `--rollback-on-failure` on Helm 4, because those flags also wait for readiness.
 The chart creates its certificates in post-install hooks, which run after Helm waits for ordinary workloads.
 Those workloads need the certificate Secrets to become ready, so the wait cannot finish.
 Check workload readiness after the hooks finish.
-If you need readiness waits or automatic rollback, install cert-manager separately and leave `dev.deployCertManager=false`.
+If you need readiness waits or automatic rollback, install cert-manager separately and leave `dev.certManager.enabled=false`.
 
-When combining `inClusterTls.enabled: true` with `aiGateway.enabled: true` against a PostgreSQL instance that does not enable TLS (such as `dev.deployPostgres: true`), include `?sslmode=disable` in `postgres.dsn`: the AI Gateway enables PostgreSQL TLS whenever `IN_CLUSTER_CA_BUNDLE_PATH` is set and `sslmode` is omitted.
+When combining `inClusterTls.enabled: true` with `aiGateway.enabled: true` against a PostgreSQL instance that does not enable TLS (such as `dev.postgres.enabled: true`), include `?sslmode=disable` in `postgres.dsn`: the AI Gateway enables PostgreSQL TLS whenever `IN_CLUSTER_CA_BUNDLE_PATH` is set and `sslmode` is omitted.
 
 ## Private CA certificates
 

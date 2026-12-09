@@ -47,13 +47,13 @@ gateway:
   enabled: false
 ```
 
-If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`). Existing installs using `ingress.hostnames` / `ingress.tls` or `gateway.hostnames` / `gateway.tls` continue to upgrade unchanged while `public.hostname` and `public.tls` are left unset.
+If TLS terminates upstream of an HTTP Ingress or Gateway, set `public.tls: true` and `ingress.tls: false` (or `gateway.tls: false`).
 
 ### Gateway listeners and `sectionName`
 
 The chart creates a Gateway by default. To attach the HTTPRoute to an existing Gateway instead, set `gateway.create: false`.
 
-The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.deployMaildev` and `maildev.hostname` (or legacy `gateway.maildevHostname`), the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
+The Gateway that the chart creates has one listener per hostname (UI hostnames first, then `public.intake`, then `dev.maildev.hostname`), named `<name>`, `<name>-1`, `<name>-2`, and so on, so that cert-manager can issue a certificate for each hostname. The name is `https` with TLS and `http` without, or each `gateway.listeners[].name`. With `dev.maildev.enabled: true` and `dev.maildev.hostname`, the Gateway also gets a listener for the MailDev hostname unless a UI hostname is the same, and the MailDev HTTPRoute attaches to it.
 
 Leave `gateway.sectionName` empty to attach the HTTPRoute to the whole Gateway. Set it to `<name>` to attach each route to the listeners of its own hostnames, or to the name of one listener (such as `<name>-1`, when `public.intake` is empty) to attach to that listener only. Any other name fails the render. For an existing Gateway (`gateway.create: false`), `gateway.sectionName` is used as given.
 
@@ -82,9 +82,9 @@ public:
 An ingest-only hostname gets its own `HTTPRoute` (or Ingress rules) for the OTLP paths, the intake OAuth metadata (`/.well-known/oauth-protected-resource/v1`), `/v1/info`, and `/health`. Every other path — including `/`, `/ui-api`, `/auth-api`, `/mcp`, and the public API (`/v1/variables/...`) — answers `404`. `logfire-service` enforces the same 404 guard on `Host` (ignoring case, trailing dot, and port) so differences in ingress path matching cannot expose UI routes.
 
 * Ingest-only hostnames are allowed in the browser's `connect-src` CSP, and are excluded from CORS origins, Dex redirect URIs, and nginx `server_name`.
-* The first entry is the default intake OAuth resource (`https://<first>/v1`, unless `intakeOauth.resourceUrl` is set), the UI telemetry setup snippet base URL (`window.appConfig.otlpBaseUrl`), and the browser telemetry (`rumExport`) target, so browsers must be able to reach it.
+* The first entry is the default intake OAuth resource (`https://<first>/v1`, unless `public.intakeOauthResourceUrl` is set), the UI telemetry setup snippet base URL (`window.appConfig.otlpBaseUrl`), and the browser telemetry (`rumExport`) target, so browsers must be able to reach it.
 * On an Ingress, `/.well-known/oauth-protected-resource/v1` uses `pathType: ImplementationSpecific` to stay compatible with ingress-nginx versions that reject a dot in `Exact` paths ([kubernetes/ingress-nginx#13798](https://github.com/kubernetes/ingress-nginx/pull/13798)); all other intake paths use `Exact`.
-* With `dev.deployMaildev` and `public.intake`, the MailDev route renders only when `maildev.hostname` (or legacy `ingress.maildevHostname` / `gateway.maildevHostname`) is set to its own hostname.
+* With `dev.maildev.enabled: true` and `public.intake`, the MailDev route renders only when `dev.maildev.hostname` is set to its own hostname.
 * Render fails if an entry is not a bare lowercase DNS name, repeats an earlier entry, overlaps with a UI hostname, or exceeds 16 entries on a Gateway.
 
 ### Strict host enforcement (`public.strictHost`)
@@ -140,19 +140,14 @@ CI installs the chart into Istio sidecar mode with STRICT mTLS and runs the inte
 Istio must inject native sidecars.
 Istio 1.27 and later do this by default on Kubernetes 1.29 and later.
 With classic sidecars, migration Jobs never complete, and init containers that reach PostgreSQL start before the sidecar.
-If your mesh still uses classic sidecars, request native sidecars on Logfire pods:
+If your mesh still uses classic sidecars, request native sidecars globally across all Logfire pods (including migration Jobs):
 
 ```yaml
-hooksAnnotations:
+podAnnotations:
   sidecar.istio.io/nativeSidecar: "true"
-logfire-backend:
-  podAnnotations:
-    sidecar.istio.io/nativeSidecar: "true"
-# Repeat podAnnotations for every other Logfire workload.
 ```
 
-`hooksAnnotations` reaches the migration Job pods.
-Each workload's `podAnnotations` reaches its own pods.
+Top-level `podAnnotations` applies to every workload and migration Job pod; `migrations.annotations` and per-workload `podAnnotations` override duplicate keys.
 
 In a namespace that enforces the `baseline` or `restricted` Pod Security level, install Istio with its CNI plugin.
 The default `istio-init` container needs the `NET_ADMIN` capability, which those levels reject.

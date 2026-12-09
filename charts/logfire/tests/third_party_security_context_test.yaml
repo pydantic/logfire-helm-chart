@@ -9,7 +9,6 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -116,12 +115,13 @@ tests:
 
   - it: honours the per-workload redis contexts while the defaults are deferred
     set:
-      logfire-redis:
-        podSecurityContext:
-          fsGroup: 999
-        securityContext:
-          runAsUser: 999
-          runAsNonRoot: true
+      redis:
+        bundled:
+          podSecurityContext:
+            fsGroup: 999
+          securityContext:
+            runAsUser: 999
+            runAsNonRoot: true
     templates:
       - templates/redis.yaml
     asserts:

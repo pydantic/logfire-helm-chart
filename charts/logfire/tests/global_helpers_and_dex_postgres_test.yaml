@@ -1,0 +1,1000 @@
+suite: global metadata, image.registry mirror, and postgres.dex helpers
+release:
+  name: lf
+  namespace: default
+set:
+  objectStore:
+    uri: s3://test-bucket
+  dev:
+    postgres:
+      enabled: true
+  public:
+    hostname: logfire.example.com
+tests:
+  # ==================== Global labels / annotations / podLabels / podAnnotations ====================
+
+  - it: propagates global labels, annotations, podLabels, and podAnnotations across workloads and migrations while letting per-workload keys win
+    set:
+      labels:
+        team: platform
+        override-me: global
+      annotations:
+        example.com/global: "true"
+        example.com/shared: global
+      podLabels:
+        cost-center: obs
+        pod-tier: global
+      podAnnotations:
+        sidecar.istio.io/nativeSidecar: "true"
+        example.com/pod-shared: global
+      migrations:
+        annotations:
+          example.com/pod-shared: migrations
+      logfire-backend:
+        labels:
+          override-me: backend
+        annotations:
+          example.com/shared: backend
+        podLabels:
+          pod-tier: backend
+        podAnnotations:
+          example.com/pod-shared: backend
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/logfire-worker.yaml
+      - templates/logfire-backend-migrations.yaml
+      - templates/logfire-backend-post-deploy-migrations.yaml
+      - templates/dex/deployment.yaml
+      - templates/redis.yaml
+    asserts:
+      - equal:
+          path: metadata.labels.team
+          value: platform
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.labels["override-me"]
+          value: backend
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.annotations["example.com/global"]
+          value: "true"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.annotations["example.com/shared"]
+          value: backend
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.metadata.labels["cost-center"]
+          value: obs
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.metadata.labels["pod-tier"]
+          value: backend
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.metadata.annotations["sidecar.istio.io/nativeSidecar"]
+          value: "true"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.metadata.annotations["example.com/pod-shared"]
+          value: backend
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.metadata.annotations["sidecar.istio.io/nativeSidecar"]
+          value: "true"
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.metadata.annotations["sidecar.istio.io/nativeSidecar"]
+          value: "true"
+        template: templates/logfire-backend-migrations.yaml
+      - equal:
+          path: spec.template.metadata.annotations["example.com/pod-shared"]
+          value: migrations
+        template: templates/logfire-backend-migrations.yaml
+      - equal:
+          path: spec.template.metadata.annotations["sidecar.istio.io/nativeSidecar"]
+          value: "true"
+        template: templates/logfire-backend-post-deploy-migrations.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - equal:
+          path: metadata.labels.team
+          value: platform
+        template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.metadata.annotations["sidecar.istio.io/nativeSidecar"]
+          value: "true"
+        template: templates/redis.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.annotations["example.com/global"]
+          value: "true"
+        template: templates/logfire-backend-migrations.yaml
+      - notExists:
+          path: metadata.annotations["sidecar.istio.io/nativeSidecar"]
+        template: templates/logfire-backend-migrations.yaml
+      - equal:
+          path: metadata.annotations["example.com/global"]
+          value: "true"
+        template: templates/logfire-backend-post-deploy-migrations.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - equal:
+          path: metadata.annotations["example.com/global"]
+          value: "true"
+        template: templates/logfire-backend-post-deploy-migrations.yaml
+        documentSelector:
+          path: kind
+          value: CronJob
+
+  - it: propagates global labels to all workloads, quotes non-string scalars, and omits keys cleared with null
+    set:
+      labels:
+        team: platform
+      podAnnotations:
+        example.com/bool: true
+        example.com/clear-me: global
+      logfire-backend:
+        podAnnotations:
+          example.com/clear-me: null
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/logfire-service.yaml
+      - templates/logfire-ff-ingest.yaml
+      - templates/logfire-frontend-service.yaml
+      - templates/logfire-otel-collector.yaml
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["example.com/bool"]
+          value: "true"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notExists:
+          path: spec.template.metadata.annotations["example.com/clear-me"]
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.labels.team
+          value: platform
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.labels.team
+          value: platform
+        template: templates/logfire-ff-ingest.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+      - equal:
+          path: metadata.labels.team
+          value: platform
+        template: templates/logfire-frontend-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.labels.team
+          value: platform
+        template: templates/logfire-otel-collector.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  # ==================== image.registry mirror override ====================
+
+  - it: rewrites all upstream and Docker Hub image repositories through image.registry without double-prefixing
+    set:
+      image:
+        registry: "123456789012.dkr.ecr.us-east-1.amazonaws.com/mirror/"
+      aiGateway:
+        enabled: true
+      dev:
+        postgres:
+          enabled: true
+        rustfs:
+          enabled: true
+        maildev:
+          enabled: true
+      haproxy:
+        image:
+          repository: "123456789012.dkr.ecr.us-east-1.amazonaws.com/mirror/custom-haproxy"
+          tag: "3.4"
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/logfire-ai-gateway.yaml
+      - templates/logfire-otel-collector.yaml
+      - templates/logfire-service.yaml
+      - templates/redis.yaml
+      - templates/dev-postgres.yaml
+      - templates/rustfs.yaml
+      - templates/maildev.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/mirror/pydantic-public-registries/logfire/logfire-backend-prod:'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/mirror/pydantic-public-registries/paig/gateway:'
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/mirror/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:'
+        template: templates/logfire-otel-collector.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "123456789012.dkr.ecr.us-east-1.amazonaws.com/mirror/custom-haproxy:3.4"
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/mirror/redis:'
+        template: templates/redis.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/mirror/postgres:'
+        template: templates/dev-postgres.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/mirror/rustfs/rustfs:'
+        template: templates/rustfs.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: '^123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/mirror/maildev/maildev:'
+        template: templates/maildev.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  # ==================== postgres.dex & postgres.existingSecret.dexPassword ====================
+
+  - it: configures Dex Postgres storage from postgres.dex with inline password extracted to Secret
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        dsn: postgresql://u:p@pg.internal:5432/crud
+        ffDsn: postgresql://u:p@pg.internal:5432/ff
+        dex:
+          host: pg.internal
+          port: 5433
+          user: dex_user
+          database: dex_db
+          password: super-secret-dex-pw
+          sslMode: verify-full
+          sslCaFile: /etc/ssl/ca.crt
+    templates:
+      - templates/dex/configmap.yaml
+      - templates/dex/deployment.yaml
+    asserts:
+      - template: templates/dex/configmap.yaml
+        hasDocuments:
+          count: 2
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'host: pg\.internal'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'port: 5433'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'user: dex_user'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'database: dex_db'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'mode: verify-full'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'caFile: /etc/ssl/ca\.crt'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'password: \$DEX_INLINE_STORAGE_PASSWORD'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 0
+        notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'super-secret-dex-pw'
+      - template: templates/dex/configmap.yaml
+        documentIndex: 1
+        equal:
+          path: data.DEX_INLINE_STORAGE_PASSWORD
+          value: c3VwZXItc2VjcmV0LWRleC1wdw==
+
+  - it: wires postgres.dex.password.valueFrom into DEX_DB_PASSWORD with zero Secrets
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-sec
+        dex:
+          host: pg.internal
+          user: dex_user
+          sslMode: require
+          password:
+            valueFrom:
+              secretKeyRef:
+                name: dex-db-sec
+                key: password
+    templates:
+      - templates/dex/configmap.yaml
+      - templates/dex/deployment.yaml
+    asserts:
+      - template: templates/dex/configmap.yaml
+        hasDocuments:
+          count: 1
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'password: \$DEX_DB_PASSWORD'
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEX_DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: dex-db-sec
+                key: password
+
+  - it: wires postgres.existingSecret.dexPassword (and reloader annotations) into logfire-dex with zero Secrets across chart
+    set:
+      dev:
+        postgres:
+          enabled: false
+        rustfs:
+          enabled: false
+      redis:
+        bundled:
+          enabled: false
+      secrets:
+        existingSecret:
+          name: one-shared-secret
+          annotations:
+            reloader.stakater.com/auto: "true"
+        shareExistingSecret: true
+      postgres:
+        dex:
+          host: pg.internal
+          user: dex_user
+          sslMode: require
+        existingSecret:
+          dexPassword: true
+    asserts:
+      - notEqual:
+          path: kind
+          value: Secret
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEX_DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: one-shared-secret
+                key: dexPassword
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        equal:
+          path: metadata.annotations["reloader.stakater.com/auto"]
+          value: "true"
+
+  - it: rejects conflicting postgres.dex.host and logfire-dex.config.storage.config.host
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-sec
+        dex:
+          host: pg-a.internal
+      logfire-dex:
+        config:
+          storage:
+            type: postgres
+            config:
+              host: pg-b.internal
+    asserts:
+      - failedTemplate:
+          errorPattern: 'Conflicting Dex Postgres host'
+
+  - it: rejects setting both postgres.dex.password and postgres.existingSecret.dexPassword
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-sec
+          dexPassword: true
+        dex:
+          host: pg.internal
+          password: literal-pw
+    asserts:
+      - failedTemplate:
+          errorPattern: 'Set either postgres\.dex\.password or postgres\.existingSecret\.dexPassword, not both'
+
+  - it: rejects postgres.existingSecret.dexPassword without an active postgres existingSecret
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        dsn: postgresql://u:p@pg.internal:5432/crud
+        ffDsn: postgresql://u:p@pg.internal:5432/ff
+        dex:
+          host: pg.internal
+        existingSecret:
+          dexPassword: true
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'postgres\.existingSecret\.dexPassword requires postgres\.existingSecret\.name'
+
+  - it: extracts literal postgres.dex.password starting with $ into Secret instead of leaking it into ConfigMap
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-sec
+        dex:
+          host: pg.internal
+          password: "$ecret123"
+    templates:
+      - templates/dex/configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'password: \$DEX_INLINE_STORAGE_PASSWORD'
+      - documentIndex: 0
+        notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '\$ecret123'
+      - documentIndex: 1
+        equal:
+          path: data.DEX_INLINE_STORAGE_PASSWORD
+          value: JGVjcmV0MTIz
+
+  - it: propagates distinct postgres.existingSecret.annotations onto logfire-dex when dexPassword is true
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        dex:
+          host: pg.internal
+        existingSecret:
+          name: pg-only-sec
+          dexPassword: true
+          annotations:
+            reloader.stakater.com/pg-only: "true"
+    templates:
+      - templates/dex/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: metadata.annotations["reloader.stakater.com/pg-only"]
+          value: "true"
+
+  - it: keeps postgres.dex passwordless even when dev.postgres.enabled is true
+    set:
+      dev:
+        postgres:
+          enabled: true
+      postgres:
+        dex:
+          host: external-pg.internal
+          password: null
+    templates:
+      - templates/dex/configmap.yaml
+      - templates/dex/deployment.yaml
+    asserts:
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'password: ""'
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEX_DB_PASSWORD
+          any: true
+
+  - it: rejects postgres.dex options set without postgres.dex.host
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-sec
+        dex:
+          sslMode: require
+      logfire-dex:
+        config:
+          storage:
+            type: postgres
+            config:
+              host: pg.internal
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'postgres\.dex\.host is required when setting other postgres\.dex\.\* options'
+
+  # ==================== auth.connectors + inline valueFrom & RUST_LOG map env ====================
+
+  - it: wires auth.connectors with inline valueFrom into logfire-dex env with zero Secrets across the entire chart
+    set:
+      dev:
+        postgres:
+          enabled: false
+        rustfs:
+          enabled: false
+      redis:
+        bundled:
+          enabled: false
+      secrets:
+        existingSecret:
+          name: one-shared-secret
+        shareExistingSecret: true
+      postgres:
+        dex:
+          host: pg.internal
+          user: dex_user
+          sslMode: require
+        existingSecret:
+          dexPassword: true
+      auth:
+        passwordLogin: false
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              issuer: https://acme.okta.com
+              clientID:
+                valueFrom:
+                  secretKeyRef:
+                    name: one-shared-secret
+                    key: okta-client-id
+              clientSecret:
+                valueFrom:
+                  secretKeyRef:
+                    name: one-shared-secret
+                    key: okta-client-secret
+              allowedGroups:
+                - static-group
+                - valueFrom:
+                    configMapKeyRef:
+                      name: idp-groups
+                      key: admin-group
+    asserts:
+      - notEqual:
+          path: kind
+          value: Secret
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'redirectURI: http://logfire\.example\.com/auth-api/callback'
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientID: \$DEX_CONN_0_CLIENTID_[0-9A-F]{8}'
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientSecret: \$DEX_CONN_0_CLIENTSECRET_[0-9A-F]{8}'
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: '- \$DEX_CONN_0_ALLOWEDGROUPS_[0-9A-F]{8}'
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            valueFrom:
+              secretKeyRef:
+                name: one-shared-secret
+                key: okta-client-secret
+          any: true
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            valueFrom:
+              configMapKeyRef:
+                name: idp-groups
+                key: admin-group
+          any: true
+
+  - it: extracts plain clientSecret from auth.connectors into dex inline secrets Secret
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              issuer: https://acme.okta.com
+              clientID: plain-id
+              clientSecret: plain-secret
+    templates:
+      - templates/dex/configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'plain-secret'
+      - documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientSecret: \$DEX_INLINE_CONN_0_CLIENTSECRET_[0-9A-F]{8}'
+
+  - it: rejects setting connectors in both auth.connectors and logfire-dex.config.connectors
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: a
+            name: A
+            config:
+              issuer: https://a.example.com
+      logfire-dex:
+        config:
+          connectors:
+            - type: oidc
+              id: b
+              name: B
+              config:
+                issuer: https://b.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: 'Set SSO connectors under auth\.connectors or logfire-dex\.config\.connectors, not both'
+
+  - it: rejects invalid valueFrom inside auth.connectors config
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              clientSecret:
+                valueFrom:
+                  secretKeyRef:
+                    name: only-name
+    asserts:
+      - failedTemplate:
+          errorPattern: 'connectors\[0\]\.config\.clientSecret: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key'
+
+  - it: rejects missing valueFrom wrapper inside auth.connectors config
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              clientSecret:
+                secretKeyRef:
+                  name: sec
+                  key: k
+    asserts:
+      - failedTemplate:
+          errorPattern: 'connectors\[0\]\.config\.clientSecret: set a string, or only valueFrom'
+
+  - it: rejects auth.connectors valueFrom when DEX_EXPAND_ENV is disabled (without dev Postgres)
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-sec
+        dex:
+          host: pg.internal
+          password: null
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              clientSecret:
+                valueFrom:
+                  secretKeyRef:
+                    name: sec
+                    key: k
+      logfire-dex:
+        env:
+          DEX_EXPAND_ENV: "false"
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'DEX_EXPAND_ENV'
+
+  - it: merges extra map env entries onto logfire-ff-ingest and logfire-ff-ingest-processor without dropping RUST_LOG
+    set:
+      logfire-ff-ingest:
+        env:
+          FF_PG_POOL_MAX_CONNECTIONS: "16"
+      logfire-ff-ingest-processor:
+        env:
+          FF_PG_POOL_MAX_CONNECTIONS: "16"
+    templates:
+      - templates/logfire-ff-ingest.yaml
+      - templates/logfire-ff-ingest-processor.yaml
+    asserts:
+      - template: templates/logfire-ff-ingest.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUST_LOG
+            value: warn,otel::tracing=info
+      - template: templates/logfire-ff-ingest.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_PG_POOL_MAX_CONNECTIONS
+            value: "16"
+      - template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUST_LOG
+            value: warn,otel::tracing=info
+      - template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_PG_POOL_MAX_CONNECTIONS
+            value: "16"
+
+  - it: omits Dex CRD Role and RoleBinding when Dex uses default postgres storage
+    templates:
+      - templates/dex/rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - documentIndex: 0
+        isKind:
+          of: ServiceAccount
+      - documentIndex: 0
+        equal:
+          path: metadata.name
+          value: logfire-dex
+
+  - it: renders Dex CRD Role and RoleBinding when Dex uses kubernetes storage
+    set:
+      logfire-dex:
+        config:
+          storage:
+            type: Kubernetes
+    templates:
+      - templates/dex/rbac.yaml
+    asserts:
+      - hasDocuments:
+          count: 3
+      - documentIndex: 0
+        isKind:
+          of: ServiceAccount
+      - documentIndex: 1
+        isKind:
+          of: Role
+      - documentIndex: 1
+        contains:
+          path: rules
+          content:
+            apiGroups: ["dex.coreos.com"]
+            resources: ["*"]
+            verbs: ["*"]
+      - documentIndex: 2
+        isKind:
+          of: RoleBinding
+
+  - it: drops deprecated extensions/replicasets from logfire-otel-collector Role
+    templates:
+      - templates/logfire-otel-collector.yaml
+    documentSelector:
+      path: kind
+      value: Role
+    asserts:
+      - equal:
+          path: metadata.name
+          value: logfire-otel-collector
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "watch", "list"]
+            - apiGroups: ["apps"]
+              resources: ["replicasets", "deployments", "statefulsets", "daemonsets"]
+              verbs: ["get", "list", "watch"]
+
+  - it: sets activeDeadlineSeconds on the in-cluster TLS wait hook Job
+    set:
+      inClusterTls:
+        enabled: true
+        certs:
+          mode: certManager
+      dev:
+        certManager:
+          enabled: true
+    templates:
+      - templates/logfire-incluster-tls-wait-hook.yaml
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 1800
+
+  - it: comma-joins Reloader list annotations across global, secret sources, and per-workload layers and clears on null
+    set:
+      annotations:
+        configmap.reloader.stakater.com/reload: "global-cm"
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-secret
+          annotations:
+            secret.reloader.stakater.com/reload: "pg-secret, shared-secret"
+      secrets:
+        existingSecret:
+          name: app-secret
+          annotations:
+            secret.reloader.stakater.com/reload: "shared-secret, app-secret"
+      logfire-backend:
+        annotations:
+          secret.reloader.stakater.com/reload: "extra-secret"
+          configmap.reloader.stakater.com/reload: "backend-cm, global-cm"
+      logfire-worker:
+        annotations:
+          secret.reloader.stakater.com/reload: null
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/logfire-worker.yaml
+    asserts:
+      - template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        equal:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+          value: "pg-secret,shared-secret,app-secret,extra-secret"
+      - template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        equal:
+          path: metadata.annotations["configmap.reloader.stakater.com/reload"]
+          value: "global-cm,backend-cm"
+      - template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        isNull:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]

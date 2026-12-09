@@ -1,128 +1,79 @@
-suite: 0.16 unified values API consolidation
+suite: 0.17 canonical values API and removed legacy key guards
 release:
-  name: logfire
-  namespace: logfire
+  name: lf
+  namespace: default
 set:
   objectStore:
     uri: s3://test-bucket
+  dev:
+    postgres:
+      enabled: true
+  public:
+    hostname: logfire.example.com
 tests:
-  # ==================== Postgres ====================
-  - it: wires postgres.dsn, ffDsn, sessionDsn, and ffSessionDsn into the postgres secret
+  # ==================== Canonical 0.17 domain API ====================
+
+  - it: renders postgres.* values directly into the managed Secret and migration Jobs
     set:
       postgres:
-        dsn: postgresql://app:pw@pg-pool:6432/crud
-        ffDsn: postgresql://app:pw@pg-pool:6432/ff
-        sessionDsn: postgresql://app:pw@pg-direct:5432/crud
-        ffSessionDsn: postgresql://app:pw@pg-direct:5432/ff
+        dsn: postgresql://u:p@pg.internal:5432/crud
+        ffDsn: postgresql://u:p@pg.internal:5432/ff
+        sessionDsn: postgresql://u:p@pg-direct.internal:5432/crud
+        ffSessionDsn: postgresql://u:p@pg-direct.internal:5432/ff
     templates:
       - templates/secrets.yaml
-    documentSelector:
-      path: metadata.name
-      value: logfire-pg
+      - templates/logfire-backend-migrations.yaml
+      - templates/logfire-backend.yaml
     asserts:
       - equal:
           path: data.postgresDsn
-          decodeBase64: true
-          value: postgresql://app:pw@pg-pool:6432/crud
+          value: cG9zdGdyZXNxbDovL3U6cEBwZy5pbnRlcm5hbDo1NDMyL2NydWQ=
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: lf-logfire-pg
       - equal:
           path: data.postgresFFDsn
-          decodeBase64: true
-          value: postgresql://app:pw@pg-pool:6432/ff
-      - equal:
-          path: data.postgresSessionDsn
-          decodeBase64: true
-          value: postgresql://app:pw@pg-direct:5432/crud
-      - equal:
-          path: data.postgresFFSessionDsn
-          decodeBase64: true
-          value: postgresql://app:pw@pg-direct:5432/ff
-
-  - it: wires postgres.existingSecret into workloads and suppresses chart-managed postgres secret
-    set:
-      postgres:
-        existingSecret:
-          enabled: true
-          name: external-pg
-          annotations:
-            reloader.stakater.com/auto: "true"
-          sessionDsn: true
-          ffSessionDsn: true
-    templates:
-      - templates/logfire-backend.yaml
-    documentSelector:
-      path: kind
-      value: Deployment
-    asserts:
-      - equal:
-          path: metadata.annotations["reloader.stakater.com/auto"]
-          value: "true"
+          value: cG9zdGdyZXNxbDovL3U6cEBwZy5pbnRlcm5hbDo1NDMyL2Zm
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: lf-logfire-pg
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: CRUD_PG_DSN
             valueFrom:
               secretKeyRef:
-                name: external-pg
-                key: postgresDsn
+                name: lf-logfire-pg
+                key: postgresSessionDsn
+        template: templates/logfire-backend-migrations.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CRUD_PG_TOPOLOGY
+            value: pgbouncer
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
 
-  - it: rejects conflicting postgres.dsn and legacy postgresDsn
-    set:
-      postgres:
-        dsn: postgresql://new:pw@pg/crud
-      postgresDsn: postgresql://old:pw@pg/crud
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'Set postgres\.dsn or legacy postgresDsn, not both'
-
-  - it: allows postgres.dsn override when legacy postgresDsn holds the 0.15 default (reuse-values)
-    set:
-      postgres:
-        dsn: postgresql://new:pw@pg/crud
-      postgresDsn: postgresql://postgres:postgres@logfire-postgres:5432/crud
-    templates:
-      - templates/secrets.yaml
-    documentSelector:
-      path: metadata.name
-      value: logfire-pg
-    asserts:
-      - equal:
-          path: data.postgresDsn
-          decodeBase64: true
-          value: postgresql://new:pw@pg/crud
-
-  - it: rejects conflicting postgres.existingSecret and legacy postgresSecret
-    set:
-      postgres:
-        existingSecret:
-          enabled: true
-          name: new-pg
-      postgresSecret:
-        enabled: true
-        name: old-pg
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'Set postgres\.existingSecret or legacy postgresSecret, not both'
-
-  # ==================== Redis ====================
-  - it: wires redis.dsn, redis.token, redis.usage, and redis.bundled.enabled=false
+  - it: renders redis.* values including token/usage roles, prefixes, and bundled toggle
     set:
       redis:
-        dsn: rediss://shared.redis:6379
+        dsn: redis://shared.internal:6379
         token:
-          dsn: rediss://token.redis:6379
+          dsn: redis://token.internal:6379
           prefix: "tok:"
         usage:
-          dsn: rediss://usage.redis:6379
-          prefix: "usg:"
+          dsn: redis://usage.internal:6379
+          prefix: "use:"
         bundled:
           enabled: false
     templates:
       - templates/redis.yaml
       - templates/secrets.yaml
+      - templates/logfire-backend.yaml
       - templates/logfire-ff-config.yaml
     asserts:
       - hasDocuments:
@@ -130,28 +81,25 @@ tests:
         template: templates/redis.yaml
       - equal:
           path: data.sharedDsn
-          decodeBase64: true
-          value: rediss://shared.redis:6379
+          value: cmVkaXM6Ly9zaGFyZWQuaW50ZXJuYWw6NjM3OQ==
         template: templates/secrets.yaml
         documentSelector:
           path: metadata.name
-          value: logfire-redis-dsns
+          value: lf-logfire-redis-dsns
       - equal:
           path: data.tokenDsn
-          decodeBase64: true
-          value: rediss://token.redis:6379
+          value: cmVkaXM6Ly90b2tlbi5pbnRlcm5hbDo2Mzc5
         template: templates/secrets.yaml
         documentSelector:
           path: metadata.name
-          value: logfire-redis-dsns
+          value: lf-logfire-redis-dsns
       - equal:
           path: data.usageDsn
-          decodeBase64: true
-          value: rediss://usage.redis:6379
+          value: cmVkaXM6Ly91c2FnZS5pbnRlcm5hbDo2Mzc5
         template: templates/secrets.yaml
         documentSelector:
           path: metadata.name
-          value: logfire-redis-dsns
+          value: lf-logfire-redis-dsns
       - equal:
           path: data.FF_TOKEN_REDIS_PREFIX
           value: "tok:"
@@ -161,81 +109,53 @@ tests:
           value: logfire-ff-base-config
       - equal:
           path: data.FF_USAGE_REDIS_PREFIX
-          value: "usg:"
+          value: "use:"
         template: templates/logfire-ff-config.yaml
         documentSelector:
           path: metadata.name
           value: logfire-ff-base-config
-
-  - it: allows redis.bundled.enabled=false when legacy logfire-redis.enabled=true (reuse-values)
-    set:
-      redis:
-        dsn: rediss://external.redis:6379
-        bundled:
-          enabled: false
-      logfire-redis:
-        enabled: true
-    templates:
-      - templates/redis.yaml
-    asserts:
-      - hasDocuments:
-          count: 0
-
-  - it: rejects conflicting redis.dsn and legacy redisDsn
-    set:
-      redis:
-        dsn: rediss://new.redis:6379
-      redisDsn: rediss://old.redis:6379
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'Set redis\.dsn or legacy redisDsn, not both'
-
-  # ==================== Admin & Auth ====================
-  - it: wires admin.email, admin.existingSecret, admin.apiKeys, and auth.* into backend
-    set:
-      admin:
-        email: ops@acme.com
-        existingSecret:
-          enabled: true
-          name: external-admin
-        apiKeys:
-          - name: ci-bot
-            scopes: ["instance:admin"]
-            secretName: ci-secret
-            secretKey: token
-      auth:
-        allowOrganizationCreation: false
-        groupOrganizationMapping:
-          - group_id: eng-group
-            organization_roles:
-              - organization_name: acme
-                role: admin
-    templates:
-      - templates/secrets.yaml
-      - templates/logfire-backend.yaml
-    asserts:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: ADMIN_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: external-admin
-                key: logfire-admin-password
+            name: TOKEN_REDIS_PREFIX
+            value: "tok:"
         template: templates/logfire-backend.yaml
         documentSelector:
           path: kind
           value: Deployment
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ADMIN_API_KEY_0
-            valueFrom:
-              secretKeyRef:
-                name: ci-secret
-                key: token
+
+  - it: renders admin.* and auth.* values directly on the backend (including admin.groups and breakGlassToken=false)
+    set:
+      admin:
+        groups:
+          - platform-admins
+        breakGlassToken: false
+        apiKeys:
+          - name: ci
+            scopes: ["instance:admin"]
+            secretName: acme-keys
+            secretKey: token
+      auth:
+        allowOrganizationCreation: false
+        groupOrganizationMapping:
+          - group_id: eng
+            organization_roles:
+              - organization_name: acme
+                role: admin
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/secrets.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name == "BOOTSTRAPPED_ORGANIZATIONS")].value
+          pattern: '"admin_user_email":"system@logfire\.internal"'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name == "BOOTSTRAPPED_ORGANIZATIONS")].value
+          pattern: 'permanent_frontend_token|admin_user_password|admin_user_totp'
         template: templates/logfire-backend.yaml
         documentSelector:
           path: kind
@@ -253,49 +173,32 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: GROUP_ORGANIZATION_MAPPING
-            value: '[{"group_id":"eng-group","organization_roles":[{"organization_name":"acme","role":"admin"}]}]'
+            value: '[{"group_id":"eng","organization_roles":[{"organization_name":"acme","role":"admin"}]},{"group_id":"platform-admins","organization_roles":[{"organization_name":"logfire-meta","role":"admin"}]}]'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: META_FRONTEND_TOKEN
+          any: true
         template: templates/logfire-backend.yaml
         documentSelector:
           path: kind
           value: Deployment
 
-  - it: rejects conflicting admin.email and legacy adminEmail
+  - it: renders aiGateway.* and mcp.enabled=false cleanly
     set:
-      admin:
-        email: new@acme.com
-      adminEmail: old@acme.com
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'Set admin\.email or legacy adminEmail, not both'
-
-  - it: rejects conflicting auth.allowOrganizationCreation and legacy allowOrganizationCreation
-    set:
-      auth:
-        allowOrganizationCreation: true
-      allowOrganizationCreation: false
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'Set auth\.allowOrganizationCreation or legacy allowOrganizationCreation, not both'
-
-  # ==================== AI Gateway & Remote MCP ====================
-  - it: wires aiGateway.* and mcp.enabled=false across gateway, haproxy, and remote-mcp
-    set:
-      public:
-        hostname: logfire.acme.com
-        tls: true
       aiGateway:
         enabled: true
         proxyTimeout: 900s
         oauth:
-          resourceUrl: https://gateway.acme.com/proxy
-          issuer: https://auth.acme.com
+          resourceUrl: https://gw.acme.example/proxy
+          issuer: https://id.acme.example
         existingSecret:
           enabled: true
-          name: external-gw
+          name: acme-gateway
       mcp:
         enabled: false
     templates:
@@ -309,20 +212,8 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: GATEWAY_ENCRYPTION_KEY
-            valueFrom:
-              secretKeyRef:
-                key: key
-                name: external-gw
-        template: templates/logfire-ai-gateway.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
             name: GATEWAY_OAUTH_RESOURCE_URL
-            value: https://gateway.acme.com/proxy
+            value: https://gw.acme.example/proxy
         template: templates/logfire-ai-gateway.yaml
         documentSelector:
           path: kind
@@ -331,7 +222,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: GATEWAY_OAUTH_ISSUER
-            value: https://auth.acme.com
+            value: https://id.acme.example
         template: templates/logfire-ai-gateway.yaml
         documentSelector:
           path: kind
@@ -345,149 +236,43 @@ tests:
           pattern: 'backend logfire-remote-mcp'
         template: templates/logfire-service-config.yaml
 
-  - it: rejects conflicting aiGateway.proxyTimeout and legacy logfire-ai-gateway.proxyTimeout
-    set:
-      aiGateway:
-        enabled: true
-        proxyTimeout: 900s
-      logfire-ai-gateway:
-        proxyTimeout: 300s
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'Set aiGateway\.proxyTimeout or legacy logfire-ai-gateway\.proxyTimeout, not both'
-
-  # ==================== Telemetry, Fusionfire & SMTP ====================
-  - it: wires telemetry.collector, telemetry.resourceAttributes, and telemetry.traceSampleRatio
+  - it: renders telemetry.* (including traceSampleRatio 0), fusionfire.*, and smtp.*
     set:
       telemetry:
         resourceAttributes:
-          deployment.environment.name: prod
-        traceSampleRatio: 0.25
+          deployment.environment: prod
+        traceSampleRatio: 0
         collector:
           debug:
             enabled: true
-          selfMetricsPort: 9999
-          image:
-            repository: custom.registry/otelcol
-            tag: "1.2.3"
-          prometheus:
-            enabled: true
-            port: 9091
-    templates:
-      - templates/logfire-validate-config.yaml
-      - templates/logfire-otel-collector.yaml
-      - templates/logfire-otel-collector-cfg.yaml
-      - templates/logfire-worker.yaml
-    asserts:
-      - equal:
-          path: spec.template.spec.containers[0].image
-          value: custom.registry/otelcol:1.2.3
-        template: templates/logfire-otel-collector.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - contains:
-          path: spec.ports
-          content:
-            protocol: TCP
-            port: 9091
-            targetPort: 9091
-            name: prometheus-http
-        template: templates/logfire-otel-collector.yaml
-        documentSelector:
-          path: kind
-          value: Service
-      - matchRegex:
-          path: data["otel-collector-config.yaml"]
-          pattern: 'exporters: \[debug, otlp_http\]'
-        template: templates/logfire-otel-collector-cfg.yaml
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: OTEL_TRACES_SAMPLER_ARG
-            value: "0.25"
-        template: templates/logfire-worker.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - matchRegex:
-          path: spec.template.spec.containers[0].env[?(@.name=="OTEL_RESOURCE_ATTRIBUTES")].value
-          pattern: 'deployment\.environment\.name=prod'
-        template: templates/logfire-worker.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-
-  - it: rejects conflicting telemetry.collector and legacy otel_collector fields
-    set:
-      telemetry:
-        collector:
-          selfMetricsPort: 9998
-      otel_collector:
-        selfMetricsPort: 9999
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: 'Set telemetry\.collector\.selfMetricsPort or legacy otel_collector\.selfMetricsPort, not both'
-
-  - it: wires fusionfire.forceConsoleLogging and fusionfire.materializedViews
-    set:
       fusionfire:
         forceConsoleLogging: true
         materializedViews:
           initialBackfillWindow: 7d
-          minSourceBytes: 10gb
+          minSourceBytes: 1gb
           derivedMembers: true
           derivedBaseReads: true
-    templates:
-      - templates/logfire-ff-config.yaml
-      - templates/logfire-ff-bcache.yaml
-    asserts:
-      - equal:
-          path: data.FF_FORCE_CONSOLE_LOGGING
-          value: "true"
-        template: templates/logfire-ff-config.yaml
-        documentSelector:
-          path: metadata.name
-          value: logfire-ff-base-config
-      - equal:
-          path: data.FF_MV_INITIAL_BACKFILL_WINDOW
-          value: "7d"
-        template: templates/logfire-ff-config.yaml
-        documentSelector:
-          path: metadata.name
-          value: logfire-ff-base-config
-      - equal:
-          path: data.FF_DERIVED_MV_MEMBERS
-          value: "true"
-        template: templates/logfire-ff-config.yaml
-        documentSelector:
-          path: metadata.name
-          value: logfire-ff-base-config
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: FF_FORCE_CONSOLE_LOGGING
-            value: "true"
-        template: templates/logfire-ff-bcache.yaml
-        documentSelector:
-          path: kind
-          value: StatefulSet
-
-  - it: wires smtp.useTls and smtp.validateCerts into worker and task-runner
-    set:
       smtp:
-        host: smtp.acme.com
-        fromAddress: logfire@acme.com
+        host: smtp.acme.example
+        fromAddress: noreply@acme.example
         useTls: true
         validateCerts: false
     templates:
       - templates/logfire-worker.yaml
-      - templates/logfire-task-runner.yaml
+      - templates/logfire-ff-config.yaml
+      - templates/logfire-ff-bcache.yaml
+      - templates/logfire-otel-collector.yaml
+      - templates/logfire-otel-collector-cfg.yaml
     asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_TRACES_SAMPLER_ARG
+            value: "0"
+        template: templates/logfire-worker.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
       - contains:
           path: spec.template.spec.containers[0].env
           content:
@@ -502,267 +287,596 @@ tests:
           content:
             name: SMTP_VALIDATE_CERTS
             value: "false"
-        template: templates/logfire-task-runner.yaml
+        template: templates/logfire-worker.yaml
         documentSelector:
           path: kind
           value: Deployment
+      - equal:
+          path: data.FF_FORCE_CONSOLE_LOGGING
+          value: "true"
+        template: templates/logfire-ff-config.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-ff-base-config
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_FORCE_CONSOLE_LOGGING
+            value: "true"
+        template: templates/logfire-ff-bcache.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: deployment.environment=prod
+        template: templates/logfire-otel-collector.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: "exporters:\\n +debug:"
+        template: templates/logfire-otel-collector-cfg.yaml
 
-  - it: rejects conflicting smtp.validateCerts and legacy smtp.validate_certs
+  # ==================== public.tls / ingress.tls / gateway.tls ====================
+
+  - it: rejects gateway.tls=true when public.tls=false even if gateway.enabled=false
     set:
-      smtp:
-        host: smtp.acme.com
-        fromAddress: logfire@acme.com
-        validateCerts: true
-        validate_certs: false
+      public:
+        hostname: logfire.example.com
+        tls: false
+      gateway:
+        enabled: false
+        tls: true
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorPattern: 'Set smtp\.validateCerts or legacy smtp\.validate_certs, not both'
+          errorPattern: "public.tls is false, so gateway.tls cannot be true"
 
-  # ==================== NOTES.txt deprecation warnings ====================
-  - it: emits zero deprecation warnings on clean 0.16 values
+  - it: allows public.tls=true with gateway.tls=false for upstream TLS termination on Gateway
     set:
       public:
-        hostname: logfire.acme.com
+        hostname: logfire.example.com
         tls: true
-      postgres:
-        dsn: postgresql://app:pw@pg/crud
-        ffDsn: postgresql://app:pw@pg/ff
-      redis:
-        dsn: rediss://redis:6379
-        bundled:
-          enabled: false
-      admin:
-        email: ops@acme.com
-      auth:
-        allowOrganizationCreation: false
-      aiGateway:
-        enabled: true
-        proxyTimeout: 900s
-      mcp:
-        enabled: true
-      telemetry:
-        traceSampleRatio: 0.1
-        collector:
-          selfMetricsPort: 9999
-      fusionfire:
-        forceConsoleLogging: true
-      smtp:
-        host: smtp.acme.com
-        fromAddress: logfire@acme.com
-        useTls: true
-    templates:
-      - templates/NOTES.txt
-    asserts:
-      - notMatchRegexRaw:
-          pattern: 'DEPRECATION WARNINGS'
-      - matchRegexRaw:
-          pattern: 'The email address used is ops@acme\.com\.'
-
-  - it: emits deprecation warnings in NOTES.txt when legacy keys are set
-    set:
       ingress:
+        enabled: false
+      gateway:
         enabled: true
-        hostnames: ["logfire.acme.com"]
-        tls: true
-      postgresDsn: postgresql://app:pw@pg/crud
-      redisDsn: rediss://redis:6379
-      adminEmail: legacy@acme.com
-      allowOrganizationCreation: false
-      logfire-ai-gateway:
-        enabled: true
-      otel_collector:
-        selfMetricsPort: 9999
-      fusionfireForceConsoleLogging: true
-      smtp:
-        host: smtp.acme.com
-        fromAddress: logfire@acme.com
-        use_tls: true
+        create: true
+        gatewayClassName: istio
+        tls: false
     templates:
-      - templates/NOTES.txt
-    asserts:
-      - matchRegexRaw:
-          pattern: 'DEPRECATION WARNINGS'
-      - matchRegexRaw:
-          pattern: '`ingress\.hostnames` -> use `public\.hostname` and `public\.aliases`'
-      - matchRegexRaw:
-          pattern: '`postgresDsn` -> use `postgres\.dsn`'
-      - matchRegexRaw:
-          pattern: '`redisDsn` -> use `redis\.dsn`'
-      - matchRegexRaw:
-          pattern: '`adminEmail` -> use `admin\.email`'
-      - matchRegexRaw:
-          pattern: '`logfire-ai-gateway\.enabled` -> use `aiGateway\.enabled`'
-      - matchRegexRaw:
-          pattern: '`otel_collector` -> use `telemetry\.collector`'
-      - matchRegexRaw:
-          pattern: '`fusionfireForceConsoleLogging` -> use `fusionfire\.forceConsoleLogging`'
-      - matchRegexRaw:
-          pattern: '`smtp\.use_tls` -> use `smtp\.useTls`'
-
-  - it: supports --reuse-values upgrades when new 0.16 top-level blocks are absent
-    set:
-      postgres: null
-      redis: null
-      admin: null
-      aiGateway: null
-      mcp: null
-      telemetry: null
-      fusionfire: null
-      postgresDsn: postgresql://legacy:pw@pg/crud
-      postgresFFDsn: postgresql://legacy:pw@pg/ff
-      redisDsn: rediss://legacy.redis:6379
-      adminEmail: legacy@acme.com
-      logfire-ai-gateway:
-        enabled: true
-        proxyTimeout: 450s
-      logfire-remote-mcp:
-        enabled: true
-      otel_collector:
-        selfMetricsPort: 8888
-      fusionfireForceConsoleLogging: false
-    templates:
-      - templates/logfire-validate-config.yaml
+      - templates/logfire-gateway.yaml
       - templates/logfire-backend.yaml
-      - templates/logfire-otel-collector-cfg.yaml
-      - templates/logfire-service-config.yaml
     asserts:
+      - equal:
+          path: spec.listeners[0].protocol
+          value: HTTP
+        template: templates/logfire-gateway.yaml
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: GATEWAY_BASE_URL
-            value: http://logfire-ai-gateway:8788
+            name: FRONTEND_HOST
+            value: "https://logfire.example.com"
         template: templates/logfire-backend.yaml
         documentSelector:
           path: kind
           value: Deployment
-      - matchRegex:
-          path: data["haproxy.cfg"]
-          pattern: 'timeout server 450s'
-        template: templates/logfire-service-config.yaml
-      - matchRegex:
-          path: data["otel-collector-config.yaml"]
-          pattern: 'endpoint: http://logfire-ff-ingest:8012'
-        template: templates/logfire-otel-collector-cfg.yaml
 
-  # ==================== Independent review regression tests ====================
-  - it: lets redis.bundled settings override carried-over 0.15 logfire-redis defaults
+  # ==================== --reuse-values safety from 0.16.0 ====================
+
+  - it: tolerates all untouched 0.16.0 default placeholders carried forward by --reuse-values
     set:
-      redis:
-        bundled:
-          image:
-            tag: "7.4"
-          persistence:
-            enabled: true
-            size: 5Gi
-          livenessProbe: null
-      logfire-redis:
+      public:
+        hostname: logfire.example.com
+        tls: true
+      ingress:
         enabled: true
+        tls: false
+        hostnames:
+          - logfire.example.com
+      gateway:
+        enabled: false
+        hostnames: []
+        maildevHostname: ""
+      postgresDsn: null
+      postgresFFDsn: null
+      postgresSessionDsn: null
+      postgresFFSessionDsn: null
+      postgresSecret:
+        enabled: false
+        name: ""
+        annotations: {}
+        sessionDsn: false
+        ffSessionDsn: false
+      redisDsn: null
+      tokenRedis:
+        dsn: ""
+        prefix: ""
+      usageRedis:
+        dsn: ""
+        prefix: ""
+      redisSecret:
+        enabled: false
+        name: ""
+        annotations: {}
+      logfire-redis: {}
+      adminEmail: null
+      adminSecret:
+        enabled: false
+        name: ""
+        annotations: {}
+      adminApiKeys: []
+      allowOrganizationCreation: null
+      groupOrganizationMapping: []
+      logfire-ai-gateway:
+        enabled: null
+        proxyTimeout: null
+      aiGatewayOauth:
+        resourceUrl: ""
+        issuer: ""
+      existingGatewaySecret:
+        enabled: false
+        name: ""
+        annotations: {}
+      logfire-remote-mcp:
+        enabled: null
+      otelResourceAttributes: {}
+      otelTraceSampleRatio: null
+      otel_collector:
         image:
-          repository: redis
-          tag: "7.2"
+          repository: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib
+          tag: "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806"
           pullPolicy: IfNotPresent
-        persistence:
-          enabled: false
-          existingClaim: ""
-          storageClassName: ""
-          accessModes:
-            - ReadWriteOnce
-          size: 1Gi
-          annotations: {}
-    templates:
-      - templates/redis.yaml
-    asserts:
-      - equal:
-          path: spec.template.spec.containers[0].image
-          value: redis:7.4
-        documentSelector:
-          path: kind
-          value: Deployment
-      - isNull:
-          path: spec.template.spec.containers[0].livenessProbe
-        documentSelector:
-          path: kind
-          value: Deployment
-      - equal:
-          path: spec.resources.requests.storage
-          value: 5Gi
-        documentSelector:
-          path: kind
-          value: PersistentVolumeClaim
-
-  - it: rejects conflicting redis.bundled and legacy logfire-redis settings
-    set:
-      redis:
-        bundled:
-          image:
-            tag: "7.4"
-      logfire-redis:
-        image:
-          tag: "7.0"
+      fusionfireForceConsoleLogging: null
+      fusionfireMaterializedViews: {}
+      smtp:
+        use_tls: null
+        validate_certs: null
     templates:
       - templates/logfire-validate-config.yaml
     asserts:
-      - failedTemplate:
-          errorPattern: 'Set redis\.bundled\.image or legacy logfire-redis\.image, not both'
+      - notFailedTemplate: {}
 
-  - it: defaults bundled redis enabled to true when redis block is absent and legacy logfire-redis omits enabled
+  # ==================== Removed 0.15 legacy key rejection ====================
+
+  - it: rejects removed ingress.hostnames
     set:
-      redis: null
-      redisDsn: redis://logfire-redis:6379
-      logfire-redis:
-        resources:
-          cpu: "100m"
-          memory: "128Mi"
-    templates:
-      - templates/redis.yaml
+      ingress:
+        hostnames: [custom.example.com]
+    templates: [templates/logfire-validate-config.yaml]
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.cpu
-          value: "100m"
+      - failedTemplate:
+          errorPattern: "ingress.hostnames was removed in chart 0.17.0. Set public.hostname and public.aliases instead."
+
+  - it: rejects removed ingress.maildevHostname
+    set:
+      ingress:
+        maildevHostname: mail.example.com
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "ingress.maildevHostname was removed in chart 0.17.0. Set dev.maildev.hostname instead."
+
+  - it: rejects removed gateway.hostnames
+    set:
+      gateway:
+        hostnames: [custom.example.com]
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "gateway.hostnames was removed in chart 0.17.0. Set public.hostname and public.aliases instead."
+
+  - it: rejects removed gateway.maildevHostname
+    set:
+      gateway:
+        maildevHostname: mail.example.com
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "gateway.maildevHostname was removed in chart 0.17.0. Set dev.maildev.hostname instead."
+
+  - it: rejects removed postgresDsn
+    set:
+      postgresDsn: postgresql://pg/crud
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "postgresDsn was removed in chart 0.17.0. Set postgres.dsn instead."
+
+  - it: rejects removed postgresFFDsn
+    set:
+      postgresFFDsn: postgresql://pg/ff
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "postgresFFDsn was removed in chart 0.17.0. Set postgres.ffDsn instead."
+
+  - it: rejects removed postgresSessionDsn
+    set:
+      postgresSessionDsn: postgresql://pg/crud-session
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "postgresSessionDsn was removed in chart 0.17.0. Set postgres.sessionDsn instead."
+
+  - it: rejects removed postgresFFSessionDsn
+    set:
+      postgresFFSessionDsn: postgresql://pg/ff-session
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "postgresFFSessionDsn was removed in chart 0.17.0. Set postgres.ffSessionDsn instead."
+
+  - it: rejects removed postgresSecret
+    set:
+      postgresSecret:
+        enabled: true
+        name: pg-dsns
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "postgresSecret was removed in chart 0.17.0. Set postgres.existingSecret instead."
+
+  - it: rejects removed redisDsn
+    set:
+      redisDsn: redis://custom:6379
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "redisDsn was removed in chart 0.17.0. Set redis.dsn instead."
+
+  - it: rejects removed tokenRedis
+    set:
+      tokenRedis:
+        prefix: "tok:"
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "tokenRedis was removed in chart 0.17.0. Set redis.token instead."
+
+  - it: rejects removed usageRedis
+    set:
+      usageRedis:
+        dsn: redis://usage:6379
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "usageRedis was removed in chart 0.17.0. Set redis.usage instead."
+
+  - it: rejects removed redisSecret
+    set:
+      redisSecret:
+        enabled: true
+        name: redis-dsns
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "redisSecret was removed in chart 0.17.0. Set redis.existingSecret instead."
+
+  - it: rejects removed logfire-redis
+    set:
+      logfire-redis:
+        enabled: false
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "logfire-redis was removed in chart 0.17.0. Move its settings to redis.bundled."
+
+  - it: rejects removed adminEmail
+    set:
+      adminEmail: old@example.com
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "adminEmail was removed in chart 0.17.0. New installs can omit it"
+
+  - it: allows overriding admin.email (including apostrophes) for 0.16.x upgrades while defaulting to system@logfire.internal
+    set:
+      admin:
+        email: "o'brien@acme.example"
+    templates: [templates/logfire-backend.yaml]
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name == "BOOTSTRAPPED_ORGANIZATIONS")].value
+          pattern: '"admin_user_email":"o''brien@acme\.example"'
+
+  - it: rejects removed adminSecret
+    set:
+      adminSecret:
+        enabled: true
+        name: admin-sec
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "adminSecret was removed in chart 0.17.0. The chart no longer creates or passes bootstrap admin password/TOTP Secrets"
+
+  - it: rejects removed admin.existingSecret
+    set:
+      admin:
+        existingSecret:
+          enabled: true
+          name: admin-sec
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "admin.existingSecret was removed in chart 0.17.0. The chart no longer creates or passes bootstrap admin password/TOTP Secrets"
+
+  - it: rejects removed adminApiKeys
+    set:
+      adminApiKeys:
+        - name: ci
+          scopes: ["instance:admin"]
+          secretName: s
+          secretKey: k
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "adminApiKeys was removed in chart 0.17.0. Set admin.apiKeys instead."
+
+  - it: rejects removed allowOrganizationCreation
+    set:
+      allowOrganizationCreation: false
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "allowOrganizationCreation was removed in chart 0.17.0. Set auth.allowOrganizationCreation instead."
+
+  - it: rejects removed groupOrganizationMapping
+    set:
+      groupOrganizationMapping:
+        - group_id: g
+          organization_roles:
+            - organization_name: o
+              role: member
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "groupOrganizationMapping was removed in chart 0.17.0. Set auth.groupOrganizationMapping instead."
+
+  - it: rejects removed logfire-ai-gateway.enabled
+    set:
+      logfire-ai-gateway:
+        enabled: true
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "logfire-ai-gateway.enabled was removed in chart 0.17.0. Set aiGateway.enabled instead."
+
+  - it: rejects removed logfire-ai-gateway.proxyTimeout
+    set:
+      logfire-ai-gateway:
+        proxyTimeout: 300s
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "logfire-ai-gateway.proxyTimeout was removed in chart 0.17.0. Set aiGateway.proxyTimeout instead."
+
+  - it: rejects removed aiGatewayOauth
+    set:
+      aiGatewayOauth:
+        issuer: https://id.example.com
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "aiGatewayOauth was removed in chart 0.17.0. Set aiGateway.oauth instead."
+
+  - it: rejects removed existingGatewaySecret
+    set:
+      existingGatewaySecret:
+        enabled: true
+        name: gw-sec
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "existingGatewaySecret was removed in chart 0.17.0. Set aiGateway.existingSecret instead."
+
+  - it: rejects removed logfire-remote-mcp.enabled
+    set:
+      logfire-remote-mcp:
+        enabled: false
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "logfire-remote-mcp.enabled was removed in chart 0.17.0. Set mcp.enabled instead."
+
+  - it: rejects removed otelResourceAttributes
+    set:
+      otelResourceAttributes:
+        env: prod
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "otelResourceAttributes was removed in chart 0.17.0. Set telemetry.resourceAttributes instead."
+
+  - it: rejects removed otelTraceSampleRatio
+    set:
+      otelTraceSampleRatio: 0.25
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "otelTraceSampleRatio was removed in chart 0.17.0. Set telemetry.traceSampleRatio instead."
+
+  - it: rejects removed otel_collector with non-default settings
+    set:
+      otel_collector:
+        debug:
+          enabled: true
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "otel_collector was removed in chart 0.17.0. Move its settings to telemetry.collector."
+
+  - it: rejects removed otel_collector with customized image
+    set:
+      otel_collector:
+        image:
+          tag: custom-tag
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "otel_collector was removed in chart 0.17.0. Move its settings to telemetry.collector."
+
+  - it: rejects removed fusionfireForceConsoleLogging
+    set:
+      fusionfireForceConsoleLogging: true
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "fusionfireForceConsoleLogging was removed in chart 0.17.0. Set fusionfire.forceConsoleLogging instead."
+
+  - it: rejects removed fusionfireMaterializedViews
+    set:
+      fusionfireMaterializedViews:
+        derivedMembers: true
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "fusionfireMaterializedViews was removed in chart 0.17.0. Set fusionfire.materializedViews instead."
+
+  - it: rejects removed smtp.use_tls
+    set:
+      smtp:
+        use_tls: true
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "smtp.use_tls was removed in chart 0.17.0. Set smtp.useTls instead."
+
+  - it: rejects removed smtp.validate_certs
+    set:
+      smtp:
+        validate_certs: false
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "smtp.validate_certs was removed in chart 0.17.0. Set smtp.validateCerts instead."
+
+  - it: rejects removed top-level existingSecret
+    set:
+      existingSecret:
+        enabled: true
+        name: legacy-secret
+    asserts:
+      - failedTemplate:
+          errorPattern: "existingSecret was removed in chart 0.17.0. Set secrets.existingSecret instead."
+
+  - it: rejects removed top-level keepAliveTimeout
+    set:
+      keepAliveTimeout: 90s
+    asserts:
+      - failedTemplate:
+          errorPattern: "keepAliveTimeout was removed in chart 0.17.0. Set haproxy.keepAliveTimeout instead."
+
+  - it: rejects removed top-level intakeOauth
+    set:
+      intakeOauth:
+        resourceUrl: https://ingest.example.com/v1
+    asserts:
+      - failedTemplate:
+          errorPattern: "intakeOauth was removed in chart 0.17.0. Set public.intakeOauthResourceUrl instead."
+
+  - it: rejects removed top-level hooksAnnotations
+    set:
+      hooksAnnotations:
+        argocd.argoproj.io/hook: PreSync
+    asserts:
+      - failedTemplate:
+          errorPattern: "hooksAnnotations was removed in chart 0.17.0. Set migrations.annotations instead."
+
+  - it: rejects removed hooks.annotations
+    set:
+      hooks:
+        annotations:
+          argocd.argoproj.io/hook: PreSync
+    asserts:
+      - failedTemplate:
+          errorPattern: "hooks.annotations was removed in chart 0.17.0. Set migrations.annotations instead."
+
+  - it: rejects removed dev.deployPostgres, dev.deployRustfs, dev.deployMaildev, dev.deployCertManager
+    set:
+      dev:
+        deployRustfs: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "dev.deployRustfs was removed in chart 0.17.0. Set dev.rustfs.enabled instead."
+
+  - it: rejects removed top-level rustfs and maildev blocks
+    set:
+      maildev:
+        hostname: mail.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "maildev was removed in chart 0.17.0. Move its settings to dev.maildev."
+
+  - it: rejects removed logfire-dex.config.enablePasswordDB
+    set:
+      logfire-dex:
+        config:
+          enablePasswordDB: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "logfire-dex.config.enablePasswordDB was removed in chart 0.17.0. Set auth.passwordLogin instead."
+
+  - it: rejects removed top-level variablesApiKey
+    set:
+      variablesApiKey: pylf_v1_local_vars
+    asserts:
+      - failedTemplate:
+          errorPattern: "variablesApiKey was removed in chart 0.17.0. Set frontend.variablesApiKey instead."
+
+  - it: rejects removed top-level frontendApplicationToken
+    set:
+      frontendApplicationToken: pylf_v1_local_pubABC123
+    asserts:
+      - failedTemplate:
+          errorPattern: "frontendApplicationToken was removed in chart 0.17.0. Set frontend.applicationToken instead."
+
+  - it: renders consolidated 0.17 keys (haproxy.keepAliveTimeout, public.intakeOauthResourceUrl, migrations.annotations, frontend.variablesApiKey)
+    set:
+      haproxy:
+        keepAliveTimeout: 240s
+      public:
+        intakeOauthResourceUrl: https://ingest.custom.example/v1
+      migrations:
+        annotations:
+          argocd.argoproj.io/hook: PreSync
+      frontend:
+        variablesApiKey: pylf_v1_local_vars123
+    templates:
+      - templates/logfire-service-config.yaml
+      - templates/logfire-backend.yaml
+      - templates/logfire-backend-migrations.yaml
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "timeout http-keep-alive 240s"
+        template: templates/logfire-service-config.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: INTAKE_OAUTH_RESOURCE_URL
+            value: https://ingest.custom.example/v1
+        template: templates/logfire-backend.yaml
         documentSelector:
           path: kind
           value: Deployment
-
-  - it: respects null-deleted nested blocks under telemetry.collector without resurrecting defaults
-    set:
-      telemetry:
-        collector:
-          exporter:
-            sending_queue:
-              batch: null
-          prometheus:
-            enabled: true
-            max_streams: 1000000
-            resource_to_telemetry_conversion: null
-    templates:
-      - templates/logfire-otel-collector-cfg.yaml
-    asserts:
-      - notMatchRegex:
-          path: data["otel-collector-config.yaml"]
-          pattern: 'flush_timeout:'
-      - notMatchRegex:
-          path: data["otel-collector-config.yaml"]
-          pattern: 'resource_to_telemetry_conversion:'
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+          value: PreSync
+        template: templates/logfire-backend-migrations.yaml
       - matchRegex:
-          path: data["otel-collector-config.yaml"]
-          pattern: 'max_streams: 1000000\b'
-
-  - it: emits zero deprecation warnings for values.dev.yaml and values.prod.yaml
-    values:
-      - ../values.dev.yaml
-    templates:
-      - templates/NOTES.txt
-    asserts:
-      - notMatchRegexRaw:
-          pattern: 'DEPRECATION WARNINGS'
-
-  - it: emits zero deprecation warnings for values.prod.yaml
-    values:
-      - ../values.prod.yaml
-    templates:
-      - templates/NOTES.txt
-    asserts:
-      - notMatchRegexRaw:
-          pattern: 'DEPRECATION WARNINGS'
+          path: data["config.1.js"]
+          pattern: 'variablesApiKey: "pylf_v1_local_vars123"'
+        template: templates/logfire-frontend-service-config.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-service-config

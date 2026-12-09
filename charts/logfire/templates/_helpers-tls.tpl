@@ -8,7 +8,7 @@ Not used with the bundled maildev, which replaces smtp.host.
 */}}
 {{- define "logfire.smtp.caBundle.source" -}}
 {{- $caBundle := (.Values.smtp | default dict).caBundle | default dict -}}
-{{- if and (not .Values.dev.deployMaildev)
+{{- if and (not (include "logfire.dev.maildevEnabled" .))
     (or (dig "existingConfigMap" "name" "" $caBundle) (dig "existingSecret" "name"
     "" $caBundle)) -}}
 true
@@ -17,10 +17,10 @@ true
 
 {{/* The SMTP CA bundle reaches the client through `logfire.trustedCa.env`. */}}
 {{- define "logfire.smtp.tlsEnv" -}}
-{{- $validateCerts := index (include "logfire.smtp.validateCerts" . | fromJson) "value" -}}
-{{- if and (not .Values.dev.deployMaildev) (not (kindIs "invalid" $validateCerts)) }}
+{{- $smtp := .Values.smtp | default dict -}}
+{{- if and (not (include "logfire.dev.maildevEnabled" .)) (hasKey $smtp "validateCerts") (not (kindIs "invalid" (index $smtp "validateCerts"))) }}
 - name: SMTP_VALIDATE_CERTS
-  value: {{ $validateCerts | toString | quote }}
+  value: {{ index $smtp "validateCerts" | toString | quote }}
 {{- end }}
 {{- end -}}
 

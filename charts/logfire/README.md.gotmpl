@@ -10,7 +10,7 @@ The chart source in this repository uses the MIT License, but the Logfire contai
 
 ## Install paths
 
-This README is the entry point for this chart version: install commands, core production requirements, `0.15 → 0.16` migration notes, and the full [Values](#values) reference.
+This README is the entry point for this chart version: install commands, core production requirements, `0.16 → 0.17` migration notes, and the full [Values](#values) reference.
 Detailed topic guides live in `charts/logfire/docs/` (packaged inside the chart under `docs/` when you run `helm pull --untar`); planning, architecture, SSO examples, and migration runbooks live in the [Logfire self-hosted docs](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/overview/).
 
 * **Requirements:** Kubernetes 1.23+ (1.30+ recommended for native `sleep` preStop hooks; Gateway API v1 CRDs when using `gateway.enabled: true`), Helm 3 or Helm 4 (CI tests with Helm 4.2.0).
@@ -50,7 +50,7 @@ kubectl -n logfire create secret docker-registry logfire-image-key \
   --docker-email=YOUR-EMAIL@example.com
 ```
 
-Reference it in your values file (`imagePullSecrets: [logfire-image-key]`). If mirroring images to a private registry, keep mirrored image tags aligned with the chart's `appVersion`.
+Reference it in your values file (`imagePullSecrets: [logfire-image-key]`). If mirroring images to a private registry, set `image.registry` (e.g. `123456789012.dkr.ecr.us-east-1.amazonaws.com` or `registry.internal/mirror`) to rewrite every chart image to your mirror in one line, and keep mirrored image tags aligned with the chart's `appVersion`.
 
 ### 3a. Local evaluation
 
@@ -86,7 +86,7 @@ Start from [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blo
 * External PostgreSQL 16+ has `crud`, `ff`, and `dex` databases ready with owner permissions and `btree_gist` / `intarray` allowed.
 * Object storage (`objectStore.uri`: `s3://`, `gs://`, or `az://`) has read/write access and versioning/soft-delete disabled.
 * Managed Redis (non-cluster) is configured via `redis.bundled.enabled: false` + `redis.dsn` or `redis.existingSecret`.
-* A Dex SSO connector is configured (`logfire-dex.config.connectors`), or `auth.passwordLogin: true` + `smtp.*` are set (`values.prod.yaml` disables password login).
+* A Dex SSO connector is configured (`auth.connectors`), or `auth.passwordLogin: true` + `smtp.*` are set (`values.prod.yaml` disables password login).
 * Cluster HPA metrics (`metrics-server`) and a default or explicit `defaultStorageClassName` are available.
 
 ```sh
@@ -97,14 +97,13 @@ helm upgrade --install logfire pydantic/logfire \
 
 ### 4. First access
 
-Read the initial `logfire-meta` frontend access token:
+With `admin.breakGlassToken: true` (default), read the `logfire-meta` break-glass URL:
 
 ```sh
-kubectl -n logfire get secret logfire-meta-frontend-token \
-  -o "jsonpath={.data.logfire-meta-frontend-token}" | base64 -d
+echo "https://<your-hostname>/logfire-meta/logfire-meta#token=$(kubectl -n logfire get secret logfire-meta-frontend-token -o 'jsonpath={.data.logfire-meta-frontend-token}' | base64 -d)"
 ```
 
-Open `https://<your-hostname>/logfire-meta/logfire-meta#token=<TOKEN>` (or `http://localhost:8080/...` locally), then invite your admin user via **Settings > Invite** with the **Admin** role.
+For production installs with SSO admins (`admin.groups` or `auth.groupOrganizationMapping`), set `admin.breakGlassToken: false` before first install so no permanent break-glass token is provisioned. If disabling it on an existing install, also revoke the previously created token and delete the retained `logfire-meta-frontend-token` Secret.
 
 ## Core configuration
 
@@ -116,7 +115,7 @@ See [Networking & Istio](https://github.com/pydantic/logfire-helm-chart/blob/mai
 
 ### PostgreSQL
 
-Requires PostgreSQL 16+ with three pre-created databases (`crud`, `ff`, `dex`) owned by their DSN user(s) and extensions `btree_gist` (`crud`, `ff`) and `intarray` (`ff`). Configure `postgres.dsn`, `postgres.ffDsn`, and `logfire-dex.config.storage` (or `postgres.existingSecret`).
+Requires PostgreSQL 16+ with three pre-created databases (`crud`, `ff`, `dex`) owned by their DSN user(s) and extensions `btree_gist` (`crud`, `ff`) and `intarray` (`ff`). Configure `postgres.dsn`, `postgres.ffDsn`, and `postgres.dex` (or `postgres.existingSecret`, with optional `dexPassword: true`).
 
 See [PostgreSQL](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#postgresql) and [Connection poolers](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#connection-poolers) for post-deploy migrations, PgBouncer transaction/session DSNs, and per-workload connection counts.
 
@@ -134,7 +133,7 @@ See [Redis](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logf
 
 ### Authentication
 
-Configure sign-in policy under `auth` (`passwordLogin`, `passkeys`, `sessionMaxLifetime`, `passwordlessEmailSignup`, `allowOrganizationCreation`, `groupOrganizationMapping`) and add OIDC/SAML/GitHub connectors under `logfire-dex.config.connectors` with redirect URI `https://<your-hostname>/auth-api/callback`.
+Configure sign-in policy and SSO connectors under `auth` (`passwordLogin`, `connectors`, `passkeys`, `sessionMaxLifetime`, `passwordlessEmailSignup`, `allowOrganizationCreation`, `groupOrganizationMapping`) with redirect URI `https://<your-hostname>/auth-api/callback`.
 
 See [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#authentication) and the [SSO provider examples](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/examples/#sso-provider-examples).
 
@@ -160,28 +159,33 @@ logfire.info('Hello, {place}!', place='World')
 
 For other languages, see the [Logfire documentation](https://pydantic.dev/docs/logfire/get-started/).
 
-## Migrating from 0.15 to 0.16
+## Migrating from 0.16 to 0.17
 
-Chart `0.16` consolidates top-level configuration into domain blocks. Existing `0.15` values continue to work throughout `0.16.x` (with deprecation warnings printed in `NOTES.txt`), and the deprecated keys will be removed in `0.17.0`. Setting both a deprecated key and its `0.16` replacement to conflicting non-default values fails at render time.
+Chart `0.17` removes the deprecated `0.15` legacy keys, adds a strict JSON Schema (`values.schema.json`), consolidates dev-only components under `dev.*`, removes chart-managed bootstrap admin password/TOTP Secrets, and simplifies external Secret wiring. Removed keys fail fast at render time with their replacement path.
 
-| Deprecated `0.15` key | Replacement in `0.16` |
+| Removed key | Replacement in `0.17` |
 | --- | --- |
 | `ingress.hostnames`, `gateway.hostnames` | `public.hostname`, `public.aliases` |
-| `ingress.tls` / `gateway.tls` (when setting public scheme) | `public.tls` |
-| `ingress.maildevHostname`, `gateway.maildevHostname` | `maildev.hostname` |
-| `postgresDsn`, `postgresFFDsn`, `postgresSessionDsn`, `postgresFFSessionDsn` | `postgres.dsn`, `postgres.ffDsn`, `postgres.sessionDsn`, `postgres.ffSessionDsn` |
-| `postgresSecret` | `postgres.existingSecret` |
-| `redisDsn`, `tokenRedis`, `usageRedis` | `redis.dsn`, `redis.token`, `redis.usage` |
-| `redisSecret` | `redis.existingSecret` |
-| `logfire-redis` | `redis.bundled` |
-| `adminEmail`, `adminSecret`, `adminApiKeys` | `admin.email`, `admin.existingSecret`, `admin.apiKeys` |
+| `ingress.maildevHostname`, `gateway.maildevHostname`, `maildev.*` | `dev.maildev.*` (`dev.maildev.enabled`, `dev.maildev.hostname`) |
+| `dev.deployPostgres`, `devPostgres.*` | `dev.postgres.*` (`dev.postgres.enabled`, `dev.postgres.persistence`, ...) |
+| `dev.deployRustfs`, `rustfs.*` | `dev.rustfs.*` (`dev.rustfs.enabled`, `dev.rustfs.persistence`, ...) |
+| `dev.deployMaildev`, `dev.deployCertManager` | `dev.maildev.enabled`, `dev.certManager.enabled` |
+| `existingSecret` | `secrets.existingSecret` (+ optional `secrets.shareExistingSecret: true`; setting `name` activates automatically) |
+| `adminSecret`, `admin.existingSecret` | Removed — chart no longer creates or passes bootstrap admin password/TOTP Secrets |
+| `adminEmail`, `adminApiKeys` | `admin.email` (optional; fresh installs default to `system@logfire.internal`; keep existing value when upgrading from `0.16.x`), `admin.apiKeys`, `admin.groups`, `admin.breakGlassToken` |
+| `postgresDsn`, `postgresFFDsn`, `postgresSessionDsn`, `postgresFFSessionDsn`, `postgresSecret` | `postgres.dsn`, `postgres.ffDsn`, `postgres.sessionDsn`, `postgres.ffSessionDsn`, `postgres.existingSecret` |
+| `redisDsn`, `tokenRedis`, `usageRedis`, `redisSecret`, `logfire-redis` | `redis.dsn`, `redis.token`, `redis.usage`, `redis.existingSecret`, `redis.bundled` |
 | `allowOrganizationCreation`, `groupOrganizationMapping` | `auth.allowOrganizationCreation`, `auth.groupOrganizationMapping` |
-| `logfire-ai-gateway.enabled`, `logfire-ai-gateway.proxyTimeout` | `aiGateway.enabled`, `aiGateway.proxyTimeout` |
-| `aiGatewayOauth`, `existingGatewaySecret` | `aiGateway.oauth`, `aiGateway.existingSecret` |
+| `logfire-dex.config.enablePasswordDB` | `auth.passwordLogin` |
+| `logfire-ai-gateway.enabled`, `logfire-ai-gateway.proxyTimeout`, `aiGatewayOauth`, `existingGatewaySecret` | `aiGateway.enabled`, `aiGateway.proxyTimeout`, `aiGateway.oauth`, `aiGateway.existingSecret` |
 | `logfire-remote-mcp.enabled` | `mcp.enabled` |
+| `keepAliveTimeout`, `intakeOauth.resourceUrl` | `haproxy.keepAliveTimeout`, `public.intakeOauthResourceUrl` |
+| `hooksAnnotations`, `hooks.annotations` | `migrations.annotations` |
+| `variablesApiKey`, `frontendApplicationToken` | `frontend.variablesApiKey`, `frontend.applicationToken` |
 | `otelResourceAttributes`, `otelTraceSampleRatio`, `otel_collector` | `telemetry.resourceAttributes`, `telemetry.traceSampleRatio`, `telemetry.collector` |
 | `fusionfireForceConsoleLogging`, `fusionfireMaterializedViews` | `fusionfire.forceConsoleLogging`, `fusionfire.materializedViews` |
 | `smtp.use_tls`, `smtp.validate_certs` | `smtp.useTls`, `smtp.validateCerts` |
+| `webPush.subject` fallback to `admin.email` | Set `webPush.subject` explicitly when `webPush.enabled: true` |
 
 Per-workload Kubernetes overrides (`replicas`, `resources`, `autoscaling`, `pdb`, `env`, etc.) remain under each workload key (`logfire-ai-gateway`, `logfire-remote-mcp`, `logfire-otel-collector`, etc.).
 
@@ -193,7 +197,7 @@ Per-workload Kubernetes overrides (`replicas`, `resources`, `autoscaling`, `pdb`
 
 ## Optional dev dependencies
 
-The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The bundled dev Postgres deploys only when `dev.deployPostgres: true` (chart-owned template, not a dependency). Production installs use external PostgreSQL and a separately installed cert-manager when in-cluster TLS uses cert-manager.
+The `cert-manager` subchart deploys only when `dev.certManager.enabled: true`. The bundled dev Postgres deploys only when `dev.postgres.enabled: true` (chart-owned template, not a dependency). Production installs use external PostgreSQL and a separately installed cert-manager when in-cluster TLS uses cert-manager.
 
 {{ template "chart.requirementsTable" . }}
 

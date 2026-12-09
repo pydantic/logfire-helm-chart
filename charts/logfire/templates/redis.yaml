@@ -1,9 +1,9 @@
 {{- $serviceName := "logfire-redis" }}
-{{- $redisValues := include "logfire.redis.bundledValues" . | fromJson }}
+{{- $redisValues := dig "bundled" dict (.Values.redis | default dict) }}
 {{- $redisValuesMap := merge (dict) .Values }}
 {{- $_ := set $redisValuesMap $serviceName $redisValues }}
 {{- $redisCtx := dict "Values" $redisValuesMap "Chart" .Chart "Release" .Release "Capabilities" .Capabilities }}
-{{- if $redisValues.enabled }}
+{{- if include "logfire.redisBundledEnabled" . }}
 {{- $persistence := get $redisValues "persistence" | default dict }}
 {{- $persistenceEnabled := get $persistence "enabled" | default false }}
 {{- $existingClaim := get $persistence "existingClaim" | default "" }}
@@ -57,6 +57,10 @@ metadata:
     {{- include "logfire.labels" . | nindent 4 }}
     {{- include "logfire.workloadLabels" (dict "Values" $redisValuesMap "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
+  {{- with (include "logfire.workloadAnnotations" (dict "Values" $redisValuesMap "serviceName" $serviceName) | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: 1
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
@@ -87,8 +91,8 @@ spec:
       priorityClassName: {{ .Values.priorityClassName }}
       {{- end }}
       {{- /* The bundled redis stays on the chart-wide contexts for now. Per-workload
-             `redis.bundled.podSecurityContext` (or legacy `logfire-redis.podSecurityContext`)
-             still wins, so an installation can supply the restricted controls itself. */}}
+             `redis.bundled.podSecurityContext` still wins, so an installation can supply
+             the restricted controls itself. */}}
       {{- $podSecurityContext := deepCopy (.Values.podSecurityContext | default dict) }}
       {{- $podSecurityContext = mergeOverwrite $podSecurityContext (deepCopy (get $redisValues "podSecurityContext" | default dict)) }}
       {{- include "logfire.securityContext" $podSecurityContext | nindent 6 }}
@@ -97,7 +101,7 @@ spec:
       {{- $redisImagePullPolicy := default "IfNotPresent" (default .Values.image.pullPolicy $redisImage.pullPolicy) }}
       containers:
         - name: redis
-          image: {{ include "logfire.imageRef" (dict "image" $redisImage "defaultRepository" "redis" "defaultTag" "7.2") }}
+          image: {{ include "logfire.imageRef" (dict "root" . "image" $redisImage "defaultRepository" "redis" "defaultTag" "7.2") }}
           imagePullPolicy: {{ $redisImagePullPolicy | quote }}
           {{- $redisSecurityContext := include "logfire.mergeSecurityContext" (dict "ctx" $redisCtx "serviceName" $serviceName "defaults" (dict)) | fromJson }}
           {{- include "logfire.securityContext" $redisSecurityContext | nindent 10 }}

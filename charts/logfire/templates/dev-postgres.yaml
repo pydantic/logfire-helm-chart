@@ -1,4 +1,4 @@
-{{- if .Values.dev.deployPostgres -}}
+{{- if include "logfire.dev.postgresEnabled" . -}}
 {{- $devPostgres := include "logfire.devPostgres.values" . | fromJson -}}
 {{- $name := $devPostgres.fullnameOverride -}}
 {{- $persistence := $devPostgres.persistence -}}
@@ -69,7 +69,12 @@ metadata:
   name: {{ $name }}
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" "dev-postgres") | nindent 4 }}
     app.kubernetes.io/component: logfire-postgres
+  {{- with (include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" "dev-postgres") | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: 1
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
@@ -83,8 +88,10 @@ spec:
     metadata:
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" "dev-postgres") | nindent 8 }}
         app.kubernetes.io/component: logfire-postgres
       annotations:
+        {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" "dev-postgres") | nindent 8 }}
         checksum/postgres-initdb: {{ $initdbScripts | toYaml | sha256sum }}
     spec:
       {{- with .Values.imagePullSecrets }}
@@ -96,7 +103,7 @@ spec:
       {{- if .Values.priorityClassName }}
       priorityClassName: {{ .Values.priorityClassName }}
       {{- end }}
-      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" "devPostgres") | nindent 6 }}
+      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" "dev.postgres") | nindent 6 }}
       {{- /* The official image writes as uid and gid 999, so a fresh volume needs `fsGroup: 999`. */}}
       {{- $podSecurityContext := dict "fsGroup" 999 "fsGroupChangePolicy" "OnRootMismatch" }}
       {{- $podSecurityContext = mergeOverwrite $podSecurityContext (include "logfire.podSecurityContext" . | fromJson) }}
@@ -106,7 +113,7 @@ spec:
         - name: postgres
           image: {{ include "logfire.devPostgres.image" . }}
           imagePullPolicy: {{ default .Values.image.pullPolicy $image.pullPolicy | quote }}
-          {{- $postgresSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "postgres" "serviceName" "devPostgres" "readOnlyRootFilesystem" true) | fromJson }}
+          {{- $postgresSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "postgres" "serviceName" "dev.postgres" "readOnlyRootFilesystem" true) | fromJson }}
           {{- include "logfire.securityContext" $postgresSecurityContext | nindent 10 }}
           ports:
             - name: postgres

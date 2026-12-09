@@ -1,4 +1,5 @@
 {{- if (include "logfire.fleet.enabled" . | eq "true") }}
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- /*
 The Fleet OpAMP server. Collectors, the Logfire SDKs and the Kubernetes Operator hold a WebSocket
 to `/v1/opamp`, which `logfire-service` routes here. Each connect's credential is resolved by
@@ -81,7 +82,7 @@ spec:
   template:
     metadata:
       annotations:
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-fleet-transport-token")) | nindent 8 }}
         {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
@@ -93,7 +94,7 @@ spec:
       {{- include "logfire.standardPodSpecFields" (dict "ctx" . "serviceName" $serviceName) | nindent 6 }}
       containers:
         - name: {{ $serviceName }}
-          image: '{{ .Values.image.repository | default "" }}{{ .Values.image.opampImage | default "logfire-opamp" }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
+          image: {{ include "logfire.platformImage" (dict "root" . "imageName" (.Values.image.opampImage | default "logfire-opamp") "serviceName" $serviceName) | quote }}
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
@@ -138,7 +139,7 @@ spec:
             - name: FLEET_TRANSPORT_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-fleet-transport-token") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-fleet-transport-token") }}
                   key: logfire-fleet-transport-token
             {{- if $tls }}
             - name: OPAMP_AUTH_CA_PATH

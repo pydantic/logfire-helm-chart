@@ -9,7 +9,6 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -27,12 +26,12 @@ tests:
 
   - it: honors explicit translation and queue overrides
     set:
-      otel_collector.prometheus.enabled: true
-      otel_collector.prometheus.translation_strategy: NoTranslation
-      otel_collector.prometheus.max_stale: 10m
-      otel_collector.exporter.sending_queue.queue_size: 123456
-      otel_collector.exporter.sending_queue.batch.min_size: 16384
-      otel_collector.exporter.sending_queue.batch.max_size: 32768
+      telemetry.collector.prometheus.enabled: true
+      telemetry.collector.prometheus.translation_strategy: NoTranslation
+      telemetry.collector.prometheus.max_stale: 10m
+      telemetry.collector.exporter.sending_queue.queue_size: 123456
+      telemetry.collector.exporter.sending_queue.batch.min_size: 16384
+      telemetry.collector.exporter.sending_queue.batch.max_size: 32768
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -50,11 +49,12 @@ tests:
 
   - it: an explicit translation_strategy wins over the derived value
     set:
-      otel_collector:
-        prometheus:
-          enabled: true
-          add_metric_suffixes: false
-          translation_strategy: NoTranslation
+      telemetry:
+        collector:
+          prometheus:
+            enabled: true
+            add_metric_suffixes: false
+            translation_strategy: NoTranslation
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -66,11 +66,12 @@ tests:
 
   - it: an explicit translation_strategy still wins when add_metric_suffixes is true
     set:
-      otel_collector:
-        prometheus:
-          enabled: true
-          add_metric_suffixes: true
-          translation_strategy: NoTranslation
+      telemetry:
+        collector:
+          prometheus:
+            enabled: true
+            add_metric_suffixes: true
+            translation_strategy: NoTranslation
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -85,9 +86,10 @@ tests:
   # metrics pipeline: dashboards would silently misread counters.
   - it: routes Prometheus through delta_to_cumulative on its own pipeline
     set:
-      otel_collector:
-        prometheus:
-          enabled: true
+      telemetry:
+        collector:
+          prometheus:
+            enabled: true
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -96,9 +98,10 @@ tests:
 
   - it: keeps the backend metrics pipeline free of delta_to_cumulative and prometheus
     set:
-      otel_collector:
-        prometheus:
-          enabled: true
+      telemetry:
+        collector:
+          prometheus:
+            enabled: true
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -143,7 +146,7 @@ tests:
 
   - it: preserves explicit disk budgets and security overrides
     set:
-      otel_collector.queueStorage.enabled: true
+      telemetry.collector.queueStorage.enabled: true
       logfire-otel-collector.resources:
         requests:
           ephemeral-storage: 1Gi
@@ -174,7 +177,7 @@ tests:
   # another; if the two disagree the scraper talks to a closed port.
   - it: binds the self-metrics container port to the configured value
     set:
-      otel_collector.selfMetricsPort: 9999
+      telemetry.collector.selfMetricsPort: 9999
     template: templates/logfire-otel-collector.yaml
     documentSelector:
       path: kind
@@ -188,7 +191,7 @@ tests:
 
   - it: scrapes the same self-metrics port that the collector binds
     set:
-      otel_collector.selfMetricsPort: 9999
+      telemetry.collector.selfMetricsPort: 9999
     template: templates/logfire-otel-collector-cfg.yaml
     asserts:
       - matchRegex:
@@ -228,7 +231,7 @@ tests:
 
   - it: moves plain exporter header values from the config to the headers Secret
     set:
-      otel_collector.exporter.headers:
+      telemetry.collector.exporter.headers:
         Authorization: Bearer sentinel-0123456789
         X-Own: ${env:MY_TOKEN}
     template: templates/logfire-otel-collector-cfg.yaml
@@ -261,7 +264,7 @@ tests:
 
   - it: reads each moved header from the Secret key the config names
     set:
-      otel_collector.exporter.headers:
+      telemetry.collector.exporter.headers:
         Authorization: Bearer sentinel-0123456789
     template: templates/logfire-otel-collector.yaml
     documentSelector:
@@ -279,7 +282,7 @@ tests:
 
   - it: passes a list of exporter headers through unchanged
     set:
-      otel_collector.exporter.headers:
+      telemetry.collector.exporter.headers:
         - name: Authorization
           value: Bearer sentinel-0123456789
     template: templates/logfire-otel-collector-cfg.yaml
@@ -293,7 +296,7 @@ tests:
 
   - it: reads a valueFrom header from the user's Secret without a chart Secret
     set:
-      otel_collector.exporter.headers:
+      telemetry.collector.exporter.headers:
         Authorization:
           valueFrom:
             secretKeyRef:
@@ -322,7 +325,7 @@ tests:
 
   - it: keeps integers too large for int64 in the config and moves small ones
     set:
-      otel_collector.exporter.headers:
+      telemetry.collector.exporter.headers:
         X-Hex: "0xdeadbeefdeadbeef"
         X-Under: "9_223_372_036_854_775_808"
         X-Small: "123"
@@ -350,7 +353,7 @@ tests:
 
   - it: creates no headers Secret for a list of headers
     set:
-      otel_collector.exporter.headers:
+      telemetry.collector.exporter.headers:
         - name: Authorization
           value: Bearer sentinel-0123456789
     template: templates/logfire-otel-collector-cfg.yaml

@@ -14,18 +14,14 @@ metadata:
     {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: logfire-ff-migrations
   annotations:
-    {{- if not .Values.dev.deployPostgres }}
-    "helm.sh/hook": pre-install,pre-upgrade
-    "helm.sh/hook-weight": "0"
-    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
-    {{- end }}
-    {{- include "logfire.hooksAnnotations" . | nindent 4 }}
+    {{- include "logfire.migrationJobAnnotations" (dict "ctx" . "serviceName" $serviceName) | nindent 4 }}
 spec:
   backoffLimit: 5
+  activeDeadlineSeconds: {{ dig "activeDeadlineSeconds" 3600 (.Values.migrations | default dict) }}
   template:
     metadata:
       annotations:
-        {{- include "logfire.hooksAnnotations" . | nindent 8 }}
+        {{- include "logfire.migrationPodAnnotations" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
         {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
@@ -47,7 +43,7 @@ spec:
       {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName) | nindent 6}}
       containers:
         - name: logfire-ff-migrations
-          image: '{{ .Values.image.repository | default "" }}{{ .Values.image.fusionfireImage }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $imageTagOwner "Chart" .Chart) }}'
+          image: {{ include "logfire.platformImage" (dict "root" . "imageName" .Values.image.fusionfireImage "imageTagOwner" $imageTagOwner) | quote }}
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           command:

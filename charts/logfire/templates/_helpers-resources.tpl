@@ -103,7 +103,7 @@ comparison must keep sub-MiB precision. */}}
 {{- $rendered := include "logfire.resources" (dict "Values" .Values "serviceName"
     "logfire-otel-collector") | fromYaml -}}
 {{- $resources := get $rendered "resources" | default dict -}}
-{{- $collector := (include "logfire.telemetry.collector" . | fromJson).config | default dict -}}
+{{- $collector := dig "collector" dict (.Values.telemetry | default dict) -}}
 {{- $storage := get $collector "queueStorage" | default dict -}}
 {{- if $storage.enabled -}}
 {{- range $entry := list (dict "kind" "requests" "value" $storage.ephemeralStorageRequest)

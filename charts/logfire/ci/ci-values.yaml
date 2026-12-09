@@ -1,20 +1,26 @@
-adminEmail: hello@example.dev
+admin:
+  # Match the 0.16.x baseline owner for the in-place stable-upgrade test.
+  email: hello@example.dev
+  apiKeys:
+    - name: ci-automation
+      scopes: ["instance:admin"]
+      secretName: logfire-tokens
+      secretKey: logfire-admin-api-key
+
 sizingPreset: tiny
 
 # -- test with security context
 podSecurityContext:
   fsGroup: 2000
 
+# Exercise HTTPS public-URL rendering while the Kind ingress itself remains HTTP.
+public:
+  hostname: logfire.example.com
+  tls: true
+
 ingress:
   enabled: true
   tls: false
-  hostnames:
-  - logfire.example.com
-  maildevHostname: maildev.example.com
-
-# Exercise HTTPS public-URL rendering while the Kind ingress itself remains HTTP.
-gateway:
-  tls: true
 
 # Exercise the OTLP/gRPC ingest path end to end.
 grpcIngest:
@@ -29,36 +35,39 @@ ai:
     apiKey: dummy
 
 dev:
-  deployPostgres: true
-  deployRustfs: true
-  deployMaildev: true
+  postgres:
+    enabled: true
+    persistence:
+      size: 1Gi
+  # Keep object storage across pod restarts, so an upgrade that rolls RustFS keeps the data
+  # that tests wrote before it.
+  rustfs:
+    enabled: true
+    persistence:
+      enabled: true
+      storageClassName: standard
+      size: 2Gi
+  maildev:
+    enabled: true
+    hostname: maildev.example.com
 
-postgresSecret:
-  enabled: true
-  name: "pg-dsns"
+postgres:
+  existingSecret:
+    name: "pg-dsns"
 
-existingSecret:
-  enabled: true
-  name: "logfire-tokens"
+secrets:
+  existingSecret:
+    name: "logfire-tokens"
 
 # Fleet's images are in the platform registry from v2026-11-18.01, behind the same pull secret as the
 # other platform images. The transport token is in logfire-tokens.
 fleet:
   enabled: true
 
-adminSecret:
+aiGateway:
   enabled: true
-  name: "logfire-admin"
-
-adminApiKeys:
-  - name: ci-automation
-    scopes: ["instance:admin"]
-    secretName: logfire-tokens
-    secretKey: logfire-admin-api-key
-
-existingGatewaySecret:
-  enabled: true
-  name: "logfire-gateway"
+  existingSecret:
+    name: "logfire-gateway"
 
 logfire-dex:
   config:
@@ -69,7 +78,7 @@ logfire-dex:
         port: 5432
         user: postgres
         database: dex
-        password: postgres
+        password: ""
         ssl:
           mode: disable
     staticClients: []
@@ -95,14 +104,10 @@ logfire-ff-ingest:
     storageClassName: standard
     storage: "1Gi"
   # Turn on the opt-in ingest endpoints so the integration suite can prove the
-  # chart routes them. A list replaces the default env, so keep its RUST_LOG.
+  # chart routes them (map form merges cleanly with the default RUST_LOG).
   env:
-    - name: RUST_LOG
-      value: warn,otel::tracing=info
-    - name: FF_ENABLE_PROFILES_INGEST
-      value: "true"
-    - name: FF_ENABLE_FIREHOSE_INGEST
-      value: "true"
+    FF_ENABLE_PROFILES_INGEST: "true"
+    FF_ENABLE_FIREHOSE_INGEST: "true"
 
 logfire-ff-bcache:
   replicas: 1
@@ -115,18 +120,3 @@ logfire-ff-bcache:
 logfire-ff-compaction-worker:
   scratchVolume:
     storageClassName: standard
-
-logfire-ai-gateway:
-  enabled: true
-
-devPostgres:
-  persistence:
-    size: 1Gi
-
-# Keep object storage across pod restarts, so an upgrade that rolls RustFS keeps the data
-# that tests wrote before it.
-rustfs:
-  persistence:
-    enabled: true
-    storageClassName: standard
-    size: 2Gi

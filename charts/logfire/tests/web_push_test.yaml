@@ -3,7 +3,6 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -27,21 +26,31 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: WEB_PUSH_VAPID_SUBJECT
-            value: mailto:test@example.com
+          any: true
         template: templates/logfire-backend.yaml
         documentIndex: 1
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
             name: WEB_PUSH_VAPID_SUBJECT
-            value: mailto:test@example.com
+          any: true
         template: templates/logfire-worker.yaml
       - notContains:
           path: spec.template.spec.containers[0].env
           content:
             name: WEB_PUSH_VAPID_SUBJECT
-            value: mailto:test@example.com
+          any: true
         template: templates/logfire-task-runner.yaml
+
+  - it: requires webPush.subject when webPush.enabled is true
+    set:
+      webPush:
+        enabled: true
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "webPush\\.subject is required when webPush\\.enabled is true"
 
   # The backend registers devices and serves the public key; the worker and the task runner are
   # what actually send to a device, so all three need the same pair.
@@ -49,6 +58,7 @@ tests:
     set:
       webPush:
         enabled: true
+        subject: mailto:ops@example.com
     templates:
       - templates/secrets.yaml
       - templates/logfire-backend.yaml
@@ -65,7 +75,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: WEB_PUSH_VAPID_SUBJECT
-            value: mailto:test@example.com
+            value: mailto:ops@example.com
         template: templates/logfire-backend.yaml
         documentIndex: 1
       - contains:
@@ -160,6 +170,7 @@ tests:
     set:
       webPush:
         enabled: true
+        subject: mailto:ops@example.com
         privateKey: ZmvfkTUyIsCk3qLTVhUnMiAUvGPuqcCBWsD7wGtYmS4
     templates:
       - templates/logfire-backend.yaml
@@ -186,9 +197,10 @@ tests:
     set:
       webPush:
         enabled: true
-      existingSecret:
-        enabled: true
-        name: my-shared-secret
+        subject: mailto:ops@example.com
+      secrets:
+        existingSecret:
+          name: my-shared-secret
     templates:
       - templates/secrets.yaml
       - templates/logfire-backend.yaml
@@ -215,6 +227,7 @@ tests:
     set:
       webPush:
         enabled: true
+        subject: mailto:ops@example.com
         privateKey:
           valueFrom:
             secretKeyRef: {name: push-keys, key: vapid}
@@ -250,11 +263,12 @@ tests:
 
   - it: a key set with valueFrom wins over existingSecret
     set:
-      existingSecret:
-        enabled: true
-        name: my-shared-secret
+      secrets:
+        existingSecret:
+          name: my-shared-secret
       webPush:
         enabled: true
+        subject: mailto:ops@example.com
         privateKey:
           valueFrom:
             secretKeyRef: {name: push-keys, key: vapid}

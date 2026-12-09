@@ -7,11 +7,6 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 namespace=${LOGFIRE_TEST_NAMESPACE:-logfire-restricted}
 release=lf
 
-dev_postgres_args=()
-if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
-  dev_postgres_args=(--set dev.deployPostgres=false)
-fi
-
 for command in kubectl helm curl uv python3; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "Required command is missing: $command" >&2
@@ -59,7 +54,6 @@ upgrade_current() {
   helm upgrade "$release" "$repo_root/charts/logfire" \
     --kube-context "$context" --namespace "$namespace" \
     "$values_mode" "${values[@]}" \
-    "${dev_postgres_args[@]+"${dev_postgres_args[@]}"}" \
     --set "logfire-ff-query-worker.enabled=$split" \
     --wait --wait-for-jobs --timeout 10m
 }
@@ -87,7 +81,6 @@ trap 'exit 143' TERM
 
 baseline_chart=${LOGFIRE_TEST_BASELINE_CHART:-}
 if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" == true ]]; then
-  # The 0.14.0 baseline predates the service mesh fixes, so a meshed run starts from the current chart.
   baseline_chart="$repo_root/charts/logfire"
 elif [[ -n "$baseline_chart" ]]; then
   if [[ ! -f "$baseline_chart" || "$baseline_chart" != *.tgz ]]; then
@@ -97,12 +90,12 @@ elif [[ -n "$baseline_chart" ]]; then
 else
   helm repo add pydantic https://charts.pydantic.dev/ --force-update
   helm repo update pydantic
-  helm pull pydantic/logfire --version 0.14.0 --destination "$tmp_dir"
-  baseline_chart="$tmp_dir/logfire-0.14.0.tgz"
+  helm pull pydantic/logfire --version 0.16.5 --destination "$tmp_dir"
+  baseline_chart="$tmp_dir/logfire-0.16.5.tgz"
 fi
 baseline_version=$(helm show chart "$baseline_chart" | awk '/^version:/ { gsub(/"/, "", $2); print $2; exit }')
-if [[ "$baseline_version" != 0.14.0 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
-  echo "The baseline archive must contain chart version 0.14.0" >&2
+if [[ "$baseline_version" != 0.16.5 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
+  echo "The baseline archive must contain chart version 0.16.5" >&2
   exit 1
 fi
 
@@ -186,27 +179,27 @@ if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" == true ]]; then
   exit 0
 fi
 
-# The 0.14.0 baseline runs the Bitnami subchart, which the current chart replaces with an
-# empty dev database. Apply the current dev Postgres outside the release so the probe
-# checks application data across the upgrade.
-echo "Starting the standalone Postgres for the upgrade probe"
-helm template "$release" "$repo_root/charts/logfire" --namespace "$namespace" \
-  "${values[@]}" --show-only templates/dev-postgres.yaml \
-  | kubectl --context "$context" --namespace "$namespace" apply -f -
-kubectl --context "$context" --namespace "$namespace" rollout status deployment/logfire-postgres --timeout=5m
-
 echo "Installing the $baseline_version baseline in $context/$namespace"
+# 0.16.5 still uses top-level `existingSecret`, `dev.deploy*`, `devPostgres`/`rustfs`/`maildev`,
+# `admin.existingSecret`, and requires `enabled: true` on each existingSecret block.
 helm upgrade --install "$release" "$baseline_chart" \
   --kube-context "$context" --namespace "$namespace" \
   --reset-values "${values[@]}" --set logfire-ff-query-worker.enabled=false \
-  "${dev_postgres_args[@]+"${dev_postgres_args[@]}"}" \
+  --set dev.deployPostgres=true --set devPostgres.persistence.size=1Gi \
+  --set dev.deployRustfs=true --set rustfs.persistence.enabled=true \
+  --set rustfs.persistence.storageClassName=standard --set rustfs.persistence.size=2Gi \
+  --set dev.deployMaildev=true --set maildev.hostname=maildev.example.com \
+  --set existingSecret.enabled=true --set existingSecret.name=logfire-tokens \
+  --set admin.existingSecret.enabled=true --set admin.existingSecret.name=logfire-admin \
+  --set postgres.existingSecret.enabled=true \
+  --set aiGateway.existingSecret.enabled=true \
   --wait --wait-for-jobs --timeout 10m
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py seed "$state_file"
 
-echo "Upgrading to the current chart with reused values in combined query mode"
+echo "Upgrading to the current chart with 0.17 values in combined query mode"
 stop_forwards
-upgrade_current false --reuse-values
+upgrade_current false --reset-values
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py check "$state_file"
 run_integration_suite

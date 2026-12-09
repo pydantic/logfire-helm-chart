@@ -12,7 +12,7 @@ The chart does not create them, and neither do the migration jobs or Dex.
 These create tables inside a database that already exists, and they fail if the database is missing.
 The user in each DSN must own its database, so that the migrations can create schemas, tables, and extensions.
 You can use one user for all three databases, or a different user for each.
-The bundled development PostgreSQL (`dev.deployPostgres: true`) creates the databases on first start, so this step applies only to external PostgreSQL.
+The bundled development PostgreSQL (`dev.postgres.enabled: true`) creates the databases on first start, so this step applies only to external PostgreSQL.
 
 The migrations create the `btree_gist` extension in the `crud` database, and the `btree_gist` and `intarray` extensions in the `ff` database.
 Both are trusted extensions, so the database owner can create them without superuser.
@@ -20,7 +20,7 @@ Some managed services allow only the extensions on a list.
 For example, Azure Database for PostgreSQL requires both extensions in the `azure.extensions` server parameter.
 On such a service, allow both extensions before you install.
 
-[values.prod.yaml](../values.prod.yaml) shows the connection values: `postgres.dsn`, `postgres.ffDsn`, and the Dex storage under `logfire-dex.config.storage`.
+[values.prod.yaml](../values.prod.yaml) shows the connection values: `postgres.dsn`, `postgres.ffDsn`, and `postgres.dex` (which populates `logfire-dex.config.storage` automatically; setting `postgres.dex.password.valueFrom` or `postgres.existingSecret.dexPassword: true` keeps Dex's password out of chart-managed Secrets).
 
 PostgreSQL stores metadata only. Telemetry data is in object storage.
 Start with 2 vCPU and 16 GB of memory, and resize from the CPU and connection use that you see.
@@ -107,8 +107,7 @@ Set the variable in the workload's `env`:
 ```yaml
 logfire-ff-ingest-processor:
   env:
-    - name: FF_PG_POOL_MAX_CONNECTIONS
-      value: "16"
+    FF_PG_POOL_MAX_CONNECTIONS: "16"
 ```
 
 ## Object storage
@@ -132,7 +131,7 @@ On GCP, grant the `Storage Object Admin` role on the bucket.
 
 Without a cloud identity, set the provider's standard credential variables in `objectStore.env`, such as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and read them from a Secret.
 
-For local evaluation, `dev.deployRustfs` deploys RustFS and fills in any missing `objectStore.uri`, `AWS_ENDPOINT`, and AWS credentials.
+For local evaluation, `dev.rustfs.enabled: true` deploys RustFS and fills in any missing `objectStore.uri`, `AWS_ENDPOINT`, and AWS credentials.
 An `s3://` `objectStore.uri` also sets the bucket that RustFS creates.
 
 ### Bucket settings

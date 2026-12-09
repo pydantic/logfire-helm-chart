@@ -1,5 +1,5 @@
 apiVersion: v2
-version: 0.16.5
+version: 0.17.0-rc.1
 name: logfire
 description: Helm chart for self-hosted Pydantic Logfire
 
@@ -12,4 +12,4 @@ dependencies:
   - name: cert-manager
     version: "v1.19.2"
     repository: "oci://quay.io/jetstack/charts"
-    condition: dev.deployCertManager
+    condition: dev.certManager.enabled

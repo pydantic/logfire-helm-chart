@@ -1,36 +1,29 @@
-suite: sign-in settings
-# Two contracts that one install cannot show. Installs from before `auth.passwordLogin` turn
-# password sign-in off with `logfire-dex.config.enablePasswordDB: false`. The 0.15.0 release
-# notes told operators to set `PASSKEYS_ENABLED` in `logfire-backend.env`, so that variable must
-# keep its value and must not appear twice in the container.
+suite: sign-in and admin bootstrap settings
 release:
   name: lf
   namespace: default
-templates:
-  - templates/logfire-backend.yaml
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
-  - it: turns password sign-in off from the earlier Dex value
+  - it: rejects removed logfire-dex.config.enablePasswordDB in favor of auth.passwordLogin
     set:
-      logfire-dex.config.enablePasswordDB: false
-    documentSelector:
-      path: kind
-      value: Deployment
+      logfire-dex:
+        config:
+          enablePasswordDB: false
+    templates:
+      - templates/logfire-validate-config.yaml
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: DEX_PASSWORD_LOGIN_ENABLED
-            value: "false"
+      - failedTemplate:
+          errorPattern: "logfire-dex\\.config\\.enablePasswordDB was removed in chart 0\\.17\\.0\\. Set auth\\.passwordLogin instead\\."
 
   - it: keeps a variable from logfire-backend.env and sets it once
     set:
       auth.passkeys: true
       logfire-backend.env:
         PASSKEYS_ENABLED: false
+    templates:
+      - templates/logfire-backend.yaml
     documentSelector:
       path: kind
       value: Deployment
@@ -46,3 +39,79 @@ tests:
           content:
             name: PASSKEYS_ENABLED
             value: "true"
+
+  - it: compiles admin.groups into GROUP_ORGANIZATION_MAPPING for logfire-meta admin and merges with auth.groupOrganizationMapping
+    set:
+      admin:
+        groups:
+          - platform-admins
+          - eng
+          - platform-admins
+      auth:
+        groupOrganizationMapping:
+          - group_id: eng
+            organization_roles:
+              - organization_name: acme
+                role: member
+    templates:
+      - templates/logfire-backend.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: GROUP_ORGANIZATION_MAPPING
+            value: '[{"group_id":"eng","organization_roles":[{"organization_name":"acme","role":"member"},{"organization_name":"logfire-meta","role":"admin"}]},{"group_id":"platform-admins","organization_roles":[{"organization_name":"logfire-meta","role":"admin"}]}]'
+
+  - it: rejects conflicting role for logfire-meta between admin.groups and auth.groupOrganizationMapping
+    set:
+      admin:
+        groups:
+          - eng
+      auth:
+        groupOrganizationMapping:
+          - group_id: eng
+            organization_roles:
+              - organization_name: logfire-meta
+                role: member
+    templates:
+      - templates/logfire-backend.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "admin\\.groups\\[0\\].*conflicting with role"
+
+  - it: omits META_FRONTEND_TOKEN and permanent_frontend_token when admin.breakGlassToken is false
+    set:
+      admin:
+        breakGlassToken: false
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/secrets.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: META_FRONTEND_TOKEN
+          any: true
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BOOTSTRAPPED_ORGANIZATIONS
+            value: '[{"admin_user_email":"system@logfire.internal","organization_name":"logfire-meta","projects":[{"frontend_application_token":"$(META_FRONTEND_APPLICATION_TOKEN)","project_name":"logfire-meta","write_token":"$(META_WRITE_TOKEN)"}]}]'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - containsDocument:
+          kind: Secret
+          apiVersion: v1
+          name: logfire-meta-frontend-token
+          any: true
+        not: true
+        template: templates/secrets.yaml

@@ -5,7 +5,6 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -26,9 +25,10 @@ tests:
 
   - it: renders the opt-in derived member values
     set:
-      fusionfireMaterializedViews:
-        derivedMembers: true
-        derivedBaseReads: true
+      fusionfire:
+        materializedViews:
+          derivedMembers: true
+          derivedBaseReads: true
     asserts:
       - equal:
           path: data.FF_DERIVED_MV_MEMBERS

@@ -10,11 +10,11 @@ templates:
   - templates/logfire-backend.yaml
   - templates/logfire-worker.yaml
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://logfire/replays
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
 tests:
   - it: derives the replay and visual-test URIs under the configured bucket
     set:
@@ -70,7 +70,8 @@ tests:
       objectStore:
         uri: ""
       dev:
-        deployRustfs: true
+        rustfs:
+          enabled: true
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -114,8 +115,9 @@ tests:
       objectStore:
         uri: ""
       dev:
-        deployRustfs: true
-      rustfs.auth:
+        rustfs:
+          enabled: true
+      dev.rustfs.auth:
         accessKey: access
         secretKey: secret
     templates:
@@ -141,7 +143,8 @@ tests:
             valueFrom:
               secretKeyRef: {name: own, key: secret}
       dev:
-        deployRustfs: true
+        rustfs:
+          enabled: true
     templates:
       - templates/logfire-backend.yaml
     documentSelector:

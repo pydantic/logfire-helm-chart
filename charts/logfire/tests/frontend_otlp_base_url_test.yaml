@@ -3,11 +3,11 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
 tests:
   - it: omits otlpBaseUrl on default single-host installs so port-forward and browser host keep working
     templates:

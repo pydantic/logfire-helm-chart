@@ -126,7 +126,7 @@ spec:
       {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName "defaultTopologySpreadConstraints" $defaultTopologySpreadConstraints) | nindent 6}}
       containers:
         - name: {{ $serviceName }}
-          image: '{{ .Values.image.repository | default "" }}{{ .Values.image.bcacheImage }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
+          image: {{ include "logfire.platformImage" (dict "root" . "imageName" .Values.image.bcacheImage "serviceName" $serviceName) | quote }}
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
@@ -142,7 +142,7 @@ spec:
             {{- include "logfire.objectStoreEnv" . | nindent 12 }}
             {{- include "logfire.ffResourceEnv" (dict "Values" .Values "serviceName" $serviceName) | nindent 12 }}
             - name: FF_FORCE_CONSOLE_LOGGING
-              value: {{ include "logfire.fusionfire.forceConsoleLogging" . | quote }}
+              value: {{ dig "forceConsoleLogging" false (.Values.fusionfire | default dict) | toString | quote }}
             {{- include "logfire.otelSamplerEnv" . | nindent 12 }}
             - name: FF_BCACHE_LISTEN_ADDR
               value: "0.0.0.0:9443"

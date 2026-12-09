@@ -2,9 +2,9 @@
 The bucket comes from `objectStore.uri` when it is an `s3://` URI, so RustFS creates the bucket
 the workloads read.
 */}}
-{{- if .Values.dev.deployRustfs }}
+{{- if include "logfire.dev.rustfsEnabled" . }}
 {{- $serviceName := "logfire-rustfs" }}
-{{- $rustfs := .Values.rustfs }}
+{{- $rustfs := dig "rustfs" dict (.Values.dev | default dict) }}
 {{- $accessKey := $rustfs.auth.accessKey }}
 {{- $secretKey := $rustfs.auth.secretKey }}
 {{- $persistence := $rustfs.persistence }}
@@ -63,7 +63,12 @@ metadata:
   name: {{ $serviceName }}
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
+  {{- with (include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" $serviceName) | trim) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: 1
   revisionHistoryLimit: {{ .Values.revisionHistoryLimit }}
@@ -77,8 +82,10 @@ spec:
     metadata:
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
         app.kubernetes.io/component: {{ $serviceName }}
       annotations:
+        {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
         checksum/rustfs-credentials: {{ printf "%s:%s" $accessKey $secretKey | sha256sum }}
     spec:
       {{- with .Values.imagePullSecrets }}
@@ -90,7 +97,7 @@ spec:
       {{- if .Values.priorityClassName }}
       priorityClassName: {{ .Values.priorityClassName }}
       {{- end }}
-      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" "rustfs") | nindent 6 }}
+      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" "dev.rustfs") | nindent 6 }}
       {{- /* The RustFS image runs as uid and gid 10001, so it needs `fsGroup: 10001` to write a fresh volume. The chart-wide and `rustfs` pod security contexts override this default. */}}
       {{- $podSecurityContext := dict "fsGroup" 10001 "fsGroupChangePolicy" "OnRootMismatch" }}
       {{- $podSecurityContext = mergeOverwrite $podSecurityContext (include "logfire.podSecurityContext" . | fromJson) }}
@@ -99,9 +106,9 @@ spec:
       {{- $rustfsImage := $rustfs.image }}
       containers:
         - name: rustfs
-          image: {{ include "logfire.imageRef" (dict "image" $rustfsImage) }}
+          image: {{ include "logfire.imageRef" (dict "root" . "image" $rustfsImage) }}
           imagePullPolicy: {{ default .Values.image.pullPolicy $rustfsImage.pullPolicy | quote }}
-          {{- $rustfsSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "rustfs" "readOnlyRootFilesystem" true) | fromJson }}
+          {{- $rustfsSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "rustfs" "serviceName" "dev.rustfs" "readOnlyRootFilesystem" true) | fromJson }}
           {{- include "logfire.securityContext" $rustfsSecurityContext | nindent 10 }}
           ports:
             - name: s3

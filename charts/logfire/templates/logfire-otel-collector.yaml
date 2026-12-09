@@ -1,6 +1,7 @@
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-otel-collector" }}
 {{- $collectorValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson }}
-{{- $otelCollector := (include "logfire.telemetry.collector" . | fromJson).config | default dict }}
+{{- $otelCollector := dig "collector" dict (.Values.telemetry | default dict) }}
 {{- $queueStorage := get $otelCollector "queueStorage" | default dict }}
 {{- $promRaw := index $otelCollector "prometheus" }}
 {{- $promValues := kindIs "map" $promRaw | ternary $promRaw (dict) }}
@@ -9,6 +10,9 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $serviceName }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
   {{- with (get $otelCollector "serviceAccount" | default dict).annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -18,6 +22,9 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ $serviceName }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
 rules:
   - apiGroups:
       - ''
@@ -38,19 +45,14 @@ rules:
       - 'get'
       - 'list'
       - 'watch'
-  - apiGroups:
-      - 'extensions'
-    resources:
-      - 'replicasets'
-    verbs:
-      - 'get'
-      - 'list'
-      - 'watch'
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ $serviceName }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
 subjects:
   - kind: ServiceAccount
     name: {{ $serviceName }}
@@ -96,6 +98,7 @@ metadata:
   name: {{ $serviceName }}
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
   annotations:
     {{- include "logfire.workloadAnnotations" (dict "Values" .Values "serviceName" $serviceName "secretSources" (list "existing")) | nindent 4 }}
@@ -122,7 +125,7 @@ spec:
         app.kubernetes.io/component: {{ $serviceName }}
       annotations:
         checksum/config: {{ include "logfire.configChecksum" (include (print $.Template.BasePath "/logfire-otel-collector-cfg.yaml") .) }}
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-meta-write-token")) | nindent 8 }}
         {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
@@ -147,7 +150,7 @@ spec:
       {{- $nodeSpread := dict "maxSkew" 1 "topologyKey" "kubernetes.io/hostname" "whenUnsatisfiable" "ScheduleAnyway" "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" $serviceName)) }}
       {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName "defaultTopologySpreadConstraints" (list $nodeSpread)) | nindent 6}}
       {{- $otelImage := get $otelCollector "image" | default dict }}
-      {{- $collectorResourceAttributes := include "logfire.telemetry.resourceAttributes" . | fromJson }}
+      {{- $collectorResourceAttributes := dig "resourceAttributes" dict (.Values.telemetry | default dict) }}
       {{- $extraEnv := include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
       {{- $envState := dict "hasOtelResourceAttributes" false "hasGoMemLimit" false }}
       {{- range fromYamlArray $extraEnv }}
@@ -160,7 +163,7 @@ spec:
       {{- end }}
       containers:
         - name: otel-collector
-          image: {{ include "logfire.imageRef" (dict "image" $otelImage "defaultRepository" "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib" "defaultTag" "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806") }}
+          image: {{ include "logfire.imageRef" (dict "root" . "image" $otelImage "defaultRepository" "ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib" "defaultTag" "0.163.1@sha256:1175b03003053962012f5a231f5567f66a3e8fdb960c7835c0e48f7aa1555806") }}
           imagePullPolicy: {{ default .Values.image.pullPolicy (get $otelImage "pullPolicy") | quote }}
           command:
           - /otelcol-contrib
@@ -216,7 +219,7 @@ spec:
             - name: LOGFIRE_META_WRITE_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-meta-write-token") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-meta-write-token") }}
                   key: logfire-meta-write-token
             {{- /* The config file's checksum covers this Secret, so a changed header value rolls the pods. */}}
             {{- $exporterHeaders := include "logfire.otelCollectorExporterHeaders" . | fromJson }}

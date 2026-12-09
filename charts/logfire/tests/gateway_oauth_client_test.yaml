@@ -3,21 +3,20 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
   ingress:
     enabled: false
-  gateway:
+  public:
+    hostname: logfire.example.com
     tls: true
-    hostnames:
-      - logfire.example.com
 tests:
   - it: does not statically register the Gateway CLI for a TLS CIMD deployment
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: true
     templates:
       - templates/logfire-backend.yaml
@@ -31,7 +30,7 @@ tests:
 
   - it: serves the Gateway CLI client metadata document when TLS and the AI gateway are enabled
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: true
     templates:
       - templates/logfire-frontend-service-config.yaml
@@ -75,7 +74,7 @@ tests:
 
   - it: does not register the Gateway CLI when the AI gateway is disabled
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: false
     templates:
       - templates/logfire-backend.yaml
@@ -89,7 +88,7 @@ tests:
 
   - it: does not serve client metadata when the AI gateway is disabled
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: false
     templates:
       - templates/logfire-frontend-service-config.yaml
@@ -103,12 +102,11 @@ tests:
 
   - it: does not enable OAuth clients for a non-local plaintext deployment
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: true
-      gateway:
+      public:
+        hostname: logfire.example.com
         tls: false
-        hostnames:
-          - logfire.example.com
     templates:
       - templates/logfire-backend.yaml
     asserts:
@@ -121,12 +119,11 @@ tests:
 
   - it: does not serve CIMD over plaintext
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: true
-      gateway:
+      public:
+        hostname: logfire.example.com
         tls: false
-        hostnames:
-          - logfire.example.com
     templates:
       - templates/logfire-frontend-service-config.yaml
     asserts:
@@ -139,12 +136,11 @@ tests:
 
   - it: registers the Gateway CLI for local plaintext development
     set:
-      logfire-ai-gateway:
+      aiGateway:
         enabled: true
-      gateway:
+      public:
+        hostname: localhost
         tls: false
-        hostnames:
-          - localhost
     templates:
       - templates/logfire-backend.yaml
     asserts:

@@ -1,24 +1,23 @@
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-backend" }}
 {{- $extraEnv := include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
-{{- $allowOrgRes := include "logfire.auth.allowOrganizationCreation" . | fromJson }}
-{{- $allowOrganizationCreation := index $allowOrgRes "value" }}
-{{- $allowOrgKey := get $allowOrgRes "key" }}
+{{- $auth := .Values.auth | default dict }}
+{{- $allowOrganizationCreation := index $auth "allowOrganizationCreation" }}
 {{- if not (kindIs "invalid" $allowOrganizationCreation) }}
   {{- if not (kindIs "bool" $allowOrganizationCreation) }}
-    {{- fail (printf "%s must be a boolean or null" $allowOrgKey) }}
+    {{- fail "auth.allowOrganizationCreation must be a boolean or null" }}
   {{- end }}
   {{- range fromYamlArray $extraEnv }}
     {{- if eq .name "ALLOW_ORGANIZATION_CREATION" }}
-      {{- fail (printf "Set %s or ALLOW_ORGANIZATION_CREATION in logfire-backend.env, but not both" $allowOrgKey) }}
+      {{- fail "Set auth.allowOrganizationCreation or ALLOW_ORGANIZATION_CREATION in logfire-backend.env, but not both" }}
     {{- end }}
   {{- end }}
 {{- end }}
-{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . }}
-{{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
-{{- $adminSecret := include "logfire.admin.existingSecret" . | fromJson }}
-{{- $adminApiKeysItems := (include "logfire.admin.apiKeys" . | fromJson).items }}
-{{- $groupMapRes := include "logfire.auth.groupOrganizationMapping" . | fromJson }}
-{{- $groupMapKey := get $groupMapRes "key" }}
+{{- $aiGatewayEnabled := include "logfire.aiGatewayEnabled" . }}
+{{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson }}
+{{- $admin := .Values.admin | default dict }}
+{{- $breakGlassTokenEnabled := include "logfire.admin.breakGlassTokenEnabled" . | eq "true" }}
+{{- $adminApiKeysItems := get $admin "apiKeys" | default list }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $oauthEnabled := or (include "logfire.effective_tls" . | eq "true") (eq (include "logfire.primary_hostname" .) "localhost") }}
 {{- $gatewayStaticOauthEnabled := and
@@ -56,10 +55,9 @@
 {{- end }}
 {{- /* `logfire-backend.env` takes precedence over the `auth` settings, without a duplicate name. */}}
 {{- $taken := list }}
-{{- range include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) | fromYamlArray }}
+{{- range fromYamlArray $extraEnv }}
   {{- $taken = append $taken .name }}
 {{- end }}
-{{- $auth := .Values.auth | default dict }}
 {{- $authEnv := list }}
 {{- range $name, $value := dict
     "DEX_PASSWORD_LOGIN_ENABLED" (include "logfire.passwordLoginEnabled" .)
@@ -71,19 +69,19 @@
   {{- end }}
 {{- end }}
 {{- $groupMappings := list }}
-{{- range $idx, $group := get $groupMapRes "items" | default list }}
+{{- range $idx, $group := get $auth "groupOrganizationMapping" | default list }}
   {{- if not $group.group_id }}
-    {{- fail (printf "%s[%d]: 'group_id' is required" $groupMapKey $idx) }}
+    {{- fail (printf "auth.groupOrganizationMapping[%d]: 'group_id' is required" $idx) }}
   {{- end }}
   {{- if not $group.organization_roles }}
-    {{- fail (printf "%s[%d]: 'organization_roles' is required for group_id '%s'" $groupMapKey $idx $group.group_id) }}
+    {{- fail (printf "auth.groupOrganizationMapping[%d]: 'organization_roles' is required for group_id '%s'" $idx $group.group_id) }}
   {{- end }}
   {{- if not (kindIs "slice" $group.organization_roles) }}
-    {{- fail (printf "%s[%d]: 'organization_roles' must be a list for group_id '%s'" $groupMapKey $idx $group.group_id) }}
+    {{- fail (printf "auth.groupOrganizationMapping[%d]: 'organization_roles' must be a list for group_id '%s'" $idx $group.group_id) }}
   {{- end }}
   {{- $orgRoles := list }}
   {{- range $orgIdx, $org := $group.organization_roles }}
-    {{- $at := printf "%s[%d].organization_roles[%d]" $groupMapKey $idx $orgIdx }}
+    {{- $at := printf "auth.groupOrganizationMapping[%d].organization_roles[%d]" $idx $orgIdx }}
     {{- if not $org.organization_name }}
       {{- fail (printf "%s: 'organization_name' is required" $at) }}
     {{- end }}
@@ -111,22 +109,56 @@
   {{- end }}
   {{- $groupMappings = append $groupMappings (dict "group_id" $group.group_id "organization_roles" $orgRoles) }}
 {{- end }}
+{{- $seenAdminGroups := list }}
+{{- range $idx, $rawAdminGroup := get $admin "groups" | default list }}
+  {{- $adminGroup := trim (toString $rawAdminGroup) }}
+  {{- if not $adminGroup }}
+    {{- fail (printf "admin.groups[%d] must be a non-empty group ID string" $idx) }}
+  {{- end }}
+  {{- if not (has $adminGroup $seenAdminGroups) }}
+    {{- $seenAdminGroups = append $seenAdminGroups $adminGroup }}
+    {{- $matched := false }}
+    {{- range $entry := $groupMappings }}
+      {{- if eq (get $entry "group_id") $adminGroup }}
+        {{- $matched = true }}
+        {{- $hasMeta := false }}
+        {{- range $orgRole := get $entry "organization_roles" }}
+          {{- if eq (get $orgRole "organization_name") "logfire-meta" }}
+            {{- $hasMeta = true }}
+            {{- if ne (get $orgRole "role") "admin" }}
+              {{- fail (printf "admin.groups[%d] (%q) grants admin on logfire-meta, conflicting with role %q in auth.groupOrganizationMapping" $idx $adminGroup (get $orgRole "role")) }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+        {{- if not $hasMeta }}
+          {{- $_ := set $entry "organization_roles" (append (get $entry "organization_roles") (dict "organization_name" "logfire-meta" "role" "admin")) }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- if not $matched }}
+      {{- $groupMappings = append $groupMappings (dict "group_id" $adminGroup "organization_roles" (list (dict "organization_name" "logfire-meta" "role" "admin"))) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
 {{- include "logfire.clusterIpService" (dict "ctx" . "serviceName" $serviceName "port" 8000) }}
 ---
-{{ include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing" "gateway" "admin" "redis")) }}
+{{ include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing" "gateway" "redis")) }}
   template:
     metadata:
       annotations:
-        {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
-        {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list
+        {{- if or (not (get $appSecret "enabled")) (empty (get $appSecret "annotations")) }}
+        {{- $backendAppSecrets := list
           "logfire-dex-client-secret"
           "logfire-encryption-key"
           "logfire-jwt-secret"
-          "logfire-meta-frontend-token"
           "logfire-meta-write-token"
           "logfire-unsubscribe-secret"
           "logfire-mcp-oauth-client-secret"
-        )) | nindent 8 }}
+        }}
+        {{- if $breakGlassTokenEnabled }}
+        {{- $backendAppSecrets = append $backendAppSecrets "logfire-meta-frontend-token" }}
+        {{- end }}
+        {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" $backendAppSecrets) | nindent 8 }}
         {{- with (include "logfire.slackAppChecksumAnnotation" . | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -151,9 +183,6 @@
         {{- with (include "logfire.inlineCredentialsChecksumAnnotation" (dict "ctx" . "prefixes" (list "ai." "objectStore." "integrations.")) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
-        {{- if or (not (get $adminSecret "enabled")) (empty (get $adminSecret "annotations")) }}
-        {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "external" $adminSecret "secrets" (list "logfire-admin-password" "logfire-admin-totp-secret" "logfire-admin-totp-recovery-codes")) | nindent 8 }}
-        {{- end }}
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
       labels:
         {{- include "logfire.selectorLabels" . | nindent 8 }}
@@ -163,7 +192,7 @@
       {{- include "logfire.standardPodSpecFields" (dict "ctx" . "serviceName" $serviceName) | nindent 6 }}
       containers:
         - name: {{ $serviceName }}
-          image: '{{ .Values.image.repository | default "" }}{{ include "logfire.pythonImage" (dict "Values" .Values "key" "backendImage") }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
+          image: {{ include "logfire.platformImage" (dict "root" . "imageName" (include "logfire.pythonImage" (dict "Values" .Values "key" "backendImage")) "serviceName" $serviceName) | quote }}
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
@@ -214,11 +243,11 @@
             - name: TOKEN_REDIS_DSN
               {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "tokenDsn") | nindent 14 }}
             - name: TOKEN_REDIS_PREFIX
-              value: {{ include "logfire.redisPrefixFor" (dict "root" . "valuesKey" "tokenRedis") | quote }}
+              value: {{ include "logfire.redisPrefixFor" (dict "root" . "role" "token") | quote }}
             - name: USAGE_REDIS_DSN
               {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "usageDsn") | nindent 14 }}
             - name: USAGE_REDIS_PREFIX
-              value: {{ include "logfire.redisPrefixFor" (dict "root" . "valuesKey" "usageRedis") | quote }}
+              value: {{ include "logfire.redisPrefixFor" (dict "root" . "role" "usage") | quote }}
             - name: REDIS_DSN
               {{- include "logfire.redisDsnValueFrom" (dict "root" . "key" "sharedDsn") | nindent 14 }}
             - name: WORKER_REDIS_DSN
@@ -244,14 +273,14 @@
             - name: DEX_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-dex-client-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-dex-client-secret") }}
                   key: logfire-dex-client-secret
             - name: APP_VERSION
               value: {{ include "logfire.releaseVersion" (dict "root" . "serviceName" $serviceName) | quote }}
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-jwt-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-jwt-secret") }}
                   key: logfire-jwt-secret
             {{- include "logfire.pythonServiceEnv" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             - name: FUSIONFIRE_QUERY_HOST
@@ -312,13 +341,15 @@
             - name: META_WRITE_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-meta-write-token") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-meta-write-token") }}
                   key: logfire-meta-write-token
+            {{- if $breakGlassTokenEnabled }}
             - name: META_FRONTEND_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-meta-frontend-token") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-meta-frontend-token") }}
                   key: logfire-meta-frontend-token
+            {{- end }}
             - name: META_FRONTEND_APPLICATION_TOKEN
               valueFrom:
                 configMapKeyRef:
@@ -327,7 +358,7 @@
             - name: UNSUBSCRIBE_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-unsubscribe-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-unsubscribe-secret") }}
                   key: logfire-unsubscribe-secret
             {{- with (include "logfire.appChannelEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
             {{- . | nindent 12 }}
@@ -341,21 +372,6 @@
             - name: FLEET_OPAMP_URL
               value: {{ include "logfire.fleet.opampUrl" . | quote }}
             {{- end }}
-            - name: ADMIN_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" $adminSecret "secretName" "logfire-admin-password") }}
-                  key: logfire-admin-password
-            - name: ADMIN_TOTP_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" $adminSecret "secretName" "logfire-admin-totp-secret") }}
-                  key: logfire-admin-totp-secret
-            - name: ADMIN_TOTP_RECOVERY_CODES
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" $adminSecret "secretName" "logfire-admin-totp-recovery-codes") }}
-                  key: logfire-admin-totp-recovery-codes
             {{- range $index, $apiKey := $adminApiKeysItems }}
             - name: ADMIN_API_KEY_{{ $index }}
               valueFrom:
@@ -368,7 +384,7 @@
             - name: MCP_OAUTH_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-mcp-oauth-client-secret") }}
+                  name: {{ include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-mcp-oauth-client-secret") }}
                   key: logfire-mcp-oauth-client-secret
             {{- end }}
             {{- with $groupMappings }}
@@ -376,10 +392,22 @@
               value: {{ toJson . | quote }}
             {{- end }}
             - name: BOOTSTRAPPED_ORGANIZATIONS
-              # This will make it possible to log-in sans-credentials by visiting a URL like:
-              # http://localhost:8080/logfire-meta/logfire-meta#token=U8TO1taNdD7YwgBMcfeQVU7RB6Hgtrwd
-              # You'll need to get the right host and get the secret from k8s
-              value: '[{"admin_user_email": "{{ include "logfire.admin.email" . }}", "admin_user_password": "$(ADMIN_PASSWORD)", "admin_user_totp_secret": "$(ADMIN_TOTP_SECRET)", "admin_user_totp_recovery_codes": $(ADMIN_TOTP_RECOVERY_CODES), "organization_name": "logfire-meta", "projects": [{"project_name": "logfire-meta", "write_token": "$(META_WRITE_TOKEN)", "permanent_frontend_token": "$(META_FRONTEND_TOKEN)", "frontend_application_token": "$(META_FRONTEND_APPLICATION_TOKEN)"{{- if $adminApiKeys }}, "api_keys": {{ $adminApiKeys | toJson }}{{- end }}}]{{- if $oauthClients }}, "oauth_clients": {{ $oauthClients | toJson }}{{- end }}}]'
+              # Defaults to a dedicated non-human system owner (`system@logfire.internal`) so real
+              # human admin emails never collide on SSO sign-in. Break-glass access is controlled by
+              # `admin.breakGlassToken` (`#token=<META_FRONTEND_TOKEN>`).
+              {{- $adminEmail := (dig "email" "" (.Values.admin | default dict) | toString | trim) | default "system@logfire.internal" }}
+              {{- $bootstrapProject := dict "project_name" "logfire-meta" "write_token" "$(META_WRITE_TOKEN)" "frontend_application_token" "$(META_FRONTEND_APPLICATION_TOKEN)" }}
+              {{- if $breakGlassTokenEnabled }}
+                {{- $_ := set $bootstrapProject "permanent_frontend_token" "$(META_FRONTEND_TOKEN)" }}
+              {{- end }}
+              {{- if $adminApiKeys }}
+                {{- $_ := set $bootstrapProject "api_keys" $adminApiKeys }}
+              {{- end }}
+              {{- $bootstrapOrg := dict "admin_user_email" $adminEmail "organization_name" "logfire-meta" "projects" (list $bootstrapProject) }}
+              {{- if $oauthClients }}
+                {{- $_ := set $bootstrapOrg "oauth_clients" $oauthClients }}
+              {{- end }}
+              value: {{ list $bootstrapOrg | toJson | quote }}
             {{- include "logfire.pythonObjectStoreEnv" . | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             {{- with (include "logfire.egressProxyEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}

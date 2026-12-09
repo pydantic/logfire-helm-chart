@@ -7,7 +7,15 @@ Only sizing and portable availability keys are inherited from presets.
 */}}
 {{- define "logfire.effectiveServiceValues" -}}
 {{- $serviceName := .serviceName -}}
-{{- $serviceValues := get .Values $serviceName | default dict | deepCopy -}}
+{{- $svcObj := .Values -}}
+{{- range splitList "." $serviceName -}}
+  {{- if kindIs "map" $svcObj -}}
+    {{- $svcObj = get $svcObj . | default dict -}}
+  {{- else -}}
+    {{- $svcObj = dict -}}
+  {{- end -}}
+{{- end -}}
+{{- $serviceValues := $svcObj | deepCopy -}}
 {{- $resources := get $serviceValues "resources" -}}
 {{- if and (kindIs "map" $resources) (or (hasKey $resources "cpu") (hasKey $resources "memory")) -}}
   {{- $limitsSpecified := hasKey $resources "limits" -}}

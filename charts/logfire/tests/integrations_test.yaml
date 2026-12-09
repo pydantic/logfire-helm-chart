@@ -3,7 +3,6 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -277,17 +276,6 @@ tests:
         documentSelector:
           path: kind
           value: Deployment
-
-  - it: rejects a malformed integration secret map missing valueFrom
-    set:
-      integrations:
-        notion:
-          clientId: notion-id
-          clientSecret:
-            secretKeyRef: {name: notion-secret, key: client-secret}
-    asserts:
-      - failedTemplate:
-          errorPattern: "integrations\\.notion\\.clientSecret"
 
   - it: rejects visualTestsGithub when integrations.github triplet is missing
     set:
