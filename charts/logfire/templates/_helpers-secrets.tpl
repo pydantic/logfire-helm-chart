@@ -468,14 +468,19 @@ Create dex config ConfigMap name.
 {{- end -}}
 
 {{/*
-Recursively walk a Dex connector config map/list, extracting literal credential strings into
-.secrets and replacing them in-place with `$DEX_INLINE_CONN_...` references.
+Recursively walk a Dex connector config map/list:
+1. Replace any `{ valueFrom: ... }` map (in map values OR list elements) with `$DEX_CONN_...` and
+   record its `valueFrom` in `.envValueFrom` (injected into `logfire-dex` Deployment env with zero
+   chart-managed Secrets). Rejects malformed credential maps missing the `valueFrom:` wrapper.
+2. Extract literal credential strings into `.secrets` and replace them in-place with
+   `$DEX_INLINE_CONN_...` references.
 */}}
 {{- define "logfire.dex.extractConnectorSecrets" -}}
 {{- $node := .node -}}
 {{- $idx := .idx -}}
 {{- $path := .path -}}
 {{- $secrets := .secrets -}}
+{{- $envValueFrom := .envValueFrom -}}
 {{- $userEnv := .userEnv -}}
 {{- $state := .state -}}
 {{- $envRef := .envRef -}}
@@ -485,13 +490,47 @@ Recursively walk a Dex connector config map/list, extracting literal credential 
   {{- range $k := keys $node | sortAlpha -}}
     {{- $v := get $node $k -}}
     {{- $childPath := ternary (printf "%s.%s" $path $k) $k (ne $path "") -}}
+    {{- $lk := lower $k -}}
     {{- if kindIs "map" $v -}}
-      {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $v "idx" $idx "path" $childPath "secrets" $secrets "userEnv" $userEnv "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $secretKeys) -}}
+      {{- if or (hasKey $v "valueFrom") (hasKey $v "secretKeyRef") (hasKey $v "configMapKeyRef") (has $lk $secretKeys) -}}
+        {{- $vfJson := include "logfire.credentialValueFrom" (dict "value" $v "path" (printf "connectors[%d].config.%s" $idx $childPath)) | trim -}}
+        {{- $sanitized := regexReplaceAll "[^A-Z0-9]" (upper $k) "_" | trimAll "_" | trunc 40 -}}
+        {{- $pathHash := sha256sum (printf "%d:%s" $idx $childPath) | trunc 8 | upper -}}
+        {{- $envVar := printf "DEX_CONN_%d_%s_%s" $idx $sanitized $pathHash -}}
+        {{- if has $envVar $userEnv -}}
+          {{- fail (printf "logfire-dex.env sets %s, which the chart reserves for connector valueFrom credentials. Rename or remove it from logfire-dex.env." $envVar) -}}
+        {{- end -}}
+        {{- $_ := set $envValueFrom $envVar ($vfJson | fromJson) -}}
+        {{- $_ := set $node $k (printf "$%s" $envVar) -}}
+        {{- $_ := set $state "hasExpandEnvSensitive" true -}}
+      {{- else -}}
+        {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $v "idx" $idx "path" $childPath "secrets" $secrets "envValueFrom" $envValueFrom "userEnv" $userEnv "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $secretKeys) -}}
+      {{- end -}}
     {{- else if kindIs "slice" $v -}}
-      {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $v "idx" $idx "path" $childPath "secrets" $secrets "userEnv" $userEnv "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $secretKeys) -}}
+      {{- $newSlice := list -}}
+      {{- range $i, $elem := $v -}}
+        {{- $elemPath := printf "%s[%d]" $childPath $i -}}
+        {{- if and (kindIs "map" $elem) (or (hasKey $elem "valueFrom") (hasKey $elem "secretKeyRef") (hasKey $elem "configMapKeyRef")) -}}
+          {{- $vfJson := include "logfire.credentialValueFrom" (dict "value" $elem "path" (printf "connectors[%d].config.%s" $idx $elemPath)) | trim -}}
+          {{- $sanitized := regexReplaceAll "[^A-Z0-9]" (upper $k) "_" | trimAll "_" | trunc 40 -}}
+          {{- $pathHash := sha256sum (printf "%d:%s" $idx $elemPath) | trunc 8 | upper -}}
+          {{- $envVar := printf "DEX_CONN_%d_%s_%s" $idx $sanitized $pathHash -}}
+          {{- if has $envVar $userEnv -}}
+            {{- fail (printf "logfire-dex.env sets %s, which the chart reserves for connector valueFrom credentials. Rename or remove it from logfire-dex.env." $envVar) -}}
+          {{- end -}}
+          {{- $_ := set $envValueFrom $envVar ($vfJson | fromJson) -}}
+          {{- $newSlice = append $newSlice (printf "$%s" $envVar) -}}
+          {{- $_ := set $state "hasExpandEnvSensitive" true -}}
+        {{- else -}}
+          {{- if or (kindIs "map" $elem) (kindIs "slice" $elem) -}}
+            {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $elem "idx" $idx "path" $elemPath "secrets" $secrets "envValueFrom" $envValueFrom "userEnv" $userEnv "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $secretKeys) -}}
+          {{- end -}}
+          {{- $newSlice = append $newSlice $elem -}}
+        {{- end -}}
+      {{- end -}}
+      {{- $_ := set $node $k $newSlice -}}
     {{- else if and (not (kindIs "invalid" $v)) (not (kindIs "bool" $v)) -}}
       {{- $strVal := $v | toString -}}
-      {{- $lk := lower $k -}}
       {{- if and (has $lk $secretKeys) $strVal -}}
         {{- if not (regexMatch $gomplateRef $strVal) -}}
           {{- $_ := set $state "hasExpandEnvSensitive" true -}}
@@ -513,7 +552,7 @@ Recursively walk a Dex connector config map/list, extracting literal credential 
   {{- range $i, $elem := $node -}}
     {{- if or (kindIs "map" $elem) (kindIs "slice" $elem) -}}
       {{- $childPath := printf "%s[%d]" $path $i -}}
-      {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $elem "idx" $idx "path" $childPath "secrets" $secrets "userEnv" $userEnv "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $secretKeys) -}}
+      {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $elem "idx" $idx "path" $childPath "secrets" $secrets "envValueFrom" $envValueFrom "userEnv" $userEnv "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $secretKeys) -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
@@ -881,17 +920,32 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
   {{- $_ := set $dexConfig "staticPasswords" $staticPasswords -}}
 {{- end -}}
 
-{{- /* 5. Process connectors (list), set default redirectURI, and extract secrets. */ -}}
-{{- $normConnectors := list -}}
+{{- /* 5. Process connectors (`auth.connectors` or `logfire-dex.config.connectors`), set default redirectURI, and wire valueFrom/inline secrets. */ -}}
+{{- $authConnectors := list -}}
+{{- $authCfg := .Values.auth | default dict -}}
+{{- if hasKey $authCfg "connectors" -}}
+  {{- $rawAuthConnectors := index $authCfg "connectors" -}}
+  {{- if kindIs "slice" $rawAuthConnectors -}}
+    {{- $authConnectors = $rawAuthConnectors -}}
+  {{- else if and (not (kindIs "invalid" $rawAuthConnectors)) (not (and (kindIs "bool" $rawAuthConnectors) (not $rawAuthConnectors))) -}}
+    {{- fail "auth.connectors must be a list." -}}
+  {{- end -}}
+{{- end -}}
+{{- $dexConnectors := list -}}
 {{- if hasKey $dexConfig "connectors" -}}
   {{- $rawConnectors := index $dexConfig "connectors" -}}
   {{- if kindIs "slice" $rawConnectors -}}
-    {{- $normConnectors = $rawConnectors -}}
+    {{- $dexConnectors = $rawConnectors -}}
   {{- else if and (not (kindIs "invalid" $rawConnectors)) (not (and (kindIs "bool" $rawConnectors) (not $rawConnectors))) -}}
     {{- fail "logfire-dex.config.connectors must be a list (map-keyed connectors was removed in chart 0.17.0)." -}}
   {{- end -}}
 {{- end -}}
+{{- if and (gt (len $authConnectors) 0) (gt (len $dexConnectors) 0) -}}
+  {{- fail "Set SSO connectors under auth.connectors or logfire-dex.config.connectors, not both." -}}
+{{- end -}}
+{{- $normConnectors := ternary $authConnectors $dexConnectors (gt (len $authConnectors) 0) -}}
 {{- $connSecretKeys := list "clientsecret" "client_secret" "bindpw" "password" "secret" "keystonepassword" "privatekey" "private_key" -}}
+{{- $connectorEnvValueFrom := dict -}}
 {{- $connectors := list -}}
 {{- range $idx, $entry := $normConnectors -}}
   {{- $conn := deepCopy $entry -}}
@@ -900,7 +954,7 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
     {{- if not (hasKey $connCfg "redirectURI") -}}
       {{- $_ := set $connCfg "redirectURI" (printf "%s/auth-api/callback" $logfireFrontend) -}}
     {{- end -}}
-    {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $connCfg "idx" $idx "path" "" "secrets" $inlineSecrets "userEnv" $userEnvNames "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $connSecretKeys) -}}
+    {{- include "logfire.dex.extractConnectorSecrets" (dict "node" $connCfg "idx" $idx "path" "" "secrets" $inlineSecrets "envValueFrom" $connectorEnvValueFrom "userEnv" $userEnvNames "state" $state "envRef" $envRef "gomplateRef" $gomplateRef "secretKeys" $connSecretKeys) -}}
   {{- end -}}
   {{- $connectors = append $connectors $conn -}}
 {{- end -}}
@@ -920,6 +974,7 @@ database stays on while password sign-in is on, for installs that have no other 
     "inlineSecrets" $inlineSecrets
     "useDevPostgresPassword" (get $state "useDevPostgresPassword")
     "dexDbPasswordValueFrom" $dexDbPasswordValueFrom
+    "connectorEnvValueFrom" $connectorEnvValueFrom
     "expandEnvDisabled" (get $state "expandEnvDisabled")
     "hasExpandEnvSensitive" (get $state "hasExpandEnvSensitive")
     | toJson -}}

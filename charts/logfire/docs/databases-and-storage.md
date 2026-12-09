@@ -107,8 +107,7 @@ Set the variable in the workload's `env`:
 ```yaml
 logfire-ff-ingest-processor:
   env:
-    - name: FF_PG_POOL_MAX_CONNECTIONS
-      value: "16"
+    FF_PG_POOL_MAX_CONNECTIONS: "16"
 ```
 
 ## Object storage

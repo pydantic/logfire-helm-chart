@@ -104,14 +104,10 @@ logfire-ff-ingest:
     storageClassName: standard
     storage: "1Gi"
   # Turn on the opt-in ingest endpoints so the integration suite can prove the
-  # chart routes them. A list replaces the default env, so keep its RUST_LOG.
+  # chart routes them (map form merges cleanly with the default RUST_LOG).
   env:
-    - name: RUST_LOG
-      value: warn,otel::tracing=info
-    - name: FF_ENABLE_PROFILES_INGEST
-      value: "true"
-    - name: FF_ENABLE_FIREHOSE_INGEST
-      value: "true"
+    FF_ENABLE_PROFILES_INGEST: "true"
+    FF_ENABLE_FIREHOSE_INGEST: "true"
 
 logfire-ff-bcache:
   replicas: 1

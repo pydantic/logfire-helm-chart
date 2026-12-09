@@ -85,7 +85,7 @@ Start from [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blo
 * External PostgreSQL 16+ has `crud`, `ff`, and `dex` databases ready with owner permissions and `btree_gist` / `intarray` allowed.
 * Object storage (`objectStore.uri`: `s3://`, `gs://`, or `az://`) has read/write access and versioning/soft-delete disabled.
 * Managed Redis (non-cluster) is configured via `redis.bundled.enabled: false` + `redis.dsn` or `redis.existingSecret`.
-* A Dex SSO connector is configured (`logfire-dex.config.connectors`), or `auth.passwordLogin: true` + `smtp.*` are set (`values.prod.yaml` disables password login).
+* A Dex SSO connector is configured (`auth.connectors`), or `auth.passwordLogin: true` + `smtp.*` are set (`values.prod.yaml` disables password login).
 * Cluster HPA metrics (`metrics-server`) and a default or explicit `defaultStorageClassName` are available.
 
 ```sh
@@ -132,7 +132,7 @@ See [Redis](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logf
 
 ### Authentication
 
-Configure sign-in policy under `auth` (`passwordLogin`, `passkeys`, `sessionMaxLifetime`, `passwordlessEmailSignup`, `allowOrganizationCreation`, `groupOrganizationMapping`) and add OIDC/SAML/GitHub connectors under `logfire-dex.config.connectors` with redirect URI `https://<your-hostname>/auth-api/callback`.
+Configure sign-in policy and SSO connectors under `auth` (`passwordLogin`, `connectors`, `passkeys`, `sessionMaxLifetime`, `passwordlessEmailSignup`, `allowOrganizationCreation`, `groupOrganizationMapping`) with redirect URI `https://<your-hostname>/auth-api/callback`.
 
 See [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#authentication) and the [SSO provider examples](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/examples/#sso-provider-examples).
 
@@ -256,6 +256,7 @@ The `cert-manager` subchart deploys only when `dev.certManager.enabled: true`. T
 | aiGateway.routingMetricsEnabled | bool | `false` | Enable adaptive-routing per-provider metrics buffering in `logfire-ai-gateway` and flushing in `logfire-worker` (`ROUTING_METRICS_ENABLED`). |
 | annotations | object | `{}` | Annotations applied to all chart-managed workloads (Deployments, StatefulSets, Jobs). External Secret reload annotations and per-workload `annotations` override duplicate keys. |
 | auth.allowOrganizationCreation | bool | `nil` | Override Allow Organization Creation. Leave unset to use the setting in Platform Admin. |
+| auth.connectors | list | `[]` | SSO identity-provider connectors (Dex format, see https://dexidp.io/docs/connectors/). `redirectURI` is generated automatically unless specified. Any field inside `config` (such as `clientID`, `clientSecret`, `bindPW`, `privateKey`) accepts `{ valueFrom: { secretKeyRef: ... } }` for zero-Secret GitOps rendering; plain secret strings are automatically extracted into a Secret. |
 | auth.groupOrganizationMapping | list | `[]` | Grant Logfire organization and project roles to members of identity-provider groups when they sign in |
 | auth.passkeys | bool | `true` | Let users sign in with a passkey, such as a fingerprint, face unlock, or security key. Existing passkeys stay listed and removable when this is false. |
 | auth.passwordLogin | bool | `true` | Let users sign in with an email address and a password. Set to false when users sign in only through a Dex connector, and configure at least one connector, because Dex does not start without one. |
@@ -387,16 +388,10 @@ The `cert-manager` subchart deploys only when `dev.certManager.enabled: true`. T
 | integrations.visualTestsGithub.privateKey | string | `nil` | RSA PEM private key of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_PRIVATE_KEY`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
 | integrations.visualTestsGithub.webhookSecret | string | `nil` | Webhook signing secret of the visual tests GitHub App (`VISUAL_TESTS_GITHUB_APP_WEBHOOK_SECRET`). Plain strings are stored in `logfire-inline-credentials`; also accepts `valueFrom`. |
 | labels | object | `{}` | Labels applied to all chart-managed workloads (Deployments, StatefulSets, Jobs). Per-workload `labels` override duplicate keys. |
-| logfire-dex | object | `{"annotations":{},"config":{"connectors":[],"storage":{"config":{"database":"dex","host":"logfire-postgres","password":"","port":5432,"ssl":{"mode":"disable"},"user":"postgres"},"type":"postgres"}},"env":null,"labels":{},"podAnnotations":{},"podLabels":{},"service":{"annotations":{}}}` | Configuration, autoscaling & resources for `logfire-dex` deployment |
-| logfire-dex.annotations | object | `{}` | Workload annotations |
-| logfire-dex.config | object | `{"connectors":[],"storage":{"config":{"database":"dex","host":"logfire-postgres","password":"","port":5432,"ssl":{"mode":"disable"},"user":"postgres"},"type":"postgres"}}` | Dex configuration (see https://dexidp.io/docs/) |
-| logfire-dex.config.connectors | list | `[]` | Dex auth connectors (see https://dexidp.io/docs/connectors/) The redirectURI can be omitted—it will be generated automatically. If specified, the custom value will be honored. |
+| logfire-dex | object | `{"config":{"connectors":[],"storage":{"config":{"database":"dex","host":"logfire-postgres","password":"","port":5432,"ssl":{"mode":"disable"},"user":"postgres"},"type":"postgres"}}}` | Configuration, autoscaling & resources for `logfire-dex` deployment |
+| logfire-dex.config | object | `{"connectors":[],"storage":{"config":{"database":"dex","host":"logfire-postgres","password":"","port":5432,"ssl":{"mode":"disable"},"user":"postgres"},"type":"postgres"}}` | Dex configuration (see https://dexidp.io/docs/). Prefer `postgres.dex` for external PostgreSQL storage and `auth.connectors` for SSO connectors. |
+| logfire-dex.config.connectors | list | `[]` | Dex auth connectors (alternative to `auth.connectors`; do not set both). |
 | logfire-dex.config.storage | object | `{"config":{"database":"dex","host":"logfire-postgres","password":"","port":5432,"ssl":{"mode":"disable"},"user":"postgres"},"type":"postgres"}` | Dex storage configuration (see https://dexidp.io/docs/configuration/storage/) |
-| logfire-dex.env | list or map | `nil` | Extra environment variables for the Dex pod. Accepts `valueFrom`, so a credential can come from a Secret. Dex expands `$VAR` from this environment in a single pass (preserving literal `$` inside env values) in the storage and connector config. |
-| logfire-dex.labels | object | `{}` | Workload labels |
-| logfire-dex.podAnnotations | object | `{}` | Pod annotations |
-| logfire-dex.podLabels | object | `{}` | Pod labels |
-| logfire-dex.service.annotations | object | `{}` | Service annotations |
 | logfire-ff-bcache | object | `{"disk":{},"pdb":{},"replicas":3,"topology":{"zone":"","zoneAware":false},"updateStrategy":{}}` | Replicas, resources and disk for bcache, the shared read cache that Fusionfire readers use |
 | logfire-ff-bcache.disk | object | `{}` | Persistent disk tier of each bcache pod. storage accepts Kubernetes quantities (e.g. 32Gi, 10G) of at least 1Mi. bcache uses 80% of it. Unset `disk.storage` takes the sizing preset's size, or 32Gi without a preset. An installed bcache keeps its claim size when `sizingPreset` changes, because a StatefulSet cannot change its volumeClaimTemplates. To grow the disk, follow "Resize bcache storage" in the README. It keeps the pods and the cached data. |
 | logfire-ff-bcache.replicas | int | `3` | Number of bcache replicas when autoscaling is not configured. |
@@ -404,24 +399,12 @@ The `cert-manager` subchart deploys only when `dev.certManager.enabled: true`. T
 | logfire-ff-bcache.topology.zone | string | `""` | Static topology zone, for tests and for single-zone clusters whose nodes carry no zone label. Every pod gets this zone, so it must match the zone the pods run in. It does not serve a multi-zone cluster that refuses node-read RBAC: leave `zoneAware` off there and take global routing instead. Takes precedence over `zoneAware`, and then no cluster role is created. |
 | logfire-ff-bcache.topology.zoneAware | bool | `false` | Route reads to cache pods in this pod's topology zone. The reader resolves the zone from its own node label at startup, so this needs a cluster-wide `nodes` `get` role, and every zone must run a cache pod or reads in the other zones get no caching at all. |
 | logfire-ff-bcache.updateStrategy | object | `{}` | StatefulSet update strategy, used as given. Empty means `RollingUpdate` with `maxUnavailable: 25%`, which needs the `MaxUnavailableStatefulSet` feature gate; set `type: RollingUpdate` alone to leave it out. |
-| logfire-ff-ingest | object | `{"annotations":{},"env":[{"name":"RUST_LOG","value":"warn,otel::tracing=info"}],"labels":{},"podAnnotations":{},"podLabels":{},"service":{"annotations":{}},"volumeClaimTemplates":{"storage":"16Gi"}}` | Autoscaling & resources for the `logfire-ff-ingest` pod |
-| logfire-ff-ingest-processor | object | `{"annotations":{},"env":[{"name":"RUST_LOG","value":"warn,otel::tracing=info"}],"labels":{},"podAnnotations":{},"podLabels":{},"service":{"annotations":{}}}` | Autoscaling & resources for the `logfire-ff-ingest-processor` pod |
-| logfire-ff-ingest-processor.annotations | object | `{}` | Workload annotations |
-| logfire-ff-ingest-processor.env | list | `[{"name":"RUST_LOG","value":"warn,otel::tracing=info"}]` | Extra env vars for the ingest processor pod |
-| logfire-ff-ingest-processor.labels | object | `{}` | Workload labels |
-| logfire-ff-ingest-processor.podAnnotations | object | `{}` | Pod annotations |
-| logfire-ff-ingest-processor.podLabels | object | `{}` | Pod labels |
-| logfire-ff-ingest-processor.service.annotations | object | `{}` | Service annotations |
-| logfire-ff-ingest.annotations | object | `{}` | Workload annotations |
-| logfire-ff-ingest.env | list | `[{"name":"RUST_LOG","value":"warn,otel::tracing=info"}]` | Extra env vars for the ingest pod |
-| logfire-ff-ingest.labels | object | `{}` | Workload labels |
-| logfire-ff-ingest.podAnnotations | object | `{}` | Pod annotations |
-| logfire-ff-ingest.podLabels | object | `{}` | Pod labels |
-| logfire-ff-ingest.service.annotations | object | `{}` | Service annotations |
+| logfire-ff-ingest | object | `{"env":{"RUST_LOG":"warn,otel::tracing=info"},"volumeClaimTemplates":{"storage":"16Gi"}}` | Autoscaling & resources for the `logfire-ff-ingest` pod |
+| logfire-ff-ingest-processor | object | `{"env":{"RUST_LOG":"warn,otel::tracing=info"}}` | Autoscaling & resources for the `logfire-ff-ingest-processor` pod |
+| logfire-ff-ingest-processor.env | object | `{"RUST_LOG":"warn,otel::tracing=info"}` | Extra env vars for the ingest processor pod (map form merges cleanly across values files) |
+| logfire-ff-ingest.env | object | `{"RUST_LOG":"warn,otel::tracing=info"}` | Extra env vars for the ingest pod (map form merges cleanly across values files) |
 | logfire-ff-ingest.volumeClaimTemplates | object | `{"storage":"16Gi"}` | Configuration for the StatefulSet PersistentVolumeClaim template |
 | logfire-ff-ingest.volumeClaimTemplates.storage | string | `"16Gi"` | Storage provisioned for each pod |
-| logfire-ff-maintenance-scheduler | object | `{"env":null}` | Environment overrides for the maintenance scheduler pod |
-| logfire-ff-query-api | object | `{"env":null}` | Environment overrides for the query API pod |
 | logfire-otel-collector | object | `{"livenessProbe":{"failureThreshold":3,"httpGet":{"path":"/","port":"health"},"periodSeconds":30,"timeoutSeconds":5},"readinessProbe":{"failureThreshold":3,"httpGet":{"path":"/","port":"health"},"periodSeconds":10,"timeoutSeconds":3},"startupProbe":{"failureThreshold":24,"httpGet":{"path":"/","port":"health"},"periodSeconds":5,"timeoutSeconds":3},"strategy":{"rollingUpdate":{"maxSurge":1,"maxUnavailable":0},"type":"RollingUpdate"},"terminationGracePeriodSeconds":60}` | Collector health checks and rollout settings. Override probes here, or set a probe to null to disable it. GOMEMLIMIT defaults to 60% of the rendered memory limit (409MiB with no limit); an explicit GOMEMLIMIT in env takes precedence. |
 | mcp | object | `{"enabled":true}` | Remote MCP feature configuration. Use `logfire-remote-mcp` for per-workload Kubernetes overrides (replicas, resources, autoscaling, etc.). |
 | mcp.enabled | bool | `true` | Enable the remote MCP service. When disabled, the deployment is not rendered and the `/mcp` and `/.well-known/oauth-protected-resource/mcp` haproxy routes are removed. |

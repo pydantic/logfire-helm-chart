@@ -502,10 +502,26 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
     ).stdout
     prev_values = json.loads(prev_values_raw) or {}
 
+    prev_auth = prev_values.get("auth") if isinstance(prev_values.get("auth"), dict) else {}
+    prev_auth_connectors = list(prev_auth.get("connectors") or [])
     prev_dex = prev_values.get("logfire-dex") if isinstance(prev_values.get("logfire-dex"), dict) else {}
     prev_dex_env = list(prev_dex.get("env") or [])
     prev_dex_config = prev_dex.get("config") if isinstance(prev_dex.get("config"), dict) else {}
     prev_dex_connectors = list(prev_dex_config.get("connectors") or [])
+
+    mock_connector = {
+        "type": "oidc",
+        "id": _CONNECTOR_ID,
+        "name": "Mock OIDC",
+        "config": {
+            "issuer": f"http://{_MOCK_OIDC_NAME}:5556",
+            "clientID": _OIDC_CLIENT_ID,
+            "clientSecret": "$MOCK_OIDC_CLIENT_SECRET",
+            "insecureSkipEmailVerified": False,
+            "insecureEnableGroups": True,
+            "scopes": ["openid", "email", "profile", "groups"],
+        },
+    }
 
     sso_overlay: dict[str, object] = {
         "auth": {
@@ -522,6 +538,7 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
                     ],
                 }
             ],
+            **({"connectors": [*prev_auth_connectors, mock_connector]} if prev_auth_connectors else {}),
         },
         "logfire-dex": {
             "env": [
@@ -531,24 +548,11 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
                     "valueFrom": {"secretKeyRef": {"name": _SSO_SECRET_NAME, "key": "oidc-client-secret"}},
                 },
             ],
-            "config": {
-                "connectors": [
-                    *prev_dex_connectors,
-                    {
-                        "type": "oidc",
-                        "id": _CONNECTOR_ID,
-                        "name": "Mock OIDC",
-                        "config": {
-                            "issuer": f"http://{_MOCK_OIDC_NAME}:5556",
-                            "clientID": _OIDC_CLIENT_ID,
-                            "clientSecret": "$MOCK_OIDC_CLIENT_SECRET",
-                            "insecureSkipEmailVerified": False,
-                            "insecureEnableGroups": True,
-                            "scopes": ["openid", "email", "profile", "groups"],
-                        },
-                    },
-                ],
-            },
+            **(
+                {}
+                if prev_auth_connectors
+                else {"config": {"connectors": [*prev_dex_connectors, mock_connector]}}
+            ),
         },
     }
 

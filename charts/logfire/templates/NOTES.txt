@@ -79,7 +79,7 @@ External Secrets configured (ensure these Secrets & keys exist in namespace {{ .
 
 Chart-managed inline Secrets rendered (replace inline values with `valueFrom` / `$VAR` for zero-Secret GitOps rendering):
 {{- if $dexInfo.inlineSecrets }}
-  - {{ include "logfire.dex.inlineSecretsName" . }}: extracted inline Dex credentials (use `logfire-dex.env` + `$VAR` / `secretEnv` / `hashFromEnv`)
+  - {{ include "logfire.dex.inlineSecretsName" . }}: extracted inline Dex credentials (use `valueFrom` on `auth.connectors` / `postgres.dex.password`, or `logfire-dex.env` + `$VAR` / `secretEnv` / `hashFromEnv`)
 {{- end }}
 {{- if $inlineCreds }}
   - logfire-inline-credentials: extracted inline credentials (use `valueFrom` on SMTP/AI/objectStore/integrations)

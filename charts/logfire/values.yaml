@@ -115,6 +115,22 @@ auth:
   passwordlessEmailSignup: false
   # -- (bool) Override Allow Organization Creation. Leave unset to use the setting in Platform Admin.
   allowOrganizationCreation: null
+  # -- SSO identity-provider connectors (Dex format, see https://dexidp.io/docs/connectors/).
+  # `redirectURI` is generated automatically unless specified. Any field inside `config` (such as
+  # `clientID`, `clientSecret`, `bindPW`, `privateKey`) accepts `{ valueFrom: { secretKeyRef: ... } }`
+  # for zero-Secret GitOps rendering; plain secret strings are automatically extracted into a Secret.
+  connectors: []
+  #  - type: oidc
+  #    id: sso
+  #    name: SSO
+  #    config:
+  #      issuer: https://idp.example.com
+  #      clientID: my-client-id
+  #      clientSecret:
+  #        valueFrom:
+  #          secretKeyRef:
+  #            name: logfire-tokens
+  #            key: oidc-client-secret
   # -- Grant Logfire organization and project roles to members of identity-provider groups when they sign in
   groupOrganizationMapping: []
   #  - group_id: "example-group-id"
@@ -760,23 +776,8 @@ ai:
 
 # -- Configuration, autoscaling & resources for `logfire-dex` deployment
 logfire-dex:
-  # -- Workload labels
-  labels: {}
-  # -- Workload annotations
-  annotations: {}
-  # -- Pod labels
-  podLabels: {}
-  # -- Pod annotations
-  podAnnotations: {}
-
-  service:
-    # -- Service annotations
-    annotations: {}
-
-  # -- Number of replicas
-  # replicas: 1
-
-  # -- Dex configuration (see https://dexidp.io/docs/)
+  # -- Dex configuration (see https://dexidp.io/docs/).
+  # Prefer `postgres.dex` for external PostgreSQL storage and `auth.connectors` for SSO connectors.
   config:
     # -- Dex storage configuration (see https://dexidp.io/docs/configuration/storage/)
     storage:
@@ -790,53 +791,17 @@ logfire-dex:
         ssl:
           mode: disable
 
-    # -- Dex auth connectors (see https://dexidp.io/docs/connectors/)
-    # The redirectURI can be omitted—it will be generated automatically.
-    # If specified, the custom value will be honored.
+    # -- Dex auth connectors (alternative to `auth.connectors`; do not set both).
     connectors: []
 
   # Dex renders `<release>-dex-config` as a ConfigMap. With `dev.postgres.enabled: true`,
   # an empty (or default `"postgres"`) storage password is automatically wired to the
-  # bundled PostgreSQL Secret via `$DEX_DB_PASSWORD`. Any literal credential written in
-  # `logfire-dex.config` (storage password, `staticClients[].secret`,
-  # `staticPasswords[].hash`, or connector secrets) is automatically extracted into a
-  # `<release>-dex-inline-secrets` Secret and referenced via `$VAR` / `secretEnv` /
-  # `hashFromEnv`.
+  # bundled PostgreSQL Secret via `$DEX_DB_PASSWORD`. Any field inside `connectors[].config`
+  # accepts `{ valueFrom: ... }` directly, and literal credentials are automatically extracted
+  # into `<release>-dex-inline-secrets` and referenced via `$VAR` / `secretEnv` / `hashFromEnv`.
   #
-  # For zero-Secret GitOps/Argo CD deployments, write `$VAR` references directly in
-  # `logfire-dex.config` and supply the variables through `logfire-dex.env` (using
-  # `valueFrom`). The map form merges across values files, so a second file can add a
-  # connector secret without repeating the database password:
-  #
-  # logfire-dex:
-  #   env:
-  #     DEX_DB_PASSWORD:
-  #       valueFrom:
-  #         secretKeyRef:
-  #           name: dex-credentials
-  #           key: db-password
-  #     GITHUB_CLIENT_ID: my-github-client-id
-  #     GITHUB_CLIENT_SECRET:
-  #       valueFrom:
-  #         secretKeyRef:
-  #           name: dex-credentials
-  #           key: github-client-secret
-  #   config:
-  #     storage:
-  #       config:
-  #         password: $DEX_DB_PASSWORD
-  #     connectors:
-  #       - type: github
-  #         id: github
-  #         name: GitHub
-  #         config:
-  #           clientID: $GITHUB_CLIENT_ID
-  #           clientSecret: $GITHUB_CLIENT_SECRET
-
-  # -- (list or map) Extra environment variables for the Dex pod. Accepts `valueFrom`, so a
-  # credential can come from a Secret. Dex expands `$VAR` from this environment in a single
-  # pass (preserving literal `$` inside env values) in the storage and connector config.
-  env: ~
+  # Power users can also pass extra environment variables via `logfire-dex.env` (list or map)
+  # and reference them with `$VAR` / `secretEnv` / `hashFromEnv`.
 
   # -- Resource requests/limits
   # resources:
@@ -889,31 +854,17 @@ logfire-dex:
 
 # -- Autoscaling & resources for the `logfire-ff-ingest` pod
 logfire-ff-ingest:
-  # -- Workload labels
-  labels: {}
-  # -- Workload annotations
-  annotations: {}
-  # -- Pod labels
-  podLabels: {}
-  # -- Pod annotations
-  podAnnotations: {}
-
-  service:
-    # -- Service annotations
-    annotations: {}
-
   # -- Configuration for the StatefulSet PersistentVolumeClaim template
   volumeClaimTemplates:
     # -- Storage provisioned for each pod
     storage: 16Gi
 
-  # -- Extra env vars for the ingest pod
+  # -- Extra env vars for the ingest pod (map form merges cleanly across values files)
   env:
-    - name: RUST_LOG
-      # The HTTP middleware creates otel::tracing spans at INFO. With only
-      # `warn`, its disabled span makes set_parent emit a warning per request.
-      # Keep other targets at WARN while allowing the sampled HTTP spans.
-      value: warn,otel::tracing=info
+    # The HTTP middleware creates otel::tracing spans at INFO. With only
+    # `warn`, its disabled span makes set_parent emit a warning per request.
+    # Keep other targets at WARN while allowing the sampled HTTP spans.
+    RUST_LOG: warn,otel::tracing=info
 
   # //// Enables serviceName for older K8s versions
   # serviceName: true
@@ -953,26 +904,12 @@ logfire-ff-ingest:
 
 # -- Autoscaling & resources for the `logfire-ff-ingest-processor` pod
 logfire-ff-ingest-processor:
-  # -- Workload labels
-  labels: {}
-  # -- Workload annotations
-  annotations: {}
-  # -- Pod labels
-  podLabels: {}
-  # -- Pod annotations
-  podAnnotations: {}
-
-  service:
-    # -- Service annotations
-    annotations: {}
-
-  # -- Extra env vars for the ingest processor pod
+  # -- Extra env vars for the ingest processor pod (map form merges cleanly across values files)
   env:
-    - name: RUST_LOG
-      # The HTTP middleware creates otel::tracing spans at INFO. With only
-      # `warn`, its disabled span makes set_parent emit a warning per request.
-      # Keep other targets at WARN while allowing the sampled HTTP spans.
-      value: warn,otel::tracing=info
+    # The HTTP middleware creates otel::tracing spans at INFO. With only
+    # `warn`, its disabled span makes set_parent emit a warning per request.
+    # Keep other targets at WARN while allowing the sampled HTTP spans.
+    RUST_LOG: warn,otel::tracing=info
 
   # Ingest processing is bursty during traffic spikes and outage recovery.
   # Configure requests without CPU/memory limits so the pod can use spare node capacity.
@@ -1003,14 +940,6 @@ logfire-ff-ingest-processor:
   # pdb:
   #   maxUnavailable: 1
   #   minAvailable: 1
-
-# -- Environment overrides for the query API pod
-logfire-ff-query-api:
-  env: ~
-
-# -- Environment overrides for the maintenance scheduler pod
-logfire-ff-maintenance-scheduler:
-  env: ~
 
 # -- Autoscaling & resources for the `logfire-backend` pod
 # logfire-backend:

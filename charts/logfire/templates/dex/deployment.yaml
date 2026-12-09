@@ -124,6 +124,11 @@ spec:
                   name: {{ $devPostgres.fullnameOverride }}
                   key: postgres-password
             {{- end }}
+            {{- range $envName := keys ($dex.connectorEnvValueFrom | default dict) | sortAlpha }}
+            - name: {{ $envName }}
+              valueFrom:
+                {{- toYaml (get $dex.connectorEnvValueFrom $envName) | nindent 16 }}
+            {{- end }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end}}

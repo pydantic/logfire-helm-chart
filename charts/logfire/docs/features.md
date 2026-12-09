@@ -8,7 +8,7 @@ Users sign in through Dex, either with an email and password or with an SSO prov
 
 Password sign-in is on by default. `values.prod.yaml` turns it off with `auth.passwordLogin: false`.
 `auth.passwordLogin` controls both the Logfire sign-in page and Dex's password database.
-Dex does not start without at least one connector, so an install with password sign-in off needs a connector under `logfire-dex.config.connectors`.
+Dex does not start without at least one connector, so an install with password sign-in off needs a connector under `auth.connectors` (or `logfire-dex.config.connectors`).
 
 The `auth` values hold the other sign-in settings:
 
@@ -32,39 +32,35 @@ A variable of the same name in `logfire-backend.env`, such as `PASSKEYS_ENABLED`
 To add an SSO provider:
 
 1. Create an OAuth app in the provider with the redirect URI `<logfire_url>/auth-api/callback`, for example `https://logfire.example.com/auth-api/callback`.
-2. Add a connector for the provider under `logfire-dex.config.connectors`.
+2. Add a connector for the provider under `auth.connectors`.
    The chart sets the connector's `redirectURI` to the same URL unless you set it yourself.
 
 The [SSO provider examples](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/examples/#sso-provider-examples) show connectors for GitHub, Azure AD, and Okta.
 The chart passes connector settings to Dex as written, so any provider in the Dex [connector overview](https://dexidp.io/docs/connectors/) works.
 
-This GitHub connector reads its credentials from a Kubernetes Secret:
+This GitHub connector reads its credentials directly from a Kubernetes Secret with `valueFrom` (emitting zero chart-managed Secrets):
 
 ```yaml
-logfire-dex:
-  env:
-    GITHUB_CLIENT_ID:
-      valueFrom:
-        secretKeyRef:
-          name: my-github-secret
-          key: client-id
-    GITHUB_CLIENT_SECRET:
-      valueFrom:
-        secretKeyRef:
-          name: my-github-secret
-          key: client-secret
-  config:
-    connectors:
-      - type: github
-        id: github
-        name: GitHub
-        config:
-          clientID: $GITHUB_CLIENT_ID
-          clientSecret: $GITHUB_CLIENT_SECRET
-          getUserInfo: true
+auth:
+  connectors:
+    - type: github
+      id: github
+      name: GitHub
+      config:
+        clientID:
+          valueFrom:
+            secretKeyRef:
+              name: my-github-secret
+              key: client-id
+        clientSecret:
+          valueFrom:
+            secretKeyRef:
+              name: my-github-secret
+              key: client-secret
+        getUserInfo: true
 ```
 
-Every service's `env` accepts this map or a Kubernetes `EnvVar` list.
+Every service's `env` accepts a `NAME: value` / `NAME: { valueFrom: ... }` map or a Kubernetes `EnvVar` list.
 Use the map when you split values across files: Helm merges maps but replaces lists, and `NAME: null` removes an entry that an earlier file set.
 The chart renders map entries in name order, so a `$(NAME)` reference works only to a name that sorts earlier.
 

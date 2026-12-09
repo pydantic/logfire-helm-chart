@@ -86,7 +86,7 @@ Start from [values.prod.yaml](https://github.com/pydantic/logfire-helm-chart/blo
 * External PostgreSQL 16+ has `crud`, `ff`, and `dex` databases ready with owner permissions and `btree_gist` / `intarray` allowed.
 * Object storage (`objectStore.uri`: `s3://`, `gs://`, or `az://`) has read/write access and versioning/soft-delete disabled.
 * Managed Redis (non-cluster) is configured via `redis.bundled.enabled: false` + `redis.dsn` or `redis.existingSecret`.
-* A Dex SSO connector is configured (`logfire-dex.config.connectors`), or `auth.passwordLogin: true` + `smtp.*` are set (`values.prod.yaml` disables password login).
+* A Dex SSO connector is configured (`auth.connectors`), or `auth.passwordLogin: true` + `smtp.*` are set (`values.prod.yaml` disables password login).
 * Cluster HPA metrics (`metrics-server`) and a default or explicit `defaultStorageClassName` are available.
 
 ```sh
@@ -133,7 +133,7 @@ See [Redis](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logf
 
 ### Authentication
 
-Configure sign-in policy under `auth` (`passwordLogin`, `passkeys`, `sessionMaxLifetime`, `passwordlessEmailSignup`, `allowOrganizationCreation`, `groupOrganizationMapping`) and add OIDC/SAML/GitHub connectors under `logfire-dex.config.connectors` with redirect URI `https://<your-hostname>/auth-api/callback`.
+Configure sign-in policy and SSO connectors under `auth` (`passwordLogin`, `connectors`, `passkeys`, `sessionMaxLifetime`, `passwordlessEmailSignup`, `allowOrganizationCreation`, `groupOrganizationMapping`) with redirect URI `https://<your-hostname>/auth-api/callback`.
 
 See [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#authentication) and the [SSO provider examples](https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/examples/#sso-provider-examples).
 

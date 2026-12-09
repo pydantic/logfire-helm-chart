@@ -619,3 +619,253 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'postgres\.dex\.host is required when setting other postgres\.dex\.\* options'
+
+  # ==================== auth.connectors + inline valueFrom & RUST_LOG map env ====================
+
+  - it: wires auth.connectors with inline valueFrom into logfire-dex env with zero Secrets across the entire chart
+    set:
+      dev:
+        postgres:
+          enabled: false
+        rustfs:
+          enabled: false
+      redis:
+        bundled:
+          enabled: false
+      secrets:
+        existingSecret:
+          name: one-shared-secret
+        shareExistingSecret: true
+      postgres:
+        dex:
+          host: pg.internal
+          user: dex_user
+          sslMode: require
+        existingSecret:
+          dexPassword: true
+      auth:
+        passwordLogin: false
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              issuer: https://acme.okta.com
+              clientID:
+                valueFrom:
+                  secretKeyRef:
+                    name: one-shared-secret
+                    key: okta-client-id
+              clientSecret:
+                valueFrom:
+                  secretKeyRef:
+                    name: one-shared-secret
+                    key: okta-client-secret
+              allowedGroups:
+                - static-group
+                - valueFrom:
+                    configMapKeyRef:
+                      name: idp-groups
+                      key: admin-group
+    asserts:
+      - notEqual:
+          path: kind
+          value: Secret
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'redirectURI: http://logfire\.example\.com/auth-api/callback'
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientID: \$DEX_CONN_0_CLIENTID_[0-9A-F]{8}'
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientSecret: \$DEX_CONN_0_CLIENTSECRET_[0-9A-F]{8}'
+      - template: templates/dex/configmap.yaml
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: '- \$DEX_CONN_0_ALLOWEDGROUPS_[0-9A-F]{8}'
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            valueFrom:
+              secretKeyRef:
+                name: one-shared-secret
+                key: okta-client-secret
+          any: true
+      - template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            valueFrom:
+              configMapKeyRef:
+                name: idp-groups
+                key: admin-group
+          any: true
+
+  - it: extracts plain clientSecret from auth.connectors into dex inline secrets Secret
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              issuer: https://acme.okta.com
+              clientID: plain-id
+              clientSecret: plain-secret
+    templates:
+      - templates/dex/configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'plain-secret'
+      - documentIndex: 0
+        matchRegex:
+          path: data["config.yaml"]
+          pattern: 'clientSecret: \$DEX_INLINE_CONN_0_CLIENTSECRET_[0-9A-F]{8}'
+
+  - it: rejects setting connectors in both auth.connectors and logfire-dex.config.connectors
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: a
+            name: A
+            config:
+              issuer: https://a.example.com
+      logfire-dex:
+        config:
+          connectors:
+            - type: oidc
+              id: b
+              name: B
+              config:
+                issuer: https://b.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: 'Set SSO connectors under auth\.connectors or logfire-dex\.config\.connectors, not both'
+
+  - it: rejects invalid valueFrom inside auth.connectors config
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              clientSecret:
+                valueFrom:
+                  secretKeyRef:
+                    name: only-name
+    asserts:
+      - failedTemplate:
+          errorPattern: 'connectors\[0\]\.config\.clientSecret: valueFrom must be a secretKeyRef or configMapKeyRef with a name and a key'
+
+  - it: rejects missing valueFrom wrapper inside auth.connectors config
+    set:
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              clientSecret:
+                secretKeyRef:
+                  name: sec
+                  key: k
+    asserts:
+      - failedTemplate:
+          errorPattern: 'connectors\[0\]\.config\.clientSecret: set a string, or only valueFrom'
+
+  - it: rejects auth.connectors valueFrom when DEX_EXPAND_ENV is disabled (without dev Postgres)
+    set:
+      dev:
+        postgres:
+          enabled: false
+      postgres:
+        existingSecret:
+          name: pg-sec
+        dex:
+          host: pg.internal
+          password: null
+      auth:
+        connectors:
+          - type: oidc
+            id: okta
+            name: Okta
+            config:
+              clientSecret:
+                valueFrom:
+                  secretKeyRef:
+                    name: sec
+                    key: k
+      logfire-dex:
+        env:
+          DEX_EXPAND_ENV: "false"
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'DEX_EXPAND_ENV'
+
+  - it: merges extra map env entries onto logfire-ff-ingest and logfire-ff-ingest-processor without dropping RUST_LOG
+    set:
+      logfire-ff-ingest:
+        env:
+          FF_PG_POOL_MAX_CONNECTIONS: "16"
+      logfire-ff-ingest-processor:
+        env:
+          FF_PG_POOL_MAX_CONNECTIONS: "16"
+    templates:
+      - templates/logfire-ff-ingest.yaml
+      - templates/logfire-ff-ingest-processor.yaml
+    asserts:
+      - template: templates/logfire-ff-ingest.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUST_LOG
+            value: warn,otel::tracing=info
+      - template: templates/logfire-ff-ingest.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_PG_POOL_MAX_CONNECTIONS
+            value: "16"
+      - template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: RUST_LOG
+            value: warn,otel::tracing=info
+      - template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+        contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_PG_POOL_MAX_CONNECTIONS
+            value: "16"
