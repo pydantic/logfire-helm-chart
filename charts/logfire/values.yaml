@@ -29,7 +29,7 @@ admin:
   email: hello@example.dev
   # -- Existing Secret with the following keys:
   #  - logfire-admin-password
-  #  - logfire-admin-totp-secret
+  #  - logfire-admin-totp-secret (base32, at least 16 characters (80 bits); use 32, for example `head -c 20 /dev/urandom | base32`)
   #  - logfire-admin-totp-recovery-codes (string containing a JSON list)
   existingSecret:
     # -- Use an existing Secret (recommended for Argo CD users).
