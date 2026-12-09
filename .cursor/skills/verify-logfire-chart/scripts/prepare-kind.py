@@ -34,6 +34,11 @@ PODMAN_CONTAINERD_PATCH = (
     '[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]\n'
     "  NoNewKeyring = true\n"
 )
+KUBELET_PARALLEL_PULLS_PATCH = (
+    "kind: KubeletConfiguration\n"
+    "serializeImagePulls: false\n"
+    "maxParallelImagePulls: 4\n"
+)
 
 
 def run(*args: str, env: dict[str, str], capture: bool = False, input_text: str | None = None) -> str:
@@ -63,14 +68,10 @@ def resolve_container_engine_and_cli(env: dict[str, str]) -> tuple[str, str]:
     raise SystemExit("Required command is missing: docker (or podman)")
 
 
-def configure_container_env(env: dict[str, str], runtime: Path, *, write_podman_conf: bool = True) -> tuple[str, str]:
+def configure_container_env(env: dict[str, str]) -> tuple[str, str]:
     engine, cli = resolve_container_engine_and_cli(env)
     if engine == "podman":
         env["KIND_EXPERIMENTAL_PROVIDER"] = "podman"
-        if write_podman_conf:
-            conf = runtime / "podman-pids.conf"
-            conf.write_text('[containers]\npids_limit = 8192\nlog_driver = "k8s-file"\n')
-            env["CONTAINERS_CONF_OVERRIDE"] = str(conf)
     return engine, cli
 
 
@@ -186,6 +187,7 @@ def build_kind_config(
     config: dict[str, object] = {
         "kind": "Cluster",
         "apiVersion": "kind.x-k8s.io/v1alpha4",
+        "kubeadmConfigPatches": [KUBELET_PARALLEL_PULLS_PATCH],
         "nodes": [node],
     }
     if engine == "podman":
@@ -308,7 +310,7 @@ def prepare(
     merged_values = yaml.safe_dump(values, sort_keys=False).encode()
 
     env = dict(os.environ, KUBECONFIG=str(runtime / "kubeconfig"))
-    engine, container_cli = configure_container_env(env, runtime, write_podman_conf=False)
+    engine, container_cli = configure_container_env(env)
     cluster = f"logfire-verify-{secrets.token_hex(6)}"
     if cluster in run("kind", "get", "clusters", env=env, capture=True).splitlines():
         raise SystemExit("The generated cluster name already exists. Refusing to adopt it.")
@@ -442,7 +444,7 @@ def import_images(runtime: Path, tar_names: Sequence[str]) -> None:
     env = dict(os.environ, KUBECONFIG=str(runtime / "kubeconfig"))
     if state.get("engine") == "podman":
         env["KIND_EXPERIMENTAL_PROVIDER"] = "podman"
-    _engine, container_cli = configure_container_env(env, runtime, write_podman_conf=False)
+    _engine, container_cli = configure_container_env(env)
     imported = import_tar_files(
         str(state["cluster_name"]), imports_dir, selected, env=env, container_cli=container_cli
     )

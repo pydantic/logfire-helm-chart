@@ -29,11 +29,13 @@ NON_CLUSTER_EXACT = {
     'ci/check-release-notes.cjs',
     'ci/chart_docs_only.py',
     'ci/test_chart_docs_only.py',
+    'ci/test_prepare_kind.py',
     'ci/test_select_suites.py',
 }
 NON_CLUSTER_PREFIXES = (
     'charts/logfire/tests/',
     'docs/',
+    '.cursor/',
     '.github/ISSUE_TEMPLATE/',
 )
 ISTIO_EXACT = {

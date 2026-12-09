@@ -68,6 +68,7 @@ class PrepareKindTests(unittest.TestCase):
     def test_build_kind_config_docker_defaults(self) -> None:
         cfg = prepare_kind.build_kind_config(Path('/tmp/runtime/config.json'), engine='docker')
         self.assertNotIn('containerdConfigPatches', cfg)
+        self.assertIn('serializeImagePulls: false', cfg['kubeadmConfigPatches'][0])
         node = cfg['nodes'][0]
         self.assertNotIn('extraPortMappings', node)
         self.assertEqual(len(node['extraMounts']), 1)
