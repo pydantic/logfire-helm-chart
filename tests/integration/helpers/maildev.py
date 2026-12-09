@@ -17,7 +17,7 @@ async def wait_for_email(
 ) -> dict[str, Any]:
     """Poll the MailDev REST API until an email matching the filters arrives.
 
-    MailDev (dev.deployMaildev) catches everything the task runner sends over
+    MailDev (dev.maildev.enabled) catches everything the task runner sends over
     SMTP, and its REST API on :1080 exposes the inbox. This is the only way to
     assert the task runner -> SMTP path end to end without a real mailbox.
     """

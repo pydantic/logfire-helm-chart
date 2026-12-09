@@ -20,7 +20,7 @@ Then access:
 Or set up your own Ingress / Gateway / tunneling to these services.
 {{- end }}
 
-{{- if .Values.dev.deployPostgres }}
+{{- if include "logfire.dev.postgresEnabled" . }}
 A PostgreSQL database has been deployed as part of this installation.
 {{- else }}
 You are using an external PostgreSQL database.
@@ -30,10 +30,21 @@ You are using an external PostgreSQL database.
 When configuring authentication with an external provider, set the redirect URI to:
 - {{ printf "%s/auth-api/callback" (include "logfire.url" .) }}
 
-An admin account was created with access to Logfire's own internal observability.
-The email address used is {{ dig "email" "" (.Values.admin | default dict) }}.
-You'll need to reset the password to log in.
-This admin account has no special access over other accounts or new organizations / projects you might create.
+{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
+{{- $breakGlass := include "logfire.admin.breakGlassTokenEnabled" . | eq "true" }}
+{{- if $breakGlass }}
+{{- $metaTokenSecret := include "logfire.externalSecretName" (dict "external" $appSecret "secretName" "logfire-meta-frontend-token") }}
+
+Platform Admin (`logfire-meta`) break-glass access is enabled (`admin.breakGlassToken: true`).
+To open `logfire-meta` directly without configuring SSO first:
+  echo "{{ include "logfire.url" . }}/logfire-meta/logfire-meta#token=$(kubectl get secret {{ $metaTokenSecret }} -n {{ .Release.Namespace }} -o jsonpath='{.data.logfire-meta-frontend-token}' | base64 -d)"
+For production installs with SSO admins (`admin.groups` or `auth.groupOrganizationMapping`), set `admin.breakGlassToken: false` before first install so no permanent break-glass token is created.
+{{- else }}
+
+Platform Admin (`logfire-meta`) break-glass token provisioning is disabled (`admin.breakGlassToken: false`).
+Grant Platform Admin access via `admin.groups` or `auth.groupOrganizationMapping`.
+Note: setting `admin.breakGlassToken: false` after a token was already provisioned stops chart injection only; revoke any previously created break-glass token in Logfire / Postgres and delete the retained Secret (`logfire-meta-frontend-token`) if you no longer want it active.
+{{- end }}
 
 {{- if and (include "logfire.inClusterTls.enabled" . | eq "true") (include "logfire.inClusterTls.certs.mode" . | eq "existingSecrets") }}
 bcache clients connect directly to the logfire-ff-bcache-internal
@@ -42,19 +53,17 @@ includes the logfire-ff-bcache-internal DNS names, or bcache access
 fails TLS verification. See the In-cluster HTTPS docs.
 {{- end }}
 
-{{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson }}
 {{- $redisSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "redis") | fromJson }}
-{{- $adminSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "admin") | fromJson }}
 {{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson }}
-{{- if or (get $appSecret "enabled") (get $pgSecret "enabled") (get $redisSecret "enabled") (get $adminSecret "enabled") (and (include "logfire.aiGatewayEnabled" .) (get $gwSecret "enabled")) }}
+{{- $dexInfo := include "logfire.dex.configAndSecrets" . | fromJson }}
+{{- $inlineCreds := include "logfire.inlineCredentials" . | fromJson }}
+{{- $otelInlineHeaders := get (include "logfire.otelCollectorExporterHeaders" . | fromJson) "secret" }}
+{{- if or (get $appSecret "enabled") (get $pgSecret "enabled") (get $redisSecret "enabled") (and (include "logfire.aiGatewayEnabled" .) (get $gwSecret "enabled")) }}
 
 External Secrets configured (ensure these Secrets & keys exist in namespace {{ .Release.Namespace }}):
 {{- if get $appSecret "enabled" }}
-  - {{ get $appSecret "name" }} (application tokens): logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-meta-frontend-token, logfire-jwt-secret, logfire-unsubscribe-secret, logfire-mcp-oauth-client-secret{{- if include "logfire.fleet.enabled" . | eq "true" }}, logfire-fleet-transport-token{{- end }}{{- if .Values.webPush.enabled }}, logfire-web-push-vapid-key{{- end }}{{- if include "logfire.slackApp.enabled" . }}, logfire-slack-client-secret, logfire-slack-signing-secret{{- end }}
-{{- end }}
-{{- if get $adminSecret "enabled" }}
-  - {{ get $adminSecret "name" }} (admin): logfire-admin-password, logfire-admin-totp-secret, logfire-admin-totp-recovery-codes
+  - {{ get $appSecret "name" }} (application tokens): logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token{{- if $breakGlass }}, logfire-meta-frontend-token{{- end }}, logfire-jwt-secret, logfire-unsubscribe-secret, logfire-mcp-oauth-client-secret{{- if include "logfire.fleet.enabled" . | eq "true" }}, logfire-fleet-transport-token{{- end }}{{- if and .Values.webPush.enabled (not (kindIs "map" .Values.webPush.privateKey)) }}, logfire-web-push-vapid-key{{- end }}{{- if and (include "logfire.slackApp.enabled" .) (not (kindIs "map" .Values.integrations.slack.clientSecret)) }}, logfire-slack-client-secret{{- end }}{{- if and (include "logfire.slackApp.enabled" .) (not (kindIs "map" .Values.integrations.slack.signingSecret)) }}, logfire-slack-signing-secret{{- end }}
 {{- end }}
 {{- if get $pgSecret "enabled" }}
   - {{ get $pgSecret "name" }} (postgres): postgresDsn, postgresFFDsn{{- if get $pgSecret "sessionDsn" }}, postgresSessionDsn{{- end }}{{- if get $pgSecret "ffSessionDsn" }}, postgresFFSessionDsn{{- end }}
@@ -64,6 +73,19 @@ External Secrets configured (ensure these Secrets & keys exist in namespace {{ .
 {{- end }}
 {{- if and (include "logfire.aiGatewayEnabled" .) (get $gwSecret "enabled") }}
   - {{ get $gwSecret "name" }} (aiGateway): key, internalSecret
+{{- end }}
+{{- end }}
+{{- if or $dexInfo.inlineSecrets $inlineCreds $otelInlineHeaders }}
+
+Chart-managed inline Secrets rendered (replace inline values with `valueFrom` / `$VAR` for zero-Secret GitOps rendering):
+{{- if $dexInfo.inlineSecrets }}
+  - {{ include "logfire.dex.inlineSecretsName" . }}: extracted inline Dex credentials (use `logfire-dex.env` + `$VAR` / `secretEnv` / `hashFromEnv`)
+{{- end }}
+{{- if $inlineCreds }}
+  - logfire-inline-credentials: extracted inline credentials (use `valueFrom` on SMTP/AI/objectStore/integrations)
+{{- end }}
+{{- if $otelInlineHeaders }}
+  - logfire-otel-collector-exporter-headers: extracted OTLP exporter headers (use `logfire-otel-collector.env` + `${env:VAR}`)
 {{- end }}
 {{- end }}
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 import os
 import re
 import secrets
@@ -13,6 +12,8 @@ import time
 
 import httpx
 import pytest
+
+from helpers.maildev import wait_for_email
 
 pytestmark = pytest.mark.anyio
 
@@ -35,16 +36,6 @@ def _kubectl_jsonpath(resource: str, jsonpath: str) -> str:
 
 def _secret_value(name: str, key: str) -> str:
     return base64.b64decode(_kubectl_jsonpath(f"secret/{name}", f"{{.data.{key}}}")).decode()
-
-
-def _backend_secret_env(name: str) -> str:
-    """Read the Secret value that a `logfire-backend` variable references, wherever it lives."""
-    ref = _kubectl_jsonpath(
-        "deployment/logfire-backend",
-        f'{{.spec.template.spec.containers[0].env[?(@.name=="{name}")].valueFrom.secretKeyRef}}',
-    )
-    secret_ref = json.loads(ref)
-    return _secret_value(secret_ref["name"], secret_ref["key"])
 
 
 def _totp_code(secret: str) -> str:
@@ -197,37 +188,68 @@ async def test_chart_declared_admin_api_key_calls_the_instance_api(client: httpx
     assert isinstance(usage_report.json(), list), usage_report.text
 
 
-async def test_password_sign_in_through_the_logfire_page(client: httpx.AsyncClient) -> None:
-    """Sign in as the bootstrapped admin with a password on the Logfire page, then sign out.
+async def test_password_sign_in_through_the_logfire_page(
+    client: httpx.AsyncClient,
+    maildev_client: httpx.AsyncClient,
+) -> None:
+    """Register a local password + TOTP user via email, sign in on the Logfire page, then sign out.
 
-    The Logfire page checks the password through Dex. The test proves that this path and the
-    resulting session work in the installed chart.
+    The Logfire page checks the password through Dex. The test proves that local registration,
+    password + TOTP sign-in, and session revocation work in the installed chart without relying
+    on chart-managed bootstrap admin password/TOTP Secrets.
     """
-    bootstrap = _kubectl_jsonpath(
-        "deployment/logfire-backend",
-        '{.spec.template.spec.containers[0].env[?(@.name=="BOOTSTRAPPED_ORGANIZATIONS")].value}',
-    )
-    email_match = re.search(r'"admin_user_email": "([^"]+)"', bootstrap)
-    assert email_match, "BOOTSTRAPPED_ORGANIZATIONS names no admin user"
-    password = _backend_secret_env("ADMIN_PASSWORD")
-    totp_secret = _backend_secret_env("ADMIN_TOTP_SECRET")
-
     providers = await client.get("/ui-api/auth/providers")
     assert providers.is_success, providers.text
     assert "local" in [provider["id"] for provider in providers.json()], providers.text
 
+    suffix = secrets.token_hex(4)
+    email = f"helm-it-pwd-{suffix}@example.com"
+    username = f"helm-it-pwd-{suffix}"
+    password = f"Logfire-It!{secrets.token_hex(12)}"
+
+    requested = await client.post("/ui-api/auth/users/email/", json={"email": email})
+    assert requested.is_success, requested.text
+
+    signup_email = await wait_for_email(
+        maildev_client, recipient=email, subject_contains="Create your Logfire account", timeout=120.0
+    )
+    body = signup_email.get("html") or signup_email.get("text") or ""
+    token_match = re.search(r"session_token=([A-Za-z0-9_-]+)", body)
+    assert token_match, f"No session_token in signup email: {body[:500]!r}"
+    session_token = token_match.group(1)
+
+    session_data = await client.post(
+        "/ui-api/auth/users/email-session-data/",
+        json={"session_token": session_token},
+    )
+    assert session_data.is_success, session_data.text
+    totp_secret = session_data.json()["totp_secret"]
+
+    created = await client.post(
+        "/ui-api/auth/users/email-signup/",
+        json={
+            "session_token": session_token,
+            "username": username,
+            "company_name": None,
+            "company_role": None,
+            "password": password,
+            "totp_code": _totp_code(totp_secret),
+        },
+    )
+    assert created.is_success, created.text
+
     signed_in = await client.post(
         "/ui-api/auth/email/login/",
-        json={"email": email_match.group(1), "password": password, "totp_code": _totp_code(totp_secret)},
+        json={"email": email, "password": password, "totp_code": _totp_code(totp_secret)},
     )
     assert signed_in.status_code == 200, signed_in.text
     session = {"Authorization": f"Bearer {signed_in.json()['access_token']}"}
 
-    projects = await client.get("/ui-api/organizations/logfire-meta/projects/", headers=session)
-    assert projects.status_code == 200, projects.text
-    assert "logfire-meta" in [project["project_name"] for project in projects.json()], projects.text
+    me = await client.get("/ui-api/account/me/", headers=session)
+    assert me.status_code == 200, me.text
+    assert me.json()["email"] == email, me.text
 
     signed_out = await client.post("/ui-api/account/logout/", headers=session)
     assert signed_out.is_success, signed_out.text
-    after = await client.get("/ui-api/organizations/logfire-meta/projects/", headers=session)
+    after = await client.get("/ui-api/account/me/", headers=session)
     assert after.status_code == 401, after.text

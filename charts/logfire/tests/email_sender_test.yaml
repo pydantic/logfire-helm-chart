@@ -3,8 +3,6 @@ release:
   name: lf
   namespace: default
 set:
-  admin:
-    email: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:
@@ -61,7 +59,8 @@ tests:
   - it: the bundled maildev gets a placeholder sender on a reserved domain
     set:
       dev:
-        deployMaildev: true
+        maildev:
+          enabled: true
       # Maildev replaces smtp.host, so a leftover host does not require a sender.
       smtp:
         host: smtp.example.com
@@ -176,7 +175,8 @@ tests:
   - it: the bundled maildev ignores the SMTP TLS settings
     set:
       dev:
-        deployMaildev: true
+        maildev:
+          enabled: true
       smtp:
         validateCerts: false
         caBundle:

@@ -121,8 +121,6 @@ def _render_collector_config() -> dict[str, Any]:
         "--show-only",
         "templates/logfire-otel-collector-cfg.yaml",
         "--set",
-        "adminEmail=test@example.com",
-        "--set",
         "objectStore.uri=s3://test-bucket",
         "--set",
         "telemetry.collector.egressScrubbing.enabled=true",

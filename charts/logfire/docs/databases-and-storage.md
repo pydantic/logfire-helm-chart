@@ -12,7 +12,7 @@ The chart does not create them, and neither do the migration jobs or Dex.
 These create tables inside a database that already exists, and they fail if the database is missing.
 The user in each DSN must own its database, so that the migrations can create schemas, tables, and extensions.
 You can use one user for all three databases, or a different user for each.
-The bundled development PostgreSQL (`dev.deployPostgres: true`) creates the databases on first start, so this step applies only to external PostgreSQL.
+The bundled development PostgreSQL (`dev.postgres.enabled: true`) creates the databases on first start, so this step applies only to external PostgreSQL.
 
 The migrations create the `btree_gist` extension in the `crud` database, and the `btree_gist` and `intarray` extensions in the `ff` database.
 Both are trusted extensions, so the database owner can create them without superuser.
@@ -132,7 +132,7 @@ On GCP, grant the `Storage Object Admin` role on the bucket.
 
 Without a cloud identity, set the provider's standard credential variables in `objectStore.env`, such as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and read them from a Secret.
 
-For local evaluation, `dev.deployRustfs` deploys RustFS and fills in any missing `objectStore.uri`, `AWS_ENDPOINT`, and AWS credentials.
+For local evaluation, `dev.rustfs.enabled: true` deploys RustFS and fills in any missing `objectStore.uri`, `AWS_ENDPOINT`, and AWS credentials.
 An `s3://` `objectStore.uri` also sets the bucket that RustFS creates.
 
 ### Bucket settings

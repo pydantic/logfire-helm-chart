@@ -97,29 +97,21 @@ Explicit `gateway.tls` wins; otherwise inherits `public.tls`, then legacy `ingre
 {{- end -}}
 
 {{/*
-MailDev hostname: prefers `maildev.hostname`, falling back to legacy `gateway.maildevHostname`
-or `ingress.maildevHostname` for the enabled exposure resource.
+MailDev hostname (`dev.maildev.hostname`).
 */}}
 {{- define "logfire.maildev_hostname" -}}
-{{- $maildev := .Values.maildev | default dict -}}
-{{- if $maildev.hostname -}}
-  {{- $maildev.hostname -}}
-{{- else if .Values.gateway.enabled -}}
-  {{- .Values.gateway.maildevHostname | default "" -}}
-{{- else if .Values.ingress.enabled -}}
-  {{- .Values.ingress.maildevHostname | default "" -}}
-{{- end -}}
+{{- dig "maildev" "hostname" "" (.Values.dev | default dict) -}}
 {{- end -}}
 
 {{/*
 The hostnames of the listeners that the Gateway created by the chart has, as {"hosts": [...]}: the UI hostnames,
-the ingest-only hostnames, then the maildev hostname with `dev.deployMaildev`, unless another hostname is the
+the ingest-only hostnames, then the maildev hostname with `dev.maildev.enabled`, unless another hostname is the
 same, because two listeners with one port and hostname conflict. The listener of the hostname at index `i` is named `<base>`, `<base>-<i>`.
 */}}
 {{- define "logfire.gateway_listener_hostnames" -}}
 {{- $hosts := concat (include "logfire.effective_hostnames" . | fromJson).hosts (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $maildev := include "logfire.maildev_hostname" . | trim -}}
-{{- if and .Values.dev.deployMaildev $maildev (not (has $maildev $hosts)) -}}
+{{- if and (include "logfire.dev.maildevEnabled" .) $maildev (not (has $maildev $hosts)) -}}
   {{- $hosts = append $hosts $maildev -}}
 {{- end -}}
 {{- dict "hosts" $hosts | toJson -}}

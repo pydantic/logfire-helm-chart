@@ -1,6 +1,6 @@
 {{- $inClusterTlsEnabled := (include "logfire.inClusterTls.enabled" . | eq "true") -}}
 {{- $certManagerMode := (include "logfire.inClusterTls.certs.isCertManager" . | eq "true") -}}
-{{- $deployCertManager := dig "deployCertManager" false .Values.dev -}}
+{{- $deployCertManager := include "logfire.dev.certManagerEnabled" . | eq "true" -}}
 {{- if and $inClusterTlsEnabled $certManagerMode $deployCertManager -}}
 {{- $waitImage := dig "waitImage" dict (.Values.inClusterTls | default dict) -}}
 {{- $webhookServiceName := printf "%s-cert-manager-webhook" .Release.Name -}}

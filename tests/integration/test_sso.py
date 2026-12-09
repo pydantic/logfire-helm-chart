@@ -6,7 +6,7 @@ Deploys a lightweight in-cluster OIDC IdP using the already-present `logfire-bac
 - `logfire-dex.env` `$VAR` secret expansion (`$MOCK_OIDC_CLIENT_SECRET`)
 - `auth.groupOrganizationMapping`
 - `auth.passwordLogin: false`
-- additional `adminApiKeys` for `instance:scim` and `instance:billing`
+- additional `admin.apiKeys` for `instance:scim` and `instance:billing`
 
 Runs sequentially (like `test_replays.py`) because it upgrades and restores the Helm release.
 """
@@ -508,7 +508,6 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
     prev_dex_connectors = list(prev_dex_config.get("connectors") or [])
 
     sso_overlay: dict[str, object] = {
-        "groupOrganizationMapping": [],
         "auth": {
             "passwordLogin": False,
             "groupOrganizationMapping": [
@@ -568,10 +567,8 @@ async def test_dex_oidc_connector_sso_group_mapping_password_toggle_and_instance
         },
     ]
     admin_section = prev_values.get("admin")
-    if isinstance(admin_section, dict) and admin_section.get("apiKeys") is not None:
-        sso_overlay["admin"] = {"apiKeys": [*list(admin_section["apiKeys"]), *extra_admin_keys]}
-    else:
-        sso_overlay["adminApiKeys"] = [*list(prev_values.get("adminApiKeys") or []), *extra_admin_keys]
+    prev_admin_keys = list(admin_section.get("apiKeys") or []) if isinstance(admin_section, dict) else []
+    sso_overlay["admin"] = {"apiKeys": [*prev_admin_keys, *extra_admin_keys]}
 
     with tempfile.TemporaryDirectory(prefix="helm-it-sso-") as tmp:
         sso_file = Path(tmp) / "sso-overlay.yaml"

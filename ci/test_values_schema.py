@@ -58,7 +58,20 @@ class ValuesSchemaTests(unittest.TestCase):
                 ['--set-json', 'integrations.slack.clientSecret={"secretKeyRef":{"name":"s","key":"k"}}'],
                 "missing property 'valueFrom'",
             ),
+            (
+                ['--set-json', 'integrations.notion.clientSecret={"secretKeyRef":{"name":"s","key":"k"}}'],
+                "missing property 'valueFrom'",
+            ),
+            (
+                ['--set-json', 'egressProxy.url={"secretKeyRef":{"name":"s","key":"k"}}'],
+                "missing property 'valueFrom'",
+            ),
+            (
+                ['--set-json', 'logfire-dex.config.connectors={"github":{"type":"github","id":"github"}}'],
+                'got object, want array',
+            ),
             (['--set-json', 'public.intake=[123]'], 'got number, want string'),
+            (['--set-json', 'imagePullSecrets=[{"name":"regcred"}]'], 'got object, want string'),
         ]
         for extra_args, expected_error in cases:
             with self.subTest(args=extra_args):
@@ -70,6 +83,66 @@ class ValuesSchemaTests(unittest.TestCase):
                 combined = res.stdout + res.stderr
                 self.assertNotEqual(res.returncode, 0, f'Expected schema rejection for {extra_args}')
                 self.assertIn(expected_error, combined)
+
+        # ai.anthropic.baseUrl supports valueFrom just like ai.openAi.baseUrl
+        res = subprocess.run(
+            [
+                'helm',
+                'lint',
+                str(CHART_DIR),
+                '-f',
+                str(CHART_DIR / 'values.dev.yaml'),
+                '--set-json',
+                'ai.anthropic.baseUrl={"valueFrom":{"configMapKeyRef":{"name":"ai-cfg","key":"base-url"}}}',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    @unittest.skipUnless(shutil.which('helm'), 'helm CLI required')
+    def test_notes_render_break_glass_and_secrets_summaries(self):
+        base = [
+            'helm',
+            'install',
+            '--dry-run=client',
+            'lf',
+            str(CHART_DIR),
+            '--set',
+            'objectStore.uri=s3://example-bucket',
+            '--set',
+            'dev.postgres.enabled=true',
+            '--set',
+            'secrets.existingSecret.name=my-app-sec',
+        ]
+        res_on = subprocess.run(
+            [
+                *base,
+                '--set-json',
+                'logfire-dex.config.connectors=[{"type":"oidc","id":"okta","name":"Okta","config":{"clientID":"c","clientSecret":"inline-sec"}}]',
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        notes_on = res_on.stdout.split('\nNOTES:\n', 1)[1]
+        self.assertIn('admin.breakGlassToken: true', notes_on)
+        self.assertIn('kubectl get secret my-app-sec', notes_on)
+        self.assertIn('logfire-meta-frontend-token', notes_on)
+        self.assertIn('lf-logfire-dex-inline-secrets', notes_on)
+
+        res_off = subprocess.run(
+            [*base, '--set', 'admin.breakGlassToken=false'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        notes_off = res_off.stdout.split('\nNOTES:\n', 1)[1]
+        self.assertIn('admin.breakGlassToken: false', notes_off)
+        self.assertNotIn('kubectl get secret my-app-sec', notes_off)
+        external_secrets_section = notes_off.split('External Secrets configured', 1)[1]
+        self.assertNotIn('logfire-meta-frontend-token', external_secrets_section)
+        self.assertNotIn('Chart-managed inline Secrets rendered', notes_off)
 
 
 if __name__ == '__main__':

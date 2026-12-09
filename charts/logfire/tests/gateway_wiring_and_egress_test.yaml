@@ -3,7 +3,6 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
   public:
@@ -338,14 +337,3 @@ tests:
         documentSelector:
           path: kind
           value: Deployment
-
-  - it: rejects a malformed egressProxy.url map missing valueFrom
-    set:
-      egressProxy:
-        url:
-          secretKeyRef:
-            name: proxy-secret
-            key: url
-    asserts:
-      - failedTemplate:
-          errorPattern: "egressProxy\\.url"

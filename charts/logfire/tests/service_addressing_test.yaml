@@ -9,12 +9,11 @@ release:
   name: lf
   namespace: default
 set:
-  admin:
-    email: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
 tests:
   - it: renders the auth profile Deployment and Service on the auth entrypoint
     templates:
@@ -135,7 +134,8 @@ tests:
         certs:
           mode: certManager
       dev:
-        deployCertManager: true
+        certManager:
+          enabled: true
     templates:
       - templates/logfire-incluster-tls-certmanager.yaml
     asserts:
@@ -565,7 +565,8 @@ tests:
         certs:
           mode: certManager
       dev:
-        deployCertManager: true
+        certManager:
+          enabled: true
     templates:
       - templates/logfire-incluster-tls-certmanager.yaml
     asserts:
@@ -594,7 +595,8 @@ tests:
         certs:
           mode: certManager
       dev:
-        deployCertManager: true
+        certManager:
+          enabled: true
     templates:
       - templates/logfire-ff-query-api.yaml
       - templates/logfire-ff-bcache.yaml
@@ -770,7 +772,8 @@ tests:
   - it: keeps the readers zoneless by default
     set:
       dev:
-        deployPostgres: false
+        postgres:
+          enabled: false
     templates:
       - templates/logfire-ff-query-api.yaml
       - templates/logfire-ff-cache-routing-rbac.yaml
@@ -797,7 +800,8 @@ tests:
   - it: opts the readers into zone routing with the node-read cluster role
     set:
       dev:
-        deployPostgres: false
+        postgres:
+          enabled: false
       logfire-ff-bcache:
         topology:
           zoneAware: true
@@ -826,7 +830,8 @@ tests:
   - it: takes a static zone without granting the node-read cluster role
     set:
       dev:
-        deployPostgres: false
+        postgres:
+          enabled: false
       logfire-ff-bcache:
         topology:
           zoneAware: true
@@ -1176,9 +1181,9 @@ tests:
 
   # cert-manager issues certificates from the hostnames of Gateway listeners, so the chart creates one
   # listener per hostname. The route must name the listener of each of its hostnames.
-  - it: attaches the route to the listener of every hostname when gateway.sectionName is a listener name, and adds no maildev listener without maildev.hostname
+  - it: attaches the route to the listener of every hostname when gateway.sectionName is a listener name, and adds no maildev listener without dev.maildev.hostname
     set:
-      dev: {deployMaildev: true}
+      dev: {maildev: {enabled: true}}
       public: {hostname: app.example.com, aliases: [www.example.com], tls: true}
       ingress: {enabled: false}
       gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https}
@@ -1209,8 +1214,7 @@ tests:
 
   - it: attaches the routes to the one listener that gateway.sectionName names
     set:
-      dev: {deployMaildev: true}
-      maildev: {hostname: mail.example.com}
+      dev: {maildev: {enabled: true, hostname: mail.example.com}}
       public: {hostname: app.example.com, aliases: [www.example.com], tls: true}
       ingress: {enabled: false}
       gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https-1}
@@ -1223,10 +1227,9 @@ tests:
         documentSelector: {path: kind, value: HTTPRoute}
 
   # The maildev route has its own hostname, so a Gateway that the chart creates needs a listener for it.
-  - it: gives the Gateway that the chart creates a listener for maildev.hostname, after the ingest-only listeners, and attaches the maildev route to it
+  - it: gives the Gateway that the chart creates a listener for dev.maildev.hostname, after the ingest-only listeners, and attaches the maildev route to it
     set:
-      dev: {deployMaildev: true}
-      maildev: {hostname: mail.example.com}
+      dev: {maildev: {enabled: true, hostname: mail.example.com}}
       public: {hostname: app.example.com, intake: [ingest.example.com], tls: true}
       ingress: {enabled: false}
       gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https}
@@ -1243,9 +1246,8 @@ tests:
   # Two listeners with one port and hostname conflict, so the maildev route uses the UI listener.
   - it: adds no maildev listener when the maildev hostname is a UI hostname, and attaches the maildev route to that listener
     set:
-      dev: {deployMaildev: true}
+      dev: {maildev: {enabled: true, hostname: www.example.com}}
       public: {hostname: app.example.com, aliases: [www.example.com], tls: true}
-      maildev: {hostname: www.example.com}
       ingress: {enabled: false}
       gateway: {enabled: true, create: true, gatewayClassName: istio, sectionName: https}
     templates: [templates/maildev.yaml, templates/logfire-gateway.yaml]
@@ -1258,8 +1260,7 @@ tests:
 
   - it: attaches the maildev route to the whole Gateway that the chart creates when gateway.sectionName is empty
     set:
-      dev: {deployMaildev: true}
-      maildev: {hostname: mail.example.com}
+      dev: {maildev: {enabled: true, hostname: mail.example.com}}
       public: {hostname: app.example.com}
       ingress: {enabled: false}
       gateway: {enabled: true, create: true, gatewayClassName: istio}
@@ -1336,7 +1337,7 @@ tests:
   # A route or rule without a hostname serves every host, including an ingest-only one.
   - it: renders no maildev Ingress with ingest-only hostnames unless a maildev hostname is set
     set:
-      dev: {deployMaildev: true}
+      dev: {maildev: {enabled: true}}
       public: {hostname: app.example.com, intake: [ingest.example.com]}
       ingress: {enabled: true}
     templates: [templates/maildev.yaml]
@@ -1345,7 +1346,7 @@ tests:
 
   - it: renders no maildev HTTPRoute with ingest-only hostnames unless a maildev hostname is set
     set:
-      dev: {deployMaildev: true}
+      dev: {maildev: {enabled: true}}
       public: {hostname: app.example.com, intake: [ingest.example.com]}
       ingress: {enabled: false}
       gateway: {enabled: true, create: false, name: shared}
@@ -1411,10 +1412,9 @@ tests:
 
   - it: reads null optional values as unset on a Gateway
     set:
-      dev: {deployMaildev: true}
+      dev: {maildev: {enabled: true, hostname: null}}
       ingress: {enabled: null}
       public: {hostname: app.example.com, aliases: null, intake: null, tls: null}
-      maildev: {hostname: null}
       gateway: {enabled: true, create: true, gatewayClassName: istio, listeners: null}
     templates: [templates/logfire-gateway.yaml, templates/logfire-gateway-intake-httproute.yaml]
     asserts:
@@ -1457,9 +1457,8 @@ tests:
   # The exact ingest-only hostname takes precedence over a wildcard in an Ingress.
   - it: renders wildcard Ingress hostnames as strings, for the UI next to an ingest-only hostname and for maildev
     set:
-      dev: {deployMaildev: true}
+      dev: {maildev: {enabled: true, hostname: "*.mail.example.com"}}
       public: {hostname: app.example.com, aliases: ["*.example.com"], intake: [ingest.example.com], tls: true}
-      maildev: {hostname: "*.mail.example.com"}
       ingress: {enabled: true}
     templates: [templates/logfire-api-ingress.yaml, templates/maildev.yaml]
     asserts:

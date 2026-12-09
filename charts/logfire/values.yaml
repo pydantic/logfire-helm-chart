@@ -23,22 +23,26 @@ topologySpreadConstraints: []
 # -- Kubernetes cluster domain for service discovery.
 clusterDomain: cluster.local
 
-# -- Initial admin account, credentials Secret, and bootstrap API keys.
+# -- Platform Admin (`logfire-meta`) access, break-glass token, and bootstrap API keys.
 admin:
-  # -- Starter admin email address
-  email: hello@example.dev
-  # -- Existing Secret with the following keys:
-  #  - logfire-admin-password
-  #  - logfire-admin-totp-secret
-  #  - logfire-admin-totp-recovery-codes (string containing a JSON list)
-  # Setting `name` enables it automatically (recommended for Argo CD / ExternalSecrets users).
-  existingSecret:
-    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart generate it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true`).
-    name: ""
-    # -- Optional workload annotations for external Secret reload controllers.
-    #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
-    #    Per-workload `annotations` override duplicate keys.
-    annotations: {}
+  # -- Owner email for the internal `logfire-meta` bootstrap organization.
+  # Fresh installs should leave the default non-human address (`system@logfire.internal`) so real
+  # human admin emails never collide on SSO sign-in. Upgrades from 0.16.x should keep their
+  # existing `admin.email` until the backend decouples `logfire-meta` ownership (platform#61826).
+  email: "system@logfire.internal"
+  # -- IdP group IDs granted Platform Admin (`admin` role on `logfire-meta`) on SSO sign-in.
+  # Compiles into `GROUP_ORGANIZATION_MAPPING` alongside `auth.groupOrganizationMapping`.
+  # Note: setting `admin.groups` (or `auth.groupOrganizationMapping`) enables env-managed group
+  # mappings, which overrides API-managed group mappings (`PUT /api/v1/instance/group-mappings/`
+  # returns HTTP 409).
+  groups: []
+  # -- Provision the break-glass `logfire-meta` frontend token (`#token=` URL) for initial setup
+  # and local evaluation. Set to `false` before first install when using SSO (`admin.groups` or
+  # `auth.groupOrganizationMapping`) so no permanent token is bootstrapped. Note: flipping to
+  # `false` after initial install stops chart provisioning only; revoke any previously bootstrapped
+  # token in Logfire / Postgres and delete the retained `logfire-meta-frontend-token` Secret if
+  # you want to retire it.
+  breakGlassToken: true
   # -- API keys that the backend creates in the `logfire-meta` organization at startup, for
   # automation that runs before anyone signs in. Each key reads its token from a Secret in the
   # release namespace. See [Admin API keys](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#admin-api-keys) for scopes, token rules, and rotation.
@@ -60,13 +64,14 @@ frontend:
   # stable token from the release. Set it to pin or rotate the value. Do not use a private token.
   applicationToken: ""
 
-# -- Optional platform release tag override reported to API clients in the `Logfire-Version` response header, for example `v2026-09-15.01`. By default, workloads running the chart's bundled `appVersion` report the release tag from `Chart.yaml` (`annotations["logfire.pydantic.dev/releaseVersion"]`). Set this only when running custom image tags (`image.tag` or `<service>.image.tag`) or a chart with no release annotation; when empty in that case, workloads report their image identity, which clients treat as an unknown version.
-releaseVersion: ""
-
 # -- CRUD database migration Job settings.
 migrations:
   # -- Maximum time the backend migration Job may run, in seconds. The deadline covers all retries. Raise it for large databases where a concurrent index build takes several minutes.
   activeDeadlineSeconds: 3600
+  # -- Custom annotations applied to migration Job hooks and pre-install/pre-upgrade hook Secrets (for example Argo CD sync hooks or native Istio sidecars).
+  annotations: {}
+  #   argocd.argoproj.io/hook: PreSync
+  #   argocd.argoproj.io/hook-delete-policy: HookSucceeded
   # -- Settings of the `logfire-backend-post-deploy-migrations` Job. It runs the slow migrations that a release marks `post_deploy`, such as a concurrent index on a large table, with the new version. An upgrade does not wait for it. A failed migration runs again on the next upgrade or the daily retry. The `migrations.post_deploy_runs` table records each result.
   postDeploy:
     # -- Maximum time the post-deploy migration Job may run, in seconds.
@@ -81,7 +86,6 @@ migrations:
 auth:
   # -- Let users sign in with an email address and a password. Set to false when users sign in only through
   # a Dex connector, and configure at least one connector, because Dex does not start without one.
-  # `logfire-dex.config.enablePasswordDB: false` also turns password sign-in off.
   passwordLogin: true
   # -- Let users sign in with a passkey, such as a fingerprint, face unlock, or security key.
   # Existing passkeys stay listed and removable when this is false.
@@ -91,7 +95,7 @@ auth:
   # The limit applies to sessions created after you set it. Empty applies no limit.
   sessionMaxLifetime: ""
   # -- Let a person with a verified email address that has no account create one without a password.
-  # It needs email delivery through `smtp.*` or `dev.deployMaildev`.
+  # It needs email delivery through `smtp.*` or `dev.maildev.enabled`.
   passwordlessEmailSignup: false
   # -- (bool) Override Allow Organization Creation. Leave unset to use the setting in Platform Admin.
   allowOrganizationCreation: null
@@ -355,7 +359,7 @@ inClusterTls:
   httpsPort: 8443
 
   # -- Image for the in-cluster TLS wait Job. The Job only runs when certs.mode=certManager and
-  # dev.deployCertManager=true. Point this at a registry mirror for private-registry installs.
+  # dev.certManager.enabled=true. Point this at a registry mirror for private-registry installs.
   # The default container securityContext pins the uid/gid of `curlimages/curl`; override
   # `tls-wait.securityContext` if you substitute an image that runs as a different user.
   waitImage:
@@ -391,7 +395,7 @@ inClusterTls:
 
   # -- Certificate provisioning for in-cluster TLS.
   # certs.mode=certManager requires cert-manager CRDs to be installed in the cluster.
-  # (Helm will fail fast if cert-manager.io/v1 is not available, unless dev.deployCertManager=true.)
+  # (Helm will fail fast if cert-manager.io/v1 is not available, unless dev.certManager.enabled=true.)
   certs:
     # -- Use existingSecrets for customer-provided certs, or certManager to have the chart
     # create cert-manager Certificate resources.
@@ -442,7 +446,7 @@ postgres:
   # `postgresSessionDsn` / `postgresFFSessionDsn`). Setting `name` enables it automatically
   # (recommended for GitOps / Argo CD users).
   existingSecret:
-    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart manage it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true` and `dev.deployPostgres: false`).
+    # -- Name of the Kubernetes Secret resource. Leave empty to let the chart manage it (or inherit `secrets.existingSecret` when `secrets.shareExistingSecret: true` and `dev.postgres.enabled: false`).
     name: ""
     # -- Optional workload annotations for external Secret reload controllers.
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
@@ -452,13 +456,6 @@ postgres:
     sessionDsn: false
     # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgres.ffSessionDsn`.
     ffSessionDsn: false
-
-# -- Helm hook settings (migration Jobs and pre-install/pre-upgrade hook Secrets).
-hooks:
-  # -- Custom annotations applied to Helm hook resources (for example Argo CD sync hooks).
-  annotations: {}
-  #   argocd.argoproj.io/hook: PreSync
-  #   argocd.argoproj.io/hook-delete-policy: HookSucceeded
 
 
 # ==============================================================================
@@ -519,7 +516,7 @@ webPush:
   # While this is false the settings panel reports push as unavailable.
   enabled: false
   # -- Contact the push service operator can reach you on, a `mailto:` or `https:` URL
-  # (RFC 8292). Defaults to `mailto:` and `admin.email`.
+  # (RFC 8292). Required when `webPush.enabled` is true.
   subject: ""
   # -- VAPID private key: 32 bytes of P-256 private scalar, unpadded base64url, as
   # `npx web-push generate-vapid-keys` prints it. Leave empty to have the chart generate one
@@ -539,12 +536,12 @@ integrations:
     # -- Client ID of your own Slack App. Setting it turns on Slack App channels.
     clientId: ""
     # -- Client secret of your Slack App. Can be a plain string or a map with valueFrom (e.g.,
-    # secretKeyRef). With `existingSecret`, you can instead put it in that Secret under the
+    # secretKeyRef). With `secrets.existingSecret`, you can instead put it in that Secret under the
     # `logfire-slack-client-secret` key.
     # @default -- `nil`
     clientSecret:
     # -- Signing secret of your Slack App. Can be a plain string or a map with valueFrom (e.g.,
-    # secretKeyRef). With `existingSecret`, you can instead put it in that Secret under the
+    # secretKeyRef). With `secrets.existingSecret`, you can instead put it in that Secret under the
     # `logfire-slack-signing-secret` key.
     # @default -- `nil`
     signingSecret:
@@ -757,7 +754,7 @@ logfire-dex:
     # If specified, the custom value will be honored.
     connectors: []
 
-  # Dex renders `<release>-dex-config` as a ConfigMap. With `dev.deployPostgres: true`,
+  # Dex renders `<release>-dex-config` as a ConfigMap. With `dev.postgres.enabled: true`,
   # an empty (or default `"postgres"`) storage password is automatically wired to the
   # bundled PostgreSQL Secret via `$DEX_DB_PASSWORD`. Any literal credential written in
   # `logfire-dex.config` (storage password, `staticClients[].secret`,
@@ -1094,7 +1091,7 @@ aiGateway:
     annotations: {}
 
 # -- Autoscaling & resources for the `logfire-ai-gateway` pod
-logfire-ai-gateway: {}
+# logfire-ai-gateway:
 #   # -- Workload labels
 #   labels: {}
 #   # -- Workload annotations
@@ -1177,7 +1174,7 @@ mcp:
   enabled: true
 
 # -- Autoscaling & resources for the `logfire-remote-mcp` pod
-logfire-remote-mcp: {}
+# logfire-remote-mcp:
 #   # -- Workload labels
 #   labels: {}
 #   # -- Workload annotations
@@ -1854,8 +1851,8 @@ logfire-otel-collector:
 objectStore:
   # -- URI for object storage (e.g., `s3://bucket`). Supports Helm templating,
   # e.g. `s3://logfire-{{ .Release.Name }}` to derive a bucket per release.
-  # When `dev.deployRustfs` is enabled and
-  # this is empty, it defaults to `s3://<rustfs.bucket>`.
+  # When `dev.rustfs.enabled` is true and
+  # this is empty, it defaults to `s3://<dev.rustfs.bucket>`.
   #
   # The backend and the worker keep session replay and visual-test blobs under the
   # `session-replays/` and `visual-tests/` prefixes of the same bucket, and receive the
@@ -2351,18 +2348,16 @@ telemetry:
 
 
 # ==============================================================================
-# Secrets (JWT/tokens and admin credentials)
+# Secrets (application tokens and shared external Secrets)
 # ==============================================================================
 
-# -- Existing Secret with the following keys:
-#  - logfire-dex-client-secret
 # -- Kubernetes Secret management for Logfire application tokens and shared external Secrets.
 # Recommended for Argo CD / ExternalSecrets users so Helm never generates random Secrets on sync.
 # Expected keys in `secrets.existingSecret`:
 #  - logfire-dex-client-secret
 #  - logfire-encryption-key
 #  - logfire-meta-write-token
-#  - logfire-meta-frontend-token
+#  - logfire-meta-frontend-token (only when admin.breakGlassToken is true)
 #  - logfire-jwt-secret
 #  - logfire-unsubscribe-secret
 #  - logfire-mcp-oauth-client-secret
@@ -2382,8 +2377,8 @@ secrets:
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
     #    Per-workload `annotations` override duplicate keys.
     annotations: {}
-  # -- Use `secrets.existingSecret` as the default existing Secret for `admin`, `aiGateway` (when
-  # enabled), external `postgres` (when `dev.deployPostgres: false`), and external `redis` (when
+  # -- Use `secrets.existingSecret` as the default existing Secret for `aiGateway` (when
+  # enabled), external `postgres` (when `dev.postgres.enabled: false`), and external `redis` (when
   # `redis.bundled.enabled: false`), unless overridden by that subsystem's own `existingSecret.name`.
   # Ideal for Argo CD / ExternalSecrets users who manage all Logfire keys in one Secret.
   shareExistingSecret: false
@@ -2394,123 +2389,120 @@ secrets:
 # ==============================================================================
 
 dev:
-  # -- Deploy MailDev to test emails
-  deployMaildev: false
-  # -- Deploy internal Postgres (NOT for production)
-  deployPostgres: false
-  # -- Deploy a local RustFS instance as S3-compatible object storage (NOT for production)
-  deployRustfs: false
-  # -- Deploy cert-manager (NOT for production; includes cluster-scoped resources).
-  deployCertManager: false
+  # -- In-cluster PostgreSQL for local evaluation/testing (NOT for production).
+  postgres:
+    # -- Deploy internal Postgres (NOT for production)
+    enabled: false
+    # -- Name of the dev Postgres Service and Deployment.
+    fullnameOverride: "logfire-postgres"
+    # -- Dev Postgres image configuration. The default uses the official PostgreSQL image.
+    image:
+      repository: postgres
+      tag: "17"
+      pullPolicy: IfNotPresent
+    auth:
+      # -- Password for the `postgres` superuser. Update `postgres.dsn` and `postgres.ffDsn` when you change it.
+      # An existing volume keeps the old database password.
+      postgresPassword: "postgres"
+    initdb:
+      # -- SQL scripts run by the official Postgres entrypoint on first initialization.
+      scripts:
+        create_databases.sql: |
+          CREATE DATABASE crud;
+          CREATE DATABASE dex;
+          CREATE DATABASE ff;
+    persistence:
+      # -- Store data on a PersistentVolumeClaim. Set false to use an emptyDir.
+      enabled: true
+      # -- Size of the chart-managed claim.
+      size: 10Gi
+      # -- Mount path for the data volume.
+      mountPath: /var/lib/postgresql/data
+      # -- Storage class for the chart-managed claim. Defaults to `defaultStorageClassName`.
+      storageClassName: ""
+    # -- Pod SecurityContext for the dev Postgres pod. Merged over the chart-wide `podSecurityContext` and a default of `fsGroup: 999`.
+    podSecurityContext: {}
+    # -- Container SecurityContext for the dev Postgres container. Merged over the chart-wide
+    # `securityContext` and the image defaults: uid and gid 999, all capabilities dropped, no
+    # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root.
+    securityContext: {}
+    # -- Resources for the dev Postgres container.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
 
-# -- cert-manager chart values (only used when `dev.deployCertManager` is true)
+  # -- Local RustFS S3-compatible object storage (NOT for production).
+  rustfs:
+    # -- Deploy a local RustFS instance as S3-compatible object storage (NOT for production)
+    enabled: false
+    image:
+      # -- RustFS image repository
+      repository: rustfs/rustfs
+      # -- RustFS image tag
+      tag: "1.0.0"
+      # -- RustFS image pull policy. Defaults to `image.pullPolicy` when unset.
+      pullPolicy: ""
+    # -- Root credentials. The chart stores them in the Secret `logfire-rustfs`, and the workloads read them from there unless `objectStore.env` sets `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY`.
+    auth:
+      accessKey: logfire-rustfs
+      secretKey: logfire-rustfs
+    # -- Bucket that RustFS creates at startup when `objectStore.uri` is not an `s3://` URI. With an `s3://` `objectStore.uri`, the bucket in the URI is used.
+    bucket: logfire
+    persistence:
+      # -- Store data on a PersistentVolumeClaim. Set false to use an emptyDir.
+      enabled: true
+      # -- Existing PersistentVolumeClaim to use in place of a chart-managed claim
+      existingClaim: ""
+      # -- Storage class for the chart-managed claim. Defaults to `defaultStorageClassName`.
+      storageClassName: ""
+      # -- Size of the chart-managed claim
+      size: 32Gi
+    # -- Resource requests and limits for the RustFS container
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+    # -- Pod SecurityContext for the RustFS pod. Merged over the chart-wide `podSecurityContext` and a default of `fsGroup: 10001`.
+    podSecurityContext: {}
+    # -- Container SecurityContext for the RustFS container. Merged over the chart-wide
+    # `securityContext` and the image defaults: uid and gid 10001, all capabilities dropped, no
+    # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root with
+    # the `/data` and `/logs` emptyDirs writable.
+    securityContext: {}
+
+  # -- MailDev SMTP catcher for testing emails (NOT for production).
+  maildev:
+    # -- Deploy MailDev to test emails
+    enabled: false
+    # -- Hostname for the MailDev Ingress or HTTPRoute.
+    hostname: ""
+    image:
+      repository: maildev/maildev
+      tag: "3.0.0"
+      pullPolicy: IfNotPresent
+    # -- Pod SecurityContext for the MailDev pod. Defaults to the chart-wide `podSecurityContext` when unset.
+    podSecurityContext: {}
+    # -- Container SecurityContext for the MailDev container. Merged over the chart-wide
+    # `securityContext` and the image defaults: uid and gid 1000, all capabilities dropped, no
+    # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root with
+    # a writable `/tmp` emptyDir. Set a field here to override a default.
+    securityContext: {}
+
+  # -- Bundled cert-manager subchart for dev/Kind testing (NOT for production; includes cluster-scoped resources).
+  certManager:
+    # -- Deploy cert-manager
+    enabled: false
+
+# -- cert-manager subchart values (only used when `dev.certManager.enabled` is true; must remain at root to match `Chart.yaml` dependency name)
 cert-manager:
   crds:
     enabled: true
     keep: true
-
-# -- MailDev configuration (only used when `dev.deployMaildev` is true)
-maildev:
-  # -- Hostname for the MailDev Ingress or HTTPRoute.
-  hostname: ""
-  image:
-    repository: maildev/maildev
-    tag: "3.0.0"
-    pullPolicy: IfNotPresent
-  # -- Pod SecurityContext for the MailDev pod. Defaults to the chart-wide `podSecurityContext` when unset.
-  podSecurityContext: {}
-  # -- Container SecurityContext for the MailDev container. Merged over the chart-wide
-  # `securityContext` and the image defaults: uid and gid 1000, all capabilities dropped, no
-  # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root with
-  # a writable `/tmp` emptyDir. Set a field here to override a default.
-  securityContext: {}
-
-
-# ==============================================================================
-# Embedded Postgres & RustFS defaults (dev/test)
-# ==============================================================================
-
-# -- Dev Postgres configuration (only used when `dev.deployPostgres` is true)
-devPostgres:
-  # -- Name of the dev Postgres Service and Deployment.
-  fullnameOverride: "logfire-postgres"
-  # -- Dev Postgres image configuration. The default uses the official PostgreSQL image.
-  image:
-    repository: postgres
-    tag: "17"
-    pullPolicy: IfNotPresent
-  auth:
-    # -- Password for the `postgres` superuser. Update `postgres.dsn` and `postgres.ffDsn` when you change it.
-    # An existing volume keeps the old database password.
-    postgresPassword: "postgres"
-  initdb:
-    # -- SQL scripts run by the official Postgres entrypoint on first initialization.
-    scripts:
-      create_databases.sql: |
-        CREATE DATABASE crud;
-        CREATE DATABASE dex;
-        CREATE DATABASE ff;
-  persistence:
-    # -- Store data on a PersistentVolumeClaim. Set false to use an emptyDir.
-    enabled: true
-    # -- Size of the chart-managed claim.
-    size: 10Gi
-    # -- Mount path for the data volume.
-    mountPath: /var/lib/postgresql/data
-    # -- Storage class for the chart-managed claim. Defaults to `defaultStorageClassName`.
-    storageClassName: ""
-  # -- Pod SecurityContext for the dev Postgres pod. Merged over the chart-wide `podSecurityContext` and a default of `fsGroup: 999`.
-  podSecurityContext: {}
-  # -- Container SecurityContext for the dev Postgres container. Merged over the chart-wide
-  # `securityContext` and the image defaults: uid and gid 999, all capabilities dropped, no
-  # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root.
-  securityContext: {}
-  # -- Resources for the dev Postgres container.
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      memory: 1Gi
-
-# -- RustFS configuration (only used when `dev.deployRustfs` is true)
-rustfs:
-  image:
-    # -- RustFS image repository
-    repository: rustfs/rustfs
-    # -- RustFS image tag
-    tag: "1.0.0"
-    # -- RustFS image pull policy. Defaults to `image.pullPolicy` when unset.
-    pullPolicy: ""
-  # -- Root credentials. The chart stores them in the Secret `logfire-rustfs`, and the workloads read them from there unless `objectStore.env` sets `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY`.
-  auth:
-    accessKey: logfire-rustfs
-    secretKey: logfire-rustfs
-  # -- Bucket that RustFS creates at startup when `objectStore.uri` is not an `s3://` URI. With an `s3://` `objectStore.uri`, the bucket in the URI is used.
-  bucket: logfire
-  persistence:
-    # -- Store data on a PersistentVolumeClaim. Set false to use an emptyDir.
-    enabled: true
-    # -- Existing PersistentVolumeClaim to use in place of a chart-managed claim
-    existingClaim: ""
-    # -- Storage class for the chart-managed claim. Defaults to `defaultStorageClassName`.
-    storageClassName: ""
-    # -- Size of the chart-managed claim
-    size: 32Gi
-  # -- Resource requests and limits for the RustFS container
-  resources:
-    requests:
-      cpu: 100m
-      memory: 256Mi
-    limits:
-      memory: 1Gi
-  # -- Pod SecurityContext for the RustFS pod. Merged over the chart-wide `podSecurityContext` and a default of `fsGroup: 10001`.
-  podSecurityContext: {}
-  # -- Container SecurityContext for the RustFS container. Merged over the chart-wide
-  # `securityContext` and the image defaults: uid and gid 10001, all capabilities dropped, no
-  # privilege escalation, the `RuntimeDefault` seccomp profile, and a read-only image root with
-  # the `/data` and `/logs` emptyDirs writable.
-  securityContext: {}
 
 # ==============================================================================
 # Extra Kubernetes manifests

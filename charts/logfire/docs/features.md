@@ -9,7 +9,6 @@ Users sign in through Dex, either with an email and password or with an SSO prov
 Password sign-in is on by default. `values.prod.yaml` turns it off with `auth.passwordLogin: false`.
 `auth.passwordLogin` controls both the Logfire sign-in page and Dex's password database.
 Dex does not start without at least one connector, so an install with password sign-in off needs a connector under `logfire-dex.config.connectors`.
-`logfire-dex.config.enablePasswordDB: false` from earlier chart versions also turns password sign-in off.
 
 The `auth` values hold the other sign-in settings:
 
@@ -26,7 +25,7 @@ auth:
   It applies to sessions created after you set it.
   Without SCIM, a group-mapping change reaches a user only at their next sign-in through the identity provider, so this limit also bounds that delay.
 * `passwordlessEmailSignup` lets a person with a verified email address create an account without a password.
-  It needs email delivery through `smtp.*` or `dev.deployMaildev`.
+  It needs email delivery through `smtp.*` or `dev.maildev.enabled`.
 
 A variable of the same name in `logfire-backend.env`, such as `PASSKEYS_ENABLED`, takes precedence over the `auth` value.
 
@@ -98,12 +97,16 @@ Mappings can change or remove access in the listed organizations and projects.
 Logfire leaves unlisted organizations, unlisted projects, and personal organization membership unchanged.
 When groups grant different roles in the same scope, Logfire grants the most permissive role.
 
-`auth.groupOrganizationMapping` overrides mappings that you manage with the public Group Mappings API.
+`auth.groupOrganizationMapping` (including entries compiled from `admin.groups`) overrides mappings that you manage with the public Group Mappings API.
 The API then reports `api_mapping_status: overridden_by_environment` and rejects update requests with HTTP 409.
 
-## Admin API keys
+## Platform Admin access (`admin`)
 
-`admin.apiKeys` creates API keys in the `logfire-meta` organization at startup, for automation that runs before anyone signs in.
+Fresh installs own the internal `logfire-meta` organization under the non-human address `system@logfire.internal` (`admin.email`), and the chart does not create bootstrap admin password or TOTP Secrets.
+
+* **SSO Platform Admins (`admin.groups`):** list IdP group IDs (e.g. `admin.groups: [platform-admins]`) to grant the `admin` role on `logfire-meta` automatically on SSO sign-in. These entries compile into `GROUP_ORGANIZATION_MAPPING` alongside `auth.groupOrganizationMapping` (which switches the instance to env-managed group mappings and causes `PUT /api/v1/instance/group-mappings/` to return HTTP 409).
+* **Break-glass token (`admin.breakGlassToken`):** enabled by default (`true`) so you can open `logfire-meta` immediately via `#token=<META_FRONTEND_TOKEN>` without configuring SSO first. Set `admin.breakGlassToken: false` before first install on production clusters with SSO admins so no permanent break-glass token is bootstrapped. Note that flipping `admin.breakGlassToken: false` after a token was already bootstrapped stops chart injection only; revoke any existing token in Logfire / Postgres and delete the retained `logfire-meta-frontend-token` Secret if you want to retire it.
+* **Bootstrap API keys (`admin.apiKeys`):** creates API keys in the `logfire-meta` organization at startup, for automation that runs before anyone signs in.
 Each key reads its token from a Secret in the release namespace:
 
 ```bash
@@ -279,7 +282,7 @@ If you mirror images to a private registry, mirror both before you enable Fleet.
 Fleet's tables are part of the `crud` schema that `logfire-backend-migrations` already creates, so enabling Fleet needs no extra migration.
 
 `logfire-service` routes the `/v1/opamp` WebSocket to `logfire-opamp`.
-Agents connect to `wss://<primary hostname>/v1/opamp`, or `ws://` when `public.tls` (or legacy `ingress.tls` / `gateway.tls`) is off.
+Agents connect to `wss://<primary hostname>/v1/opamp`, or `ws://` when `public.tls` is off.
 The Fleet setup pages show this URL in their install commands.
 If agents reach Logfire through another hostname, set `fleet.opampUrl`. Its path must be `/v1/opamp`.
 
@@ -289,7 +292,7 @@ The `logfire-opamp` server closes each socket within an hour, so the proxy doesn
 For example, ingress-nginx closes an idle WebSocket after 60 seconds, which works with the default heartbeat.
 
 `logfire-opamp` and `logfire-fleet-control` share a generated `logfire-fleet-transport-token` Secret.
-With `existingSecret.enabled`, add a `logfire-fleet-transport-token` key of at least 32 characters to that Secret.
+With `secrets.existingSecret`, add a `logfire-fleet-transport-token` key of at least 32 characters to that Secret.
 To rotate it without downtime, add the new token under the optional `logfire-fleet-transport-rotating-token` key in the same Secret, roll `logfire-fleet-control`, swap `logfire-fleet-transport-token` to the new value and roll `logfire-opamp`, then remove `logfire-fleet-transport-rotating-token` and roll `logfire-fleet-control` again.
 With `inClusterTls.enabled` and `inClusterTls.certs.mode=existingSecrets`, also create the `<prefix>-logfire-opamp-tls` and `<prefix>-logfire-fleet-control-tls` certificate Secrets.
 

@@ -11,8 +11,25 @@ Core chart naming, labels, workload metadata, environment, image, and pod spec h
 {{- if or (kindIs "invalid" $val) $val -}}true{{- end -}}
 {{- end -}}
 
-{{- define "logfire.sourceMaps.enabled" -}}
-{{- if dig "enabled" false (.Values.sourceMaps | default dict) -}}true{{- end -}}
+{{- define "logfire.dev.postgresEnabled" -}}
+{{- if dig "postgres" "enabled" false (.Values.dev | default dict) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.dev.rustfsEnabled" -}}
+{{- if dig "rustfs" "enabled" false (.Values.dev | default dict) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.dev.maildevEnabled" -}}
+{{- if dig "maildev" "enabled" false (.Values.dev | default dict) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.dev.certManagerEnabled" -}}
+{{- if dig "certManager" "enabled" false (.Values.dev | default dict) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "logfire.admin.breakGlassTokenEnabled" -}}
+{{- $val := index (.Values.admin | default dict) "breakGlassToken" -}}
+{{- if or (kindIs "invalid" $val) $val -}}true{{- end -}}
 {{- end -}}
 
 {{- define "logfire.redisBundledEnabled" -}}
@@ -200,13 +217,10 @@ from a non-null default. Call with `(dict "Values" .Values "serviceName" $servic
 
 {{/*
 Whether users may sign in with an email address and a password, as "true" or "false". The Logfire
-sign-in page and Dex's password database both follow it. `logfire-dex.config.enablePasswordDB:
-false` predates `auth.passwordLogin` and still turns password sign-in off.
+sign-in page and Dex's password database both follow `auth.passwordLogin`.
 */}}
 {{- define "logfire.passwordLoginEnabled" -}}
-{{- $dexPasswordDB := dig "config" "enablePasswordDB" true
-    (index .Values "logfire-dex" | default dict) -}}
-{{- and (dig "passwordLogin" true (.Values.auth | default dict)) $dexPasswordDB | toString -}}
+{{- dig "passwordLogin" true (.Values.auth | default dict) | toString -}}
 {{- end -}}
 
 {{/*
@@ -221,7 +235,7 @@ Values files load numbers as float64, so print whole numbers without an exponent
 {{- end -}}
 
 {{- define "logfire.hooksAnnotations" -}}
-{{- range $key, $value := dig "annotations" dict (.Values.hooks | default dict) }}
+{{- range $key, $value := dig "annotations" dict (.Values.migrations | default dict) }}
 {{ $key }}: {{ $value | quote }}
 {{- end }}
 {{- end -}}
@@ -309,8 +323,6 @@ per-workload annotations have final precedence.
     {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "app") | fromJson -}}
   {{- else if eq . "gateway" -}}
     {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "aiGateway") | fromJson -}}
-  {{- else if eq . "admin" -}}
-    {{- $secret = include "logfire.existingSecretFor" (dict "ctx" $ctx "source" "admin") | fromJson -}}
   {{- end -}}
   {{- $gatewayOff := and (eq . "gateway") (not (include "logfire.aiGatewayEnabled" $ctx)) -}}
   {{- if and (get $secret "enabled") (get $secret "annotations") (not $gatewayOff) -}}
@@ -350,7 +362,7 @@ per-workload annotations have final precedence.
 {{- end -}}
 
 {{- define "logfire.migrationJobName" -}}
-{{- if .ctx.Values.dev.deployPostgres -}}
+{{- if include "logfire.dev.postgresEnabled" .ctx -}}
 {{- printf "%s-%d" .name .ctx.Release.Revision | quote -}}
 {{- else -}}
 {{- .name | quote -}}
@@ -417,18 +429,17 @@ read-only image root.
 {{- end -}}
 
 {{/*
-The `devPostgres` values, JSON encoded. A `--reuse-values` upgrade from a chart before 0.15.0
-renders with the old release's values in place of this chart's defaults, so the block is
-missing, or holds only the keys the user set. Every reader goes through here, so that upgrade
-fails with this message wherever the render stops first.
+The `dev.postgres` values, JSON encoded. A `--reuse-values` upgrade from an older chart renders
+with the old release's values in place of this chart's defaults, so the block may be missing or
+partial. Every reader goes through here so that upgrade fails clearly.
 */}}
 {{- define "logfire.devPostgres.values" -}}
-{{- $devPostgres := .Values.devPostgres | default dict -}}
+{{- $devPostgres := dig "postgres" dict (.Values.dev | default dict) -}}
 {{- range $key := list "fullnameOverride" "image" "auth" "initdb" "persistence" "podSecurityContext"
     "resources" -}}
   {{- if not (hasKey $devPostgres $key) -}}
     {{- fail
-        (printf "dev.deployPostgres needs devPostgres.%s, a chart 0.15.0 default that a --reuse-values upgrade from an older chart does not carry. Upgrade with --reset-then-reuse-values, or pass your values file with -f."
+        (printf "dev.postgres.enabled needs dev.postgres.%s. Upgrade with --reset-then-reuse-values, or pass your values file with -f."
         $key) -}}
   {{- end -}}
 {{- end -}}
@@ -463,7 +474,7 @@ The post-deploy migrations Job name hashes this output, so keep its whitespace s
   {{- $userNames = append $userNames .name -}}
 {{- end -}}
 {{- $trustedCa := include "logfire.trustedCa.enabled" (dict "ctx" $ctx "serviceName" $serviceName) -}}
-{{- $devInit := and $ctx.Values.dev.deployPostgres (not (has "check-db-ready" $userNames))
+{{- $devInit := and (include "logfire.dev.postgresEnabled" $ctx | eq "true") (not (has "check-db-ready" $userNames))
     (has $serviceName (list "logfire-backend" "logfire-backend-auth" "logfire-worker"
         "logfire-task-runner" "logfire-alert-runner" "logfire-dex" "logfire-backend-migrations"
         "logfire-backend-post-deploy-migrations" "logfire-ff-migrations" "logfire-ff-crud-api"

@@ -3,11 +3,11 @@ release:
   name: lf
   namespace: default
 set:
-  adminEmail: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
 tests:
   - it: renders no gRPC plumbing by default
     set:
@@ -430,11 +430,11 @@ tests:
       sizingPreset: tiny
       ingress:
         enabled: false
+      public:
+        hostname: logfire.example.com
       gateway:
         enabled: true
         gatewayClassName: istio
-        hostnames:
-          - logfire.example.com
         filters:
           - type: RequestHeaderModifier
             requestHeaderModifier:
@@ -493,11 +493,11 @@ tests:
       sizingPreset: tiny
       ingress:
         enabled: false
+      public:
+        hostname: logfire.example.com
       gateway:
         enabled: true
         gatewayClassName: istio
-        hostnames:
-          - logfire.example.com
         filters:
           - type: RequestHeaderModifier
             requestHeaderModifier:

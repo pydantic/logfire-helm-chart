@@ -1,7 +1,7 @@
 {{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson }}
 {{- $serviceName := "logfire-worker" }}
-{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . }}
-{{- $gwSecret := include "logfire.aiGateway.existingSecret" . | fromJson }}
+{{- $aiGatewayEnabled := include "logfire.aiGatewayEnabled" . }}
+{{- $gwSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "aiGateway") | fromJson }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- include "logfire.deploymentHeader" (dict "ctx" . "serviceName" $serviceName "secretSources" (list "postgres" "existing" "gateway" "redis")) }}
   template:

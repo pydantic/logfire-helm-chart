@@ -9,17 +9,18 @@ templates:
   - templates/dev-postgres.yaml
   - templates/logfire-backend.yaml
 set:
-  admin:
-    email: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
 tests:
   - it: shares one name between the Postgres resources and the database wait init container
     set:
-      devPostgres:
-        fullnameOverride: custom-postgres
+      dev:
+        postgres:
+          enabled: true
+          fullnameOverride: custom-postgres
     asserts:
       - equal:
           path: metadata.name
@@ -80,11 +81,13 @@ tests:
         fsGroup: 3000
       securityContext:
         runAsUser: 2500
-      devPostgres:
-        podSecurityContext:
-          fsGroupChangePolicy: Always
-        securityContext:
-          runAsUser: 2000
+      dev:
+        postgres:
+          enabled: true
+          podSecurityContext:
+            fsGroupChangePolicy: Always
+          securityContext:
+            runAsUser: 2000
     asserts:
       - equal:
           path: spec.template.spec.securityContext.fsGroup
@@ -124,9 +127,11 @@ tests:
 
   - it: mounts the init scripts and the data volume at their configured paths
     set:
-      devPostgres:
-        persistence:
-          mountPath: /custom/data
+      dev:
+        postgres:
+          enabled: true
+          persistence:
+            mountPath: /custom/data
     asserts:
       - matchRegex:
           path: data["create_databases.sql"]

@@ -3,12 +3,11 @@ release:
   name: lf
   namespace: default
 set:
-  admin:
-    email: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
   ingress:
     enabled: false
   public:

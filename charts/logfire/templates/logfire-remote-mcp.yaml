@@ -110,7 +110,7 @@
             value: {{ append (include "logfire.effective_hostnames" . | fromJson).hosts (include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-remote-mcp")) | toJson | quote }}
           - name: MCP_SERVER_URL
             value: {{ printf "%s/mcp" (include "logfire.url" .) | quote }}
-          {{- if (include "logfire.aiGateway.enabled" .) }}
+          {{- if include "logfire.aiGatewayEnabled" . }}
           - name: GATEWAY_BASE_URL
             value: "{{ include "logfire.scheme" . }}://logfire-ai-gateway:{{ include "logfire.port" (dict "port" 8788 "root" .) }}"
           - name: GATEWAY_OAUTH_RESOURCE_URL

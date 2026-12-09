@@ -6,8 +6,6 @@ release:
   name: lf
   namespace: default
 set:
-  admin:
-    email: test@example.com
   objectStore:
     uri: s3://test-bucket
 tests:

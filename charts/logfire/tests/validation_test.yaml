@@ -10,12 +10,11 @@ release:
   name: lf
   namespace: default
 set:
-  admin:
-    email: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
 tests:
   - it: rejects a valueFrom exporter header with other keys
     set:
@@ -197,7 +196,18 @@ tests:
           name: ""
     asserts:
       - failedTemplate:
-          errorPattern: secrets\.existingSecret\.name is required when secrets\.shareExistingSecret is true
+          errorPattern: secrets\.existingSecret\.name must be set and enabled when secrets\.shareExistingSecret is true
+
+  - it: secrets.shareExistingSecret=true with secrets.existingSecret.enabled=false fails validation
+    set:
+      secrets:
+        shareExistingSecret: true
+        existingSecret:
+          enabled: false
+          name: shared-sec
+    asserts:
+      - failedTemplate:
+          errorPattern: secrets\.existingSecret\.name must be set and enabled when secrets\.shareExistingSecret is true
 
   - it: rejects empty template result in production
     set:
@@ -207,7 +217,7 @@ tests:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.deployRustfs=true instead."
+          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.rustfs.enabled=true instead."
 
   - it: rejects missing value template result in production
     set:
@@ -217,7 +227,7 @@ tests:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.deployRustfs=true instead."
+          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.rustfs.enabled=true instead."
 
   - it: rejects whitespace template result in production
     set:
@@ -227,7 +237,7 @@ tests:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.deployRustfs=true instead."
+          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.rustfs.enabled=true instead."
 
   - it: rejects whitespace literal in production
     set:
@@ -237,7 +247,7 @@ tests:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.deployRustfs=true instead."
+          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.rustfs.enabled=true instead."
 
   - it: rejects empty literal in production
     set:
@@ -247,12 +257,13 @@ tests:
       - templates/logfire-validate-config.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.deployRustfs=true instead."
+          errorMessage: "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.rustfs.enabled=true instead."
 
   - it: defaults an empty template result to the in-cluster bucket with development RustFS
     set:
       dev:
-        deployRustfs: true
+        rustfs:
+          enabled: true
       objectStore:
         uri: '{{ "" }}'
     templates:
@@ -632,7 +643,8 @@ tests:
   - it: requires postgres.existingSecret.name when postgres.existingSecret is enabled
     set:
       dev:
-        deployPostgres: false
+        postgres:
+          enabled: false
       postgres:
         existingSecret:
           enabled: true
@@ -646,7 +658,8 @@ tests:
   - it: requires postgres.dsn without dev postgres or a secret
     set:
       dev:
-        deployPostgres: false
+        postgres:
+          enabled: false
       postgres:
         dsn: ""
         ffDsn: ""
@@ -659,7 +672,8 @@ tests:
   - it: requires postgres.ffDsn without dev postgres or a secret
     set:
       dev:
-        deployPostgres: false
+        postgres:
+          enabled: false
       postgres:
         dsn: postgres://crud
         ffDsn: ""
@@ -672,7 +686,8 @@ tests:
   - it: requires the Dex postgres host when Dex stores state in postgres
     set:
       dev:
-        deployPostgres: false
+        postgres:
+          enabled: false
       postgres:
         dsn: postgres://crud
         ffDsn: postgres://ff
@@ -689,15 +704,15 @@ tests:
           errorPattern: 'storage\.config\.host is required'
 
   # --- secrets ---
-  - it: requires admin.existingSecret.name when admin.existingSecret is enabled
+  - it: rejects removed admin.existingSecret
     set:
       admin:
         existingSecret:
           enabled: true
-          name: ""
+          name: admin-secret
     asserts:
       - failedTemplate:
-          errorPattern: 'admin\.existingSecret\.name is required'
+          errorPattern: 'admin\.existingSecret was removed in chart 0\.17\.0'
 
   - it: requires aiGateway.existingSecret.name when enabled
     set:
@@ -723,13 +738,14 @@ tests:
           errorPattern: 'scratchVolume\.storage is required'
 
   # --- removed values blocks ---
-  - it: names the upgrade flag when a --reuse-values upgrade lacks the devPostgres block
+  - it: rejects removed top-level devPostgres block
     set:
-      dev.deployPostgres: true
-      devPostgres: null
+      devPostgres:
+        persistence:
+          size: 5Gi
     asserts:
       - failedTemplate:
-          errorPattern: 'dev\.deployPostgres needs devPostgres\.fullnameOverride, a chart 0\.15\.0 default'
+          errorPattern: 'devPostgres was removed in chart 0\.17\.0\. Move its settings to dev\.postgres\.'
 
   - it: names the move when the v1 byte cache values block is still set
     set:
@@ -746,7 +762,7 @@ tests:
       dev.deployMinio: true
     asserts:
       - failedTemplate:
-          errorPattern: 'dev\.deployMinio was removed in chart 0\.15\.0\. Set dev\.deployRustfs=true'
+          errorPattern: 'dev\.deployMinio was removed in chart 0\.15\.0\. Set dev\.rustfs\.enabled=true'
 
   - it: names the move when the removed serviceAccountName is set to a custom account
     set:
@@ -816,14 +832,23 @@ tests:
       - failedTemplate:
           errorPattern: 'cannot be greater than autoscaling\.maxReplicas'
 
-  # --- admin email ---
-  - it: requires admin.email
+  # --- admin & web push ---
+  - it: rejects an invalid admin.email
     set:
       admin:
-        email: ""
+        email: not-an-email
     asserts:
       - failedTemplate:
-          errorPattern: 'admin\.email is required'
+          errorPattern: 'does not appear to be a valid email address'
+
+  - it: requires webPush.subject when webPush.enabled is true
+    set:
+      webPush:
+        enabled: true
+        subject: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'webPush\.subject is required when webPush\.enabled is true'
 
   - it: requires a Secret reference for each admin API key
     set:
@@ -859,13 +884,20 @@ tests:
       - failedTemplate:
           errorPattern: 'name is required and may contain only'
 
-  - it: rejects an invalid admin.email
+  - it: rejects admin.groups conflicting with a non-admin role on logfire-meta in auth.groupOrganizationMapping
     set:
       admin:
-        email: not-an-email
+        groups:
+          - platform-admins
+      auth:
+        groupOrganizationMapping:
+          - group_id: platform-admins
+            organization_roles:
+              - organization_name: logfire-meta
+                role: member
     asserts:
       - failedTemplate:
-          errorPattern: 'does not appear to be a valid email address'
+          errorPattern: 'conflicting with role "member" in auth\.groupOrganizationMapping'
 
   # --- in-cluster TLS ---
   - it: rejects configuring both CA bundle sources
@@ -936,7 +968,8 @@ tests:
   - it: requires cert-manager CRDs for certManager mode
     set:
       dev:
-        deployCertManager: false
+        certManager:
+          enabled: false
       inClusterTls:
         enabled: true
         certs:
@@ -1294,6 +1327,7 @@ tests:
     set:
       webPush:
         enabled: true
+        subject: mailto:ops@example.com
         privateKey:
           valueFrom:
             secretKeyRef: {name: push-keys, key: vapid}
@@ -1306,6 +1340,7 @@ tests:
     set:
       webPush:
         enabled: true
+        subject: mailto:ops@example.com
         privateKey:
           valueFrom:
             secretKeyRef: {}
@@ -1445,8 +1480,7 @@ tests:
 
   - it: rejects a maildev hostname that is also an intake hostname
     set:
-      dev: {deployMaildev: true}
-      maildev: {hostname: ingest.example.com}
+      dev: {maildev: {enabled: true, hostname: ingest.example.com}}
       public: {hostname: app.example.com, intake: [ingest.example.com]}
       ingress: {enabled: true}
     asserts:
@@ -1454,8 +1488,7 @@ tests:
 
   - it: rejects removed legacy ingress.maildevHostname
     set:
-      dev: {deployMaildev: true}
-      maildev: {hostname: mail1.example.com}
+      dev: {maildev: {enabled: true, hostname: mail1.example.com}}
       ingress: {enabled: true, maildevHostname: mail2.example.com}
     asserts:
       - failedTemplate: {errorPattern: "ingress.maildevHostname was removed in chart 0.17.0"}

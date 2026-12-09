@@ -4,7 +4,7 @@ Database, Redis, object store, inline credentials, and Secret checksum helpers.
 
 {{/*
 Resolve the effective existingSecret config for a subsystem:
-  source: "app" | "postgres" | "redis" | "admin" | "aiGateway"
+  source: "app" | "postgres" | "redis" | "aiGateway"
 
 Rules:
 1. Setting `name` activates an existingSecret automatically unless `enabled` is explicitly `false`.
@@ -13,9 +13,8 @@ Rules:
 3. When `secrets.shareExistingSecret` is true and the subsystem did not configure its own Secret
    (and did not explicitly set `enabled: false`), eligible subsystems inherit `secrets.existingSecret`
    (`name` + `annotations`), preserving subsystem flags (`postgres.existingSecret.sessionDsn`/`ffSessionDsn`):
-   - `admin`: always eligible
    - `aiGateway`: eligible when `aiGateway.enabled` is true
-   - `postgres`: eligible when `dev.deployPostgres` is false
+   - `postgres`: eligible when `dev.postgres.enabled` is false
    - `redis`: eligible when `redis.bundled.enabled` is false
 */}}
 {{- define "logfire.existingSecretFor" -}}
@@ -32,13 +31,11 @@ Rules:
   {{- $raw = dig "existingSecret" dict ($values.postgres | default dict) -}}
 {{- else if eq $source "redis" -}}
   {{- $raw = dig "existingSecret" dict ($values.redis | default dict) -}}
-{{- else if eq $source "admin" -}}
-  {{- $raw = dig "existingSecret" dict ($values.admin | default dict) -}}
 {{- else if eq $source "aiGateway" -}}
   {{- $raw = dig "existingSecret" dict ($values.aiGateway | default dict) -}}
 {{- end -}}
-{{- $explicitEnabled := hasKey $raw "enabled" -}}
-{{- $enabledVal := get $raw "enabled" -}}
+{{- $explicitEnabled := and (hasKey $raw "enabled") (not (kindIs "invalid" (index $raw "enabled"))) -}}
+{{- $enabledVal := ternary (index $raw "enabled") false $explicitEnabled -}}
 {{- $name := get $raw "name" | default "" | trim -}}
 {{- $annotations := get $raw "annotations" | default dict -}}
 {{- $active := false -}}
@@ -49,11 +46,12 @@ Rules:
 {{- else if $name -}}
   {{- $active = true -}}
 {{- end -}}
-{{- $appExplicitEnabled := hasKey $appRaw "enabled" -}}
+{{- $appExplicitEnabled := and (hasKey $appRaw "enabled") (not (kindIs "invalid" (index $appRaw "enabled"))) -}}
+{{- $appEnabledVal := ternary (index $appRaw "enabled") false $appExplicitEnabled -}}
 {{- $appName := get $appRaw "name" | default "" | trim -}}
 {{- $appActive := false -}}
 {{- if $appExplicitEnabled -}}
-  {{- if get $appRaw "enabled" -}}
+  {{- if $appEnabledVal -}}
     {{- $appActive = true -}}
   {{- end -}}
 {{- else if $appName -}}
@@ -61,12 +59,10 @@ Rules:
 {{- end -}}
 {{- if and (ne $source "app") (not $active) (not (and $explicitEnabled (not $enabledVal))) $share $appActive -}}
   {{- $eligible := false -}}
-  {{- if eq $source "admin" -}}
-    {{- $eligible = true -}}
-  {{- else if eq $source "aiGateway" -}}
+  {{- if eq $source "aiGateway" -}}
     {{- $eligible = (include "logfire.aiGatewayEnabled" $ctx | eq "true") -}}
   {{- else if eq $source "postgres" -}}
-    {{- $eligible = not (dig "deployPostgres" false ($values.dev | default dict)) -}}
+    {{- $eligible = not (include "logfire.dev.postgresEnabled" $ctx | eq "true") -}}
   {{- else if eq $source "redis" -}}
     {{- $eligible = not (include "logfire.redisBundledEnabled" $ctx | eq "true") -}}
   {{- end -}}
@@ -460,9 +456,9 @@ Render shared AI provider environment variables for workloads that construct AI 
 {{- end -}}
 
 {{/*
-Create dex config ConfigMap name (preserves historical helper name)
+Create dex config ConfigMap name.
 */}}
-{{- define "logfire.dexSecretName" -}}
+{{- define "logfire.dexConfigMapName" -}}
 {{- printf "%s-dex-config" (include "logfire.fullname" .) }}
 {{- end -}}
 
@@ -580,7 +576,7 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
         {{- $_ := unset $storageCfg $k -}}
       {{- end -}}
     {{- end -}}
-    {{- if and .Values.dev.deployPostgres (eq $storageType "postgres") (or (eq $pwVal "") (eq $pwVal "postgres")) -}}
+    {{- if and (include "logfire.dev.postgresEnabled" .) (eq $storageType "postgres") (or (eq $pwVal "") (eq $pwVal "postgres")) -}}
       {{- $_ := set $storageCfg "password" "$DEX_DB_PASSWORD" -}}
       {{- $_ := set $state "hasExpandEnvSensitive" true -}}
       {{- if not (has "DEX_DB_PASSWORD" $userEnvNames) -}}
@@ -676,75 +672,113 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
     "public" false
     "scopes" (list "openid" "email" "profile") -}}
 
-{{- /* 3. Normalize staticClients (list, legacy map, or false) and extract literal secret -> secretEnv. */ -}}
-{{- $rawStaticClients := get $dexConfig "staticClients" -}}
+{{- /* 3. Process staticClients (list) and extract literal secret -> secretEnv. */ -}}
 {{- $normStaticClients := list -}}
-{{- if kindIs "slice" $rawStaticClients -}}
-  {{- $normStaticClients = $rawStaticClients -}}
-{{- else if kindIs "map" $rawStaticClients -}}
-  {{- range $k := keys $rawStaticClients | sortAlpha -}}
-    {{- $normStaticClients = append $normStaticClients (get $rawStaticClients $k) -}}
+{{- if hasKey $dexConfig "staticClients" -}}
+  {{- $rawStaticClients := index $dexConfig "staticClients" -}}
+  {{- if kindIs "slice" $rawStaticClients -}}
+    {{- $normStaticClients = $rawStaticClients -}}
+  {{- else if and (not (kindIs "invalid" $rawStaticClients)) (not (and (kindIs "bool" $rawStaticClients) (not $rawStaticClients))) -}}
+    {{- fail "logfire-dex.config.staticClients must be a list (map-keyed staticClients was removed in chart 0.17.0)." -}}
   {{- end -}}
 {{- end -}}
 {{- $staticClients := list $client -}}
 {{- range $idx, $entry := $normStaticClients -}}
   {{- $item := deepCopy $entry -}}
   {{- if kindIs "map" $item -}}
+    {{- $secKeys := list -}}
+    {{- $nonEmptySecVals := list -}}
+    {{- $hasSecretEnv := false -}}
     {{- range $k := keys $item | sortAlpha -}}
-      {{- if eq (lower $k) "secret" -}}
-        {{- $secVal := get $item $k | default "" | toString -}}
-        {{- if $secVal -}}
-          {{- if regexMatch $envRef $secVal -}}
-            {{- fail (printf "logfire-dex.config.staticClients[%d].secret looks like an environment variable reference (%q), which Dex does not expand. Use `secretEnv: %s` and define it in `logfire-dex.env` instead." $idx $secVal ($secVal | trimPrefix "$" | trimPrefix "{" | trimSuffix "}")) -}}
-          {{- end -}}
-          {{- if not (regexMatch $gomplateRef $secVal) -}}
-            {{- $envVar := printf "DEX_INLINE_STATIC_CLIENT_%d_SECRET" $idx -}}
-            {{- if has $envVar $userEnvNames -}}
-              {{- fail (printf "logfire-dex.env sets %s, which the chart reserves for extracted Dex staticClients credentials. Rename or remove it from logfire-dex.env." $envVar) -}}
-            {{- end -}}
-            {{- $_ := set $inlineSecrets $envVar $secVal -}}
-            {{- $_ := unset $item $k -}}
-            {{- $_ := set $item "secretEnv" $envVar -}}
-          {{- end -}}
+      {{- if eq (lower $k) "secretenv" -}}
+        {{- if (get $item $k | default "" | toString) -}}
+          {{- $hasSecretEnv = true -}}
         {{- end -}}
+      {{- else if eq (lower $k) "secret" -}}
+        {{- $secKeys = append $secKeys $k -}}
+        {{- $v := get $item $k | default "" | toString -}}
+        {{- if $v -}}
+          {{- $nonEmptySecVals = append $nonEmptySecVals $v -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if gt (len ($nonEmptySecVals | uniq)) 1 -}}
+      {{- fail (printf "logfire-dex.config.staticClients[%d] sets multiple conflicting case variants of `secret`. Set only lowercase `secret` or `secretEnv`." $idx) -}}
+    {{- end -}}
+    {{- if and $hasSecretEnv (gt (len $nonEmptySecVals) 0) -}}
+      {{- fail (printf "logfire-dex.config.staticClients[%d] sets both `secret` and `secretEnv`. Set only `secretEnv`." $idx) -}}
+    {{- end -}}
+    {{- if gt (len $nonEmptySecVals) 0 -}}
+      {{- $secVal := first $nonEmptySecVals -}}
+      {{- if regexMatch $envRef $secVal -}}
+        {{- fail (printf "logfire-dex.config.staticClients[%d].secret looks like an environment variable reference (%q), which Dex does not expand. Use `secretEnv: %s` and define it in `logfire-dex.env` instead." $idx $secVal ($secVal | trimPrefix "$" | trimPrefix "{" | trimSuffix "}")) -}}
+      {{- end -}}
+      {{- if not (regexMatch $gomplateRef $secVal) -}}
+        {{- $envVar := printf "DEX_INLINE_STATIC_CLIENT_%d_SECRET" $idx -}}
+        {{- if has $envVar $userEnvNames -}}
+          {{- fail (printf "logfire-dex.env sets %s, which the chart reserves for extracted Dex staticClients credentials. Rename or remove it from logfire-dex.env." $envVar) -}}
+        {{- end -}}
+        {{- $_ := set $inlineSecrets $envVar $secVal -}}
+        {{- range $k := $secKeys -}}
+          {{- $_ := unset $item $k -}}
+        {{- end -}}
+        {{- $_ := set $item "secretEnv" $envVar -}}
       {{- end -}}
     {{- end -}}
   {{- end -}}
   {{- $staticClients = append $staticClients $item -}}
 {{- end -}}
 
-{{- /* 4. Normalize staticPasswords (if present) and extract literal hash -> hashFromEnv. */ -}}
+{{- /* 4. Process staticPasswords (list, if present) and extract literal hash -> hashFromEnv. */ -}}
 {{- if hasKey $dexConfig "staticPasswords" -}}
-  {{- $rawStaticPasswords := get $dexConfig "staticPasswords" -}}
+  {{- $rawStaticPasswords := index $dexConfig "staticPasswords" -}}
   {{- $normStaticPasswords := list -}}
   {{- if kindIs "slice" $rawStaticPasswords -}}
     {{- $normStaticPasswords = $rawStaticPasswords -}}
-  {{- else if kindIs "map" $rawStaticPasswords -}}
-    {{- range $k := keys $rawStaticPasswords | sortAlpha -}}
-      {{- $normStaticPasswords = append $normStaticPasswords (get $rawStaticPasswords $k) -}}
-    {{- end -}}
+  {{- else if and (not (kindIs "invalid" $rawStaticPasswords)) (not (and (kindIs "bool" $rawStaticPasswords) (not $rawStaticPasswords))) -}}
+    {{- fail "logfire-dex.config.staticPasswords must be a list (map-keyed staticPasswords was removed in chart 0.17.0)." -}}
   {{- end -}}
   {{- $staticPasswords := list -}}
   {{- range $idx, $entry := $normStaticPasswords -}}
     {{- $item := deepCopy $entry -}}
     {{- if kindIs "map" $item -}}
+      {{- $hashKeys := list -}}
+      {{- $nonEmptyHashVals := list -}}
+      {{- $hasHashFromEnv := false -}}
       {{- range $k := keys $item | sortAlpha -}}
-        {{- if eq (lower $k) "hash" -}}
-          {{- $hashVal := get $item $k | default "" | toString -}}
-          {{- if $hashVal -}}
-            {{- if regexMatch $envRef $hashVal -}}
-              {{- fail (printf "logfire-dex.config.staticPasswords[%d].hash looks like an environment variable reference (%q), which Dex does not expand. Use `hashFromEnv: %s` and define it in `logfire-dex.env` instead." $idx $hashVal ($hashVal | trimPrefix "$" | trimPrefix "{" | trimSuffix "}")) -}}
-            {{- end -}}
-            {{- if not (regexMatch $gomplateRef $hashVal) -}}
-              {{- $envVar := printf "DEX_INLINE_STATIC_PASSWORD_%d_HASH" $idx -}}
-              {{- if has $envVar $userEnvNames -}}
-                {{- fail (printf "logfire-dex.env sets %s, which the chart reserves for extracted Dex staticPasswords hashes. Rename or remove it from logfire-dex.env." $envVar) -}}
-              {{- end -}}
-              {{- $_ := set $inlineSecrets $envVar $hashVal -}}
-              {{- $_ := unset $item $k -}}
-              {{- $_ := set $item "hashFromEnv" $envVar -}}
-            {{- end -}}
+        {{- if eq (lower $k) "hashfromenv" -}}
+          {{- if (get $item $k | default "" | toString) -}}
+            {{- $hasHashFromEnv = true -}}
           {{- end -}}
+        {{- else if eq (lower $k) "hash" -}}
+          {{- $hashKeys = append $hashKeys $k -}}
+          {{- $v := get $item $k | default "" | toString -}}
+          {{- if $v -}}
+            {{- $nonEmptyHashVals = append $nonEmptyHashVals $v -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if gt (len ($nonEmptyHashVals | uniq)) 1 -}}
+        {{- fail (printf "logfire-dex.config.staticPasswords[%d] sets multiple conflicting case variants of `hash`. Set only lowercase `hash` or `hashFromEnv`." $idx) -}}
+      {{- end -}}
+      {{- if and $hasHashFromEnv (gt (len $nonEmptyHashVals) 0) -}}
+        {{- fail (printf "logfire-dex.config.staticPasswords[%d] sets both `hash` and `hashFromEnv`. Set only `hashFromEnv`." $idx) -}}
+      {{- end -}}
+      {{- if gt (len $nonEmptyHashVals) 0 -}}
+        {{- $hashVal := first $nonEmptyHashVals -}}
+        {{- if regexMatch $envRef $hashVal -}}
+          {{- fail (printf "logfire-dex.config.staticPasswords[%d].hash looks like an environment variable reference (%q), which Dex does not expand. Use `hashFromEnv: %s` and define it in `logfire-dex.env` instead." $idx $hashVal ($hashVal | trimPrefix "$" | trimPrefix "{" | trimSuffix "}")) -}}
+        {{- end -}}
+        {{- if not (regexMatch $gomplateRef $hashVal) -}}
+          {{- $envVar := printf "DEX_INLINE_STATIC_PASSWORD_%d_HASH" $idx -}}
+          {{- if has $envVar $userEnvNames -}}
+            {{- fail (printf "logfire-dex.env sets %s, which the chart reserves for extracted Dex staticPasswords hashes. Rename or remove it from logfire-dex.env." $envVar) -}}
+          {{- end -}}
+          {{- $_ := set $inlineSecrets $envVar $hashVal -}}
+          {{- range $k := $hashKeys -}}
+            {{- $_ := unset $item $k -}}
+          {{- end -}}
+          {{- $_ := set $item "hashFromEnv" $envVar -}}
         {{- end -}}
       {{- end -}}
     {{- end -}}
@@ -753,14 +787,14 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
   {{- $_ := set $dexConfig "staticPasswords" $staticPasswords -}}
 {{- end -}}
 
-{{- /* 5. Normalize connectors (list, legacy map, or false), set default redirectURI, and extract secrets. */ -}}
-{{- $rawConnectors := get $dexConfig "connectors" -}}
+{{- /* 5. Process connectors (list), set default redirectURI, and extract secrets. */ -}}
 {{- $normConnectors := list -}}
-{{- if kindIs "slice" $rawConnectors -}}
-  {{- $normConnectors = $rawConnectors -}}
-{{- else if kindIs "map" $rawConnectors -}}
-  {{- range $k := keys $rawConnectors | sortAlpha -}}
-    {{- $normConnectors = append $normConnectors (get $rawConnectors $k) -}}
+{{- if hasKey $dexConfig "connectors" -}}
+  {{- $rawConnectors := index $dexConfig "connectors" -}}
+  {{- if kindIs "slice" $rawConnectors -}}
+    {{- $normConnectors = $rawConnectors -}}
+  {{- else if and (not (kindIs "invalid" $rawConnectors)) (not (and (kindIs "bool" $rawConnectors) (not $rawConnectors))) -}}
+    {{- fail "logfire-dex.config.connectors must be a list (map-keyed connectors was removed in chart 0.17.0)." -}}
   {{- end -}}
 {{- end -}}
 {{- $connSecretKeys := list "clientsecret" "client_secret" "bindpw" "password" "secret" "keystonepassword" "privatekey" "private_key" -}}
@@ -872,7 +906,7 @@ URI its bucket is authoritative, so RustFS creates the bucket the workloads actu
 {{- $bucket = splitList "/" (trimPrefix "s3://" $uri) | first | trim -}}
 {{- end -}}
 {{- if not $bucket -}}
-  {{- $bucket = .Values.rustfs.bucket | trim -}}
+  {{- $bucket = dig "rustfs" "bucket" "" (.Values.dev | default dict) | trim -}}
 {{- end -}}
 {{- $bucket | default "logfire" -}}
 {{- end -}}
@@ -884,7 +918,7 @@ URI its bucket is authoritative, so RustFS creates the bucket the workloads actu
 
 {{- define "logfire.objectStoreUri" -}}
 {{- $uri := include "logfire.objectStoreUriValue" . -}}
-{{- if and (not (trim $uri)) .Values.dev.deployRustfs -}}
+{{- if and (not (trim $uri)) (include "logfire.dev.rustfsEnabled" .) -}}
 {{- $uri = printf "s3://%s" (include "logfire.inClusterObjectStoreBucket" .) -}}
 {{- end -}}
 {{- $uri -}}
@@ -909,7 +943,7 @@ client reads it as the alias of `AWS_ENDPOINT_URL` (see `logfire_services/object
 */}}
 {{- define "logfire.objectStoreProviderEnv" -}}
 {{- $objectStoreEnv := .Values.objectStore.env | default dict -}}
-{{- if .Values.dev.deployRustfs }}
+{{- if include "logfire.dev.rustfsEnabled" . }}
 {{- range list
     (dict "name" "AWS_ENDPOINT" "value" "http://logfire-rustfs:9000")
     (dict "name" "AWS_ACCESS_KEY_ID" "key" "accessKey")
@@ -945,10 +979,11 @@ because the workloads then do not read the Secret.
 */}}
 {{- define "logfire.rustfsChecksumAnnotation" -}}
 {{- $env := .Values.objectStore.env | default dict -}}
-{{- if and .Values.dev.deployRustfs (not (and (hasKey $env "AWS_ACCESS_KEY_ID")
+{{- $rustfsAuth := dig "rustfs" "auth" dict (.Values.dev | default dict) -}}
+{{- if and (include "logfire.dev.rustfsEnabled" .) (not (and (hasKey $env "AWS_ACCESS_KEY_ID")
     (hasKey $env "AWS_SECRET_ACCESS_KEY"))) -}}
-checksum/rustfs-credentials: {{ printf "%s:%s" .Values.rustfs.auth.accessKey
-    .Values.rustfs.auth.secretKey | sha256sum }}
+checksum/rustfs-credentials: {{ printf "%s:%s" (get $rustfsAuth "accessKey" | default "")
+    (get $rustfsAuth "secretKey" | default "") | sha256sum }}
 {{- end -}}
 {{- end -}}
 
@@ -1114,7 +1149,7 @@ where the backend reports push unavailable and the settings panel says so.
 {{- if .Values.webPush.enabled -}}
 {{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson -}}
 - name: WEB_PUSH_VAPID_SUBJECT
-  value: {{ .Values.webPush.subject | default (printf "mailto:%s" (dig "email" "hello@example.dev" (.Values.admin | default dict))) | quote }}
+  value: {{ .Values.webPush.subject | quote }}
 - name: WEB_PUSH_VAPID_PRIVATE_KEY
 {{- with include "logfire.credentialValueFrom" (dict "value" .Values.webPush.privateKey
     "path" "webPush.privateKey") }}
@@ -1168,7 +1203,7 @@ delivery. This gates the producers only. `logfire-task-runner` drains the Absurd
 deployed unconditionally, so queued email always has something behind it.
 */}}
 {{- define "logfire.emailsEnabled" -}}
-{{- if or .Values.dev.deployMaildev .Values.smtp.host -}}
+{{- if or (include "logfire.dev.maildevEnabled" .) .Values.smtp.host -}}
 true
 {{- else -}}
 false
@@ -1184,7 +1219,7 @@ reserved `.localhost` domain.
 {{- define "logfire.emailSenderEnv" -}}
 {{- $smtp := .Values.smtp | default dict -}}
 {{- with get $smtp "fromAddress" | default (ternary "no-reply@logfire.localhost" ""
-    (.Values.dev.deployMaildev | default false)) }}
+    (include "logfire.dev.maildevEnabled" . | eq "true")) }}
 - name: EMAIL_FROM_ADDRESS
   value: {{ . | quote }}
 {{- end }}
@@ -1214,7 +1249,7 @@ Standard SMTP server, sender, and TLS env vars shared by worker and task-runner.
 Pass root context `.`.
 */}}
 {{- define "logfire.smtpEnv" -}}
-{{- if .Values.dev.deployMaildev }}
+{{- if include "logfire.dev.maildevEnabled" . }}
 - name: SMTP_SERVER
   value: logfire-maildev
 - name: SMTP_PORT

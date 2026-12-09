@@ -12,4 +12,4 @@ dependencies:
   - name: cert-manager
     version: "v1.19.2"
     repository: "oci://quay.io/jetstack/charts"
-    condition: dev.deployCertManager
+    condition: dev.certManager.enabled

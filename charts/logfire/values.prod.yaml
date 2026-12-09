@@ -9,11 +9,12 @@ imagePullSecrets:
 sizingPreset: standard
 
 admin:
-  email: sre@example.com
-  # Helm can generate admin credentials for simple installs. Argo CD users should
-  # set `name` (or `secrets.shareExistingSecret: true`) to reference an external Secret.
-  existingSecret:
-    name: ""
+  # Grant Platform Admin (`logfire-meta`) access to your IdP admin group(s):
+  # groups:
+  #   - platform-admins
+  # Set to `false` before first install when using `admin.groups` (or `auth.groupOrganizationMapping`)
+  # so no permanent break-glass token is created. Leave `true` only if you need `#token=` initial access.
+  breakGlassToken: true
 
 # Optional: set a StorageClass for chart-managed PVCs used by the selected
 # sizing preset. Per-workload storageClassName values still take precedence.
@@ -41,7 +42,7 @@ postgres:
 
 # Helm can generate app secrets for simple installs. Argo CD / ExternalSecrets users
 # should set `secrets.existingSecret.name` (and optionally `shareExistingSecret: true`
-# to reuse one Secret across app tokens, admin, external Postgres, external Redis, and AI Gateway).
+# to reuse one Secret across app tokens, external Postgres, external Redis, and AI Gateway).
 secrets:
   existingSecret:
     name: ""
@@ -54,17 +55,25 @@ logfire-dex:
   # Password sign-in is off, so add at least one connector before inviting
   # users. Examples for GitHub, Azure AD, and Okta:
   # https://pydantic.dev/docs/logfire/deploy/self-hosted-deployment/examples/#sso-provider-examples
+  # For zero-Secret Argo CD rendering, pass DB and connector credentials via `logfire-dex.env`
+  # (`valueFrom`) and reference them with `$VAR` below (you can store them in the same shared Secret
+  # referenced by `secrets.existingSecret.name`).
   # env:
-  #   - name: OIDC_CLIENT_ID
+  #   DEX_DB_PASSWORD:
   #     valueFrom:
   #       secretKeyRef:
-  #         name: logfire-oidc
-  #         key: client-id
-  #   - name: OIDC_CLIENT_SECRET
+  #         name: logfire-tokens
+  #         key: dex-db-password
+  #   OIDC_CLIENT_ID:
   #     valueFrom:
   #       secretKeyRef:
-  #         name: logfire-oidc
-  #         key: client-secret
+  #         name: logfire-tokens
+  #         key: oidc-client-id
+  #   OIDC_CLIENT_SECRET:
+  #     valueFrom:
+  #       secretKeyRef:
+  #         name: logfire-tokens
+  #         key: oidc-client-secret
   config:
     # connectors:
     #   - type: oidc
@@ -81,6 +90,7 @@ logfire-dex:
         port: 5432
         user: logfire_dex
         database: dex
+        # Replace with `$DEX_DB_PASSWORD` + `logfire-dex.env` for zero-Secret GitOps rendering.
         password: PASSWORD
         ssl:
           mode: require
@@ -92,8 +102,8 @@ objectStore:
 
 # Use managed Redis in production; the bundled Redis is single-node.
 # Helm writes `redis.dsn` into a managed Secret. Argo CD users should set
-# redis.existingSecret.enabled=true and reference an externally managed Secret
-# with the sharedDsn, tailDsn, tokenDsn and usageDsn keys instead.
+# `redis.existingSecret.name` (or `secrets.shareExistingSecret: true`) to reference
+# an externally managed Secret with sharedDsn, tailDsn, tokenDsn, and usageDsn keys.
 redis:
   bundled:
     enabled: false

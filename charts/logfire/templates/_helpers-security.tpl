@@ -22,8 +22,16 @@ back to false. Returns JSON so callers can parse it with `fromJson`.
 {{- define "logfire.mergeSecurityContext" -}}
 {{- $values := .ctx.Values -}}
 {{- $merged := .defaults | default dict -}}
+{{- $svcObj := $values -}}
+{{- range splitList "." .serviceName -}}
+  {{- if kindIs "map" $svcObj -}}
+    {{- $svcObj = get $svcObj . | default dict -}}
+  {{- else -}}
+    {{- $svcObj = dict -}}
+  {{- end -}}
+{{- end -}}
 {{- range $layer := list ($values.securityContext | default dict)
-    ((get $values .serviceName | default dict).securityContext | default dict) -}}
+    ((get $svcObj "securityContext") | default dict) -}}
   {{- $merged = mergeOverwrite $merged (deepCopy $layer) -}}
   {{- range $key, $value := $layer -}}
     {{- if kindIs "invalid" $value -}}

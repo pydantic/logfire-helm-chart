@@ -37,7 +37,7 @@ async def client(base_url: str) -> AsyncIterator[httpx.AsyncClient]:
 
 @pytest.fixture
 async def maildev_client() -> AsyncIterator[httpx.AsyncClient]:
-    """MailDev REST API (dev.deployMaildev). CI port-forwards svc/logfire-maildev:1080."""
+    """MailDev REST API (dev.maildev.enabled). CI port-forwards svc/logfire-maildev:1080."""
     base = os.environ.get("MAILDEV_BASE_URL", "http://localhost:1080")
     async with httpx.AsyncClient(base_url=base, timeout=10.0) as http:
         yield http

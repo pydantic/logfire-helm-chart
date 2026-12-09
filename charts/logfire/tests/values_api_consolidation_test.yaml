@@ -6,7 +6,8 @@ set:
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
   public:
     hostname: logfire.example.com
 tests:
@@ -123,13 +124,12 @@ tests:
           path: kind
           value: Deployment
 
-  - it: renders admin.* and auth.* values directly on the backend
+  - it: renders admin.* and auth.* values directly on the backend (including admin.groups and breakGlassToken=false)
     set:
       admin:
-        email: ops@acme.example
-        existingSecret:
-          enabled: true
-          name: acme-admin
+        groups:
+          - platform-admins
+        breakGlassToken: false
         apiKeys:
           - name: ci
             scopes: ["instance:admin"]
@@ -144,31 +144,49 @@ tests:
                 role: admin
     templates:
       - templates/logfire-backend.yaml
-    documentSelector:
-      path: kind
-      value: Deployment
+      - templates/secrets.yaml
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].env[?(@.name == "BOOTSTRAPPED_ORGANIZATIONS")].value
-          pattern: '"admin_user_email": "ops@acme\.example"'
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: ADMIN_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: acme-admin
-                key: logfire-admin-password
+          pattern: '"admin_user_email":"system@logfire\.internal"'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name == "BOOTSTRAPPED_ORGANIZATIONS")].value
+          pattern: 'permanent_frontend_token|admin_user_password|admin_user_totp'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: ALLOW_ORGANIZATION_CREATION
             value: "false"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
       - contains:
           path: spec.template.spec.containers[0].env
           content:
             name: GROUP_ORGANIZATION_MAPPING
-            value: '[{"group_id":"eng","organization_roles":[{"organization_name":"acme","role":"admin"}]}]'
+            value: '[{"group_id":"eng","organization_roles":[{"organization_name":"acme","role":"admin"}]},{"group_id":"platform-admins","organization_roles":[{"organization_name":"logfire-meta","role":"admin"}]}]'
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: META_FRONTEND_TOKEN
+          any: true
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
 
   - it: renders aiGateway.* and mcp.enabled=false cleanly
     set:
@@ -442,7 +460,7 @@ tests:
     templates: [templates/logfire-validate-config.yaml]
     asserts:
       - failedTemplate:
-          errorPattern: "ingress.maildevHostname was removed in chart 0.17.0. Set maildev.hostname instead."
+          errorPattern: "ingress.maildevHostname was removed in chart 0.17.0. Set dev.maildev.hostname instead."
 
   - it: rejects removed gateway.hostnames
     set:
@@ -460,7 +478,7 @@ tests:
     templates: [templates/logfire-validate-config.yaml]
     asserts:
       - failedTemplate:
-          errorPattern: "gateway.maildevHostname was removed in chart 0.17.0. Set maildev.hostname instead."
+          errorPattern: "gateway.maildevHostname was removed in chart 0.17.0. Set dev.maildev.hostname instead."
 
   - it: rejects removed postgresDsn
     set:
@@ -555,7 +573,20 @@ tests:
     templates: [templates/logfire-validate-config.yaml]
     asserts:
       - failedTemplate:
-          errorPattern: "adminEmail was removed in chart 0.17.0. Set admin.email instead."
+          errorPattern: "adminEmail was removed in chart 0.17.0. New installs can omit it"
+
+  - it: allows overriding admin.email (including apostrophes) for 0.16.x upgrades while defaulting to system@logfire.internal
+    set:
+      admin:
+        email: "o'brien@acme.example"
+    templates: [templates/logfire-backend.yaml]
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[?(@.name == "BOOTSTRAPPED_ORGANIZATIONS")].value
+          pattern: '"admin_user_email":"o''brien@acme\.example"'
 
   - it: rejects removed adminSecret
     set:
@@ -565,7 +596,18 @@ tests:
     templates: [templates/logfire-validate-config.yaml]
     asserts:
       - failedTemplate:
-          errorPattern: "adminSecret was removed in chart 0.17.0. Set admin.existingSecret instead."
+          errorPattern: "adminSecret was removed in chart 0.17.0. The chart no longer creates or passes bootstrap admin password/TOTP Secrets"
+
+  - it: rejects removed admin.existingSecret
+    set:
+      admin:
+        existingSecret:
+          enabled: true
+          name: admin-sec
+    templates: [templates/logfire-validate-config.yaml]
+    asserts:
+      - failedTemplate:
+          errorPattern: "admin.existingSecret was removed in chart 0.17.0. The chart no longer creates or passes bootstrap admin password/TOTP Secrets"
 
   - it: rejects removed adminApiKeys
     set:
@@ -747,7 +789,41 @@ tests:
         argocd.argoproj.io/hook: PreSync
     asserts:
       - failedTemplate:
-          errorPattern: "hooksAnnotations was removed in chart 0.17.0. Set hooks.annotations instead."
+          errorPattern: "hooksAnnotations was removed in chart 0.17.0. Set migrations.annotations instead."
+
+  - it: rejects removed hooks.annotations
+    set:
+      hooks:
+        annotations:
+          argocd.argoproj.io/hook: PreSync
+    asserts:
+      - failedTemplate:
+          errorPattern: "hooks.annotations was removed in chart 0.17.0. Set migrations.annotations instead."
+
+  - it: rejects removed dev.deployPostgres, dev.deployRustfs, dev.deployMaildev, dev.deployCertManager
+    set:
+      dev:
+        deployRustfs: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "dev.deployRustfs was removed in chart 0.17.0. Set dev.rustfs.enabled instead."
+
+  - it: rejects removed top-level rustfs and maildev blocks
+    set:
+      maildev:
+        hostname: mail.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "maildev was removed in chart 0.17.0. Move its settings to dev.maildev."
+
+  - it: rejects removed logfire-dex.config.enablePasswordDB
+    set:
+      logfire-dex:
+        config:
+          enablePasswordDB: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "logfire-dex.config.enablePasswordDB was removed in chart 0.17.0. Set auth.passwordLogin instead."
 
   - it: rejects removed top-level variablesApiKey
     set:
@@ -763,13 +839,13 @@ tests:
       - failedTemplate:
           errorPattern: "frontendApplicationToken was removed in chart 0.17.0. Set frontend.applicationToken instead."
 
-  - it: renders consolidated 0.17 keys (haproxy.keepAliveTimeout, public.intakeOauthResourceUrl, hooks.annotations, frontend.variablesApiKey)
+  - it: renders consolidated 0.17 keys (haproxy.keepAliveTimeout, public.intakeOauthResourceUrl, migrations.annotations, frontend.variablesApiKey)
     set:
       haproxy:
         keepAliveTimeout: 240s
       public:
         intakeOauthResourceUrl: https://ingest.custom.example/v1
-      hooks:
+      migrations:
         annotations:
           argocd.argoproj.io/hook: PreSync
       frontend:
@@ -781,7 +857,7 @@ tests:
       - templates/logfire-frontend-service-config.yaml
     asserts:
       - matchRegex:
-          path: stringData["haproxy.cfg"]
+          path: data["haproxy.cfg"]
           pattern: "timeout http-keep-alive 240s"
         template: templates/logfire-service-config.yaml
       - contains:

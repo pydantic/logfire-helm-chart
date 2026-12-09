@@ -90,12 +90,12 @@ elif [[ -n "$baseline_chart" ]]; then
 else
   helm repo add pydantic https://charts.pydantic.dev/ --force-update
   helm repo update pydantic
-  helm pull pydantic/logfire --version 0.16.2 --destination "$tmp_dir"
-  baseline_chart="$tmp_dir/logfire-0.16.2.tgz"
+  helm pull pydantic/logfire --version 0.16.5 --destination "$tmp_dir"
+  baseline_chart="$tmp_dir/logfire-0.16.5.tgz"
 fi
 baseline_version=$(helm show chart "$baseline_chart" | awk '/^version:/ { gsub(/"/, "", $2); print $2; exit }')
-if [[ "$baseline_version" != 0.16.2 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
-  echo "The baseline archive must contain chart version 0.16.2" >&2
+if [[ "$baseline_version" != 0.16.5 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
+  echo "The baseline archive must contain chart version 0.16.5" >&2
   exit 1
 fi
 
@@ -180,12 +180,17 @@ if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" == true ]]; then
 fi
 
 echo "Installing the $baseline_version baseline in $context/$namespace"
-# 0.16.2 still uses top-level `existingSecret` and requires `enabled: true` on each existingSecret block.
+# 0.16.5 still uses top-level `existingSecret`, `dev.deploy*`, `devPostgres`/`rustfs`/`maildev`,
+# `admin.existingSecret`, and requires `enabled: true` on each existingSecret block.
 helm upgrade --install "$release" "$baseline_chart" \
   --kube-context "$context" --namespace "$namespace" \
   --reset-values "${values[@]}" --set logfire-ff-query-worker.enabled=false \
+  --set dev.deployPostgres=true --set devPostgres.persistence.size=1Gi \
+  --set dev.deployRustfs=true --set rustfs.persistence.enabled=true \
+  --set rustfs.persistence.storageClassName=standard --set rustfs.persistence.size=2Gi \
+  --set dev.deployMaildev=true --set maildev.hostname=maildev.example.com \
   --set existingSecret.enabled=true --set existingSecret.name=logfire-tokens \
-  --set admin.existingSecret.enabled=true \
+  --set admin.existingSecret.enabled=true --set admin.existingSecret.name=logfire-admin \
   --set postgres.existingSecret.enabled=true \
   --set aiGateway.existingSecret.enabled=true \
   --wait --wait-for-jobs --timeout 10m

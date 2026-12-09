@@ -3,12 +3,11 @@ release:
   name: lf
   namespace: default
 set:
-  admin:
-    email: test@example.com
   objectStore:
     uri: s3://test-bucket
   dev:
-    deployPostgres: true
+    postgres:
+      enabled: true
 tests:
   - it: generates a public token and serves it to the browser
     templates:
@@ -67,7 +66,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: BOOTSTRAPPED_ORGANIZATIONS
-            value: '[{"admin_user_email": "test@example.com", "admin_user_password": "$(ADMIN_PASSWORD)", "admin_user_totp_secret": "$(ADMIN_TOTP_SECRET)", "admin_user_totp_recovery_codes": $(ADMIN_TOTP_RECOVERY_CODES), "organization_name": "logfire-meta", "projects": [{"project_name": "logfire-meta", "write_token": "$(META_WRITE_TOKEN)", "permanent_frontend_token": "$(META_FRONTEND_TOKEN)", "frontend_application_token": "$(META_FRONTEND_APPLICATION_TOKEN)"}]}]'
+            value: '[{"admin_user_email":"system@logfire.internal","organization_name":"logfire-meta","projects":[{"frontend_application_token":"$(META_FRONTEND_APPLICATION_TOKEN)","permanent_frontend_token":"$(META_FRONTEND_TOKEN)","project_name":"logfire-meta","write_token":"$(META_WRITE_TOKEN)"}]}]'
           any: true
         documentSelector:
           path: kind

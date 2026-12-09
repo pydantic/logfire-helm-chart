@@ -5,9 +5,6 @@
 imagePullSecrets:
   - logfire-image-key
 
-admin:
-  email: hello@example.dev
-
 public:
   # Used for URL generation/CORS; port-forward `logfire-service` to match this.
   hostname: localhost:8080
@@ -18,12 +15,15 @@ ingress:
   ingressClassName: ""
   annotations: {}
 
-# With dev.deployRustfs the chart points the workloads at RustFS and reads its credentials from
+# With dev.rustfs.enabled the chart points the workloads at RustFS and reads its credentials from
 # the logfire-rustfs Secret.
 objectStore:
   uri: s3://logfire
 
 dev:
-  deployPostgres: true
-  deployRustfs: true
-  deployMaildev: true
+  postgres:
+    enabled: true
+  rustfs:
+    enabled: true
+  maildev:
+    enabled: true

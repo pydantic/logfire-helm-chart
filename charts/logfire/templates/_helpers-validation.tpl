@@ -6,14 +6,14 @@
   {{- fail "ingress.hostnames was removed in chart 0.17.0. Set public.hostname and public.aliases instead." -}}
 {{- end -}}
 {{- if get $ing "maildevHostname" -}}
-  {{- fail "ingress.maildevHostname was removed in chart 0.17.0. Set maildev.hostname instead." -}}
+  {{- fail "ingress.maildevHostname was removed in chart 0.17.0. Set dev.maildev.hostname instead." -}}
 {{- end -}}
 {{- $gwExp := $values.gateway | default dict -}}
 {{- if not (empty (get $gwExp "hostnames" | default list)) -}}
   {{- fail "gateway.hostnames was removed in chart 0.17.0. Set public.hostname and public.aliases instead." -}}
 {{- end -}}
 {{- if get $gwExp "maildevHostname" -}}
-  {{- fail "gateway.maildevHostname was removed in chart 0.17.0. Set maildev.hostname instead." -}}
+  {{- fail "gateway.maildevHostname was removed in chart 0.17.0. Set dev.maildev.hostname instead." -}}
 {{- end -}}
 
 {{- if not (kindIs "invalid" $values.postgresDsn) -}}
@@ -53,11 +53,16 @@
 {{- end -}}
 
 {{- if not (kindIs "invalid" $values.adminEmail) -}}
-  {{- fail "adminEmail was removed in chart 0.17.0. Set admin.email instead." -}}
+  {{- fail "adminEmail was removed in chart 0.17.0. New installs can omit it (defaults to system@logfire.internal); existing 0.16.x upgrades should set admin.email instead." -}}
 {{- end -}}
+{{- $adminCfg := $values.admin | default dict -}}
 {{- $adminSecOld := $values.adminSecret | default dict -}}
 {{- if or (get $adminSecOld "enabled") (get $adminSecOld "name") (not (empty (get $adminSecOld "annotations"))) -}}
-  {{- fail "adminSecret was removed in chart 0.17.0. Set admin.existingSecret instead." -}}
+  {{- fail "adminSecret was removed in chart 0.17.0. The chart no longer creates or passes bootstrap admin password/TOTP Secrets; remove adminSecret from your values." -}}
+{{- end -}}
+{{- $adminExistingOld := get $adminCfg "existingSecret" | default dict -}}
+{{- if or (get $adminExistingOld "enabled") (get $adminExistingOld "name") (not (empty (get $adminExistingOld "annotations"))) -}}
+  {{- fail "admin.existingSecret was removed in chart 0.17.0. The chart no longer creates or passes bootstrap admin password/TOTP Secrets (logfire-admin-password, logfire-admin-totp-secret, logfire-admin-totp-recovery-codes); remove admin.existingSecret from your values." -}}
 {{- end -}}
 {{- if not (empty ($values.adminApiKeys | default list)) -}}
   {{- fail "adminApiKeys was removed in chart 0.17.0. Set admin.apiKeys instead." -}}
@@ -133,7 +138,36 @@
   {{- fail "intakeOauth was removed in chart 0.17.0. Set public.intakeOauthResourceUrl instead." -}}
 {{- end -}}
 {{- if not (empty ($values.hooksAnnotations | default dict)) -}}
-  {{- fail "hooksAnnotations was removed in chart 0.17.0. Set hooks.annotations instead." -}}
+  {{- fail "hooksAnnotations was removed in chart 0.17.0. Set migrations.annotations instead." -}}
+{{- end -}}
+{{- if not (empty (dig "annotations" dict ($values.hooks | default dict))) -}}
+  {{- fail "hooks.annotations was removed in chart 0.17.0. Set migrations.annotations instead." -}}
+{{- end -}}
+{{- $devCfg := $values.dev | default dict -}}
+{{- if get $devCfg "deployPostgres" -}}
+  {{- fail "dev.deployPostgres was removed in chart 0.17.0. Set dev.postgres.enabled instead." -}}
+{{- end -}}
+{{- if get $devCfg "deployRustfs" -}}
+  {{- fail "dev.deployRustfs was removed in chart 0.17.0. Set dev.rustfs.enabled instead." -}}
+{{- end -}}
+{{- if get $devCfg "deployMaildev" -}}
+  {{- fail "dev.deployMaildev was removed in chart 0.17.0. Set dev.maildev.enabled instead." -}}
+{{- end -}}
+{{- if get $devCfg "deployCertManager" -}}
+  {{- fail "dev.deployCertManager was removed in chart 0.17.0. Set dev.certManager.enabled instead." -}}
+{{- end -}}
+{{- if not (empty ($values.devPostgres | default dict)) -}}
+  {{- fail "devPostgres was removed in chart 0.17.0. Move its settings to dev.postgres." -}}
+{{- end -}}
+{{- if not (empty ($values.rustfs | default dict)) -}}
+  {{- fail "rustfs was removed in chart 0.17.0. Move its settings to dev.rustfs." -}}
+{{- end -}}
+{{- if not (empty ($values.maildev | default dict)) -}}
+  {{- fail "maildev was removed in chart 0.17.0. Move its settings to dev.maildev." -}}
+{{- end -}}
+{{- $dexCfgRaw := dig "config" dict (index $values "logfire-dex" | default dict) -}}
+{{- if and (hasKey $dexCfgRaw "enablePasswordDB") (not (kindIs "invalid" (index $dexCfgRaw "enablePasswordDB"))) -}}
+  {{- fail "logfire-dex.config.enablePasswordDB was removed in chart 0.17.0. Set auth.passwordLogin instead." -}}
 {{- end -}}
 {{- if and (not (kindIs "invalid" $values.variablesApiKey)) (ne ($values.variablesApiKey | toString) "") -}}
   {{- fail "variablesApiKey was removed in chart 0.17.0. Set frontend.variablesApiKey instead." -}}
@@ -160,9 +194,9 @@ order, so the first failing check names the error.
   {{- end -}}
 {{- end -}}
 
-{{- if and (not $values.dev.deployRustfs) (not (include "logfire.objectStoreUri" . | trim)) -}}
+{{- if and (not (include "logfire.dev.rustfsEnabled" .)) (not (include "logfire.objectStoreUri" . | trim)) -}}
   {{- fail
-      "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.deployRustfs=true instead." -}}
+      "objectStore.uri is required. Set objectStore.uri to your S3/Azure/GCS bucket URI (e.g., 's3://bucket-name' or 'az://container-name'). For local development, you can set dev.rustfs.enabled=true instead." -}}
 {{- end -}}
 
 {{- /* Kubernetes rejects a pod that lists the same volume name or mount path twice. The entries
@@ -315,11 +349,11 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
 
 {{- /* MailDev hostname overlap guard. */ -}}
 {{- $maildevHost := lower (include "logfire.maildev_hostname" . | trim) -}}
-{{- if and $intakeHosts $values.dev.deployMaildev $routedByK8s $maildevHost (or (has $maildevHost $frontendHosts) (has $maildevHost $intakeHosts)) -}}
+{{- if and $intakeHosts (include "logfire.dev.maildevEnabled" .) $routedByK8s $maildevHost (or (has $maildevHost $frontendHosts) (has $maildevHost $intakeHosts)) -}}
   {{- fail (printf "MailDev hostname %q is also a UI or ingest-only hostname. Use a hostname of its own." $maildevHost) -}}
 {{- end -}}
 
-{{- if not $values.dev.deployPostgres -}}
+{{- if not (include "logfire.dev.postgresEnabled" .) -}}
   {{- $pg := $values.postgres | default dict -}}
   {{- $pgSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "postgres") | fromJson -}}
   {{- if get $pgSecret "enabled" -}}
@@ -329,10 +363,10 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
     {{- end -}}
   {{- else if not (get $pg "dsn") -}}
     {{- fail
-        "postgres.dsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the crud database." -}}
+        "postgres.dsn is required when not using dev.postgres.enabled or postgres.existingSecret. Provide a PostgreSQL DSN for the crud database." -}}
   {{- else if not (get $pg "ffDsn") -}}
     {{- fail
-        "postgres.ffDsn is required when not using dev.deployPostgres or postgres.existingSecret. Provide a PostgreSQL DSN for the ff database." -}}
+        "postgres.ffDsn is required when not using dev.postgres.enabled or postgres.existingSecret. Provide a PostgreSQL DSN for the ff database." -}}
   {{- end -}}
   {{- $dexStorage := dig "config" "storage" dict (index $values "logfire-dex" | default dict) -}}
   {{- if and (eq (dig "type" "" $dexStorage) "postgres")
@@ -409,12 +443,17 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
 {{- $slackApp := include "logfire.slackApp.enabled" . -}}
 {{- $secretsCfg := $values.secrets | default dict -}}
 {{- $appSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "app") | fromJson -}}
-{{- if and (get $secretsCfg "shareExistingSecret") (not (get $appSecret "name")) -}}
-  {{- fail "secrets.existingSecret.name is required when secrets.shareExistingSecret is true. Provide the name of the Kubernetes Secret shared across Logfire subsystems." -}}
+{{- if and (get $secretsCfg "shareExistingSecret") (or (not (get $appSecret "enabled")) (not (get $appSecret "name"))) -}}
+  {{- fail "secrets.existingSecret.name must be set and enabled when secrets.shareExistingSecret is true. Provide the name of the Kubernetes Secret shared across Logfire subsystems (and do not set secrets.existingSecret.enabled=false)." -}}
 {{- end -}}
 {{- if and (get $appSecret "enabled") (not (get $appSecret "name")) -}}
   {{- $msg :=
-      "secrets.existingSecret.name is required when secrets.existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-meta-frontend-token, logfire-jwt-secret and logfire-unsubscribe-secret keys." -}}
+      "secrets.existingSecret.name is required when secrets.existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-dex-client-secret, logfire-encryption-key, logfire-meta-write-token, logfire-jwt-secret, logfire-unsubscribe-secret, and logfire-mcp-oauth-client-secret keys" -}}
+  {{- if include "logfire.admin.breakGlassTokenEnabled" . -}}
+    {{- $msg = printf "%s (plus logfire-meta-frontend-token while admin.breakGlassToken is true)." $msg -}}
+  {{- else -}}
+    {{- $msg = printf "%s." $msg -}}
+  {{- end -}}
   {{- if $values.webPush.enabled -}}
     {{- $msg = printf "%s It must also hold a logfire-web-push-vapid-key key when webPush.enabled, unless webPush.privateKey sets valueFrom."
         $msg -}}
@@ -456,19 +495,12 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
       "aiGateway.existingSecret.name is required when aiGateway.existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing 'key' (gateway encryption key) and 'internalSecret' (gateway internal secret) keys." -}}
 {{- end -}}
 {{- $admin := $values.admin | default dict -}}
-{{- $adminSecret := include "logfire.existingSecretFor" (dict "ctx" . "source" "admin") | fromJson -}}
-{{- if and (get $adminSecret "enabled") (not (get $adminSecret "name")) -}}
-  {{- fail
-      "admin.existingSecret.name is required when admin.existingSecret.enabled is true. Provide the name of your Kubernetes Secret containing logfire-admin-password, logfire-admin-totp-secret, and logfire-admin-totp-recovery-codes keys." -}}
+{{- $adminEmail := (get $admin "email" | default "" | toString | trim) -}}
+{{- if and $adminEmail (not (regexMatch "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$" $adminEmail)) -}}
+  {{- fail (printf "admin.email (%q) does not appear to be a valid email address." $adminEmail) -}}
 {{- end -}}
-
-{{- $adminEmail := get $admin "email" | default "" -}}
-{{- if not $adminEmail -}}
-  {{- fail "admin.email is required. Provide an email address for the initial admin user." -}}
-{{- end -}}
-{{- if not (regexMatch "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$" $adminEmail) -}}
-  {{- fail (printf "admin.email '%s' does not appear to be a valid email address."
-      $adminEmail) -}}
+{{- if and $values.webPush.enabled (not (trim (toString (get $values.webPush "subject" | default "")))) -}}
+  {{- fail "webPush.subject is required when webPush.enabled is true. Set a contact URI such as 'mailto:ops@example.com' or 'https://example.com'." -}}
 {{- end -}}
 {{- range $index, $apiKey := get $admin "apiKeys" | default list -}}
   {{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9 ._-]*$" (toString (default "" $apiKey.name))) -}}
@@ -507,9 +539,9 @@ repeated hostname gives the Gateway two listeners with one hostname, and the Gat
 
 {{- /* The platform does not send email as pydantic.dev from a self-hosted install, and the task
 runner and the worker refuse to start without EMAIL_FROM_ADDRESS, so this stops the install
-before any workload rolls out. With dev.deployMaildev the workloads get a placeholder sender. */ -}}
+before any workload rolls out. With dev.maildev.enabled the workloads get a placeholder sender. */ -}}
 {{- $smtp := $values.smtp | default dict -}}
-{{- if and (get $smtp "host") (not (get $smtp "fromAddress")) (not $values.dev.deployMaildev) -}}
+{{- if and (get $smtp "host") (not (get $smtp "fromAddress")) (not (include "logfire.dev.maildevEnabled" .)) -}}
   {{- fail
       "smtp.fromAddress is required when smtp.host is set. Set it to the sender address of Logfire email, such as logfire@example.com, on a domain that your SMTP server may send for. Logfire does not send email as pydantic.dev from a self-hosted install." -}}
 {{- end -}}
@@ -567,10 +599,10 @@ before any workload rolls out. With dev.deployMaildev the workloads get a placeh
       {{- fail
           "inClusterTls.enabled is true and certs.mode=certManager, but no CA bundle was provided. Set inClusterTls.caBundle.existingConfigMap.name (recommended) or inClusterTls.caBundle.existingSecret.name, or leave issuerRef.name empty to use the chart-managed CA." -}}
     {{- end -}}
-    {{- if and (not (dig "deployCertManager" false $values.dev))
+    {{- if and (not (include "logfire.dev.certManagerEnabled" .))
         (not (.Capabilities.APIVersions.Has "cert-manager.io/v1")) -}}
       {{- fail
-          "inClusterTls.certs.mode=certManager requires cert-manager CRDs (cert-manager.io/v1). Either install cert-manager separately, or set dev.deployCertManager=true for Kind/dev." -}}
+          "inClusterTls.certs.mode=certManager requires cert-manager CRDs (cert-manager.io/v1). Either install cert-manager separately, or set dev.certManager.enabled=true for Kind/dev." -}}
     {{- end -}}
   {{- else if and (not $caConfigMap) (not $caSecret) -}}
     {{- fail
@@ -596,9 +628,9 @@ off, ignoring `dev.deployMinio` would drop the in-cluster object store, and igno
 `serviceAccountName` would move the pods to another ServiceAccount and drop the cloud identity
 bound to it. The 0.14.0 `serviceAccountName` default is `default`, so only another value
 fails. */ -}}
-{{- if $values.dev.deployMinio -}}
+{{- if dig "deployMinio" false ($values.dev | default dict) -}}
   {{- fail
-      "dev.deployMinio was removed in chart 0.15.0. Set dev.deployRustfs=true and move minio.auth and minio.persistence to rustfs.auth and rustfs.persistence. Existing MinIO data does not carry over, and the object store Service is logfire-rustfs." -}}
+      "dev.deployMinio was removed in chart 0.15.0. Set dev.rustfs.enabled=true and move minio.auth and minio.persistence to dev.rustfs.auth and dev.rustfs.persistence. Existing MinIO data does not carry over, and the object store Service is logfire-rustfs." -}}
 {{- end -}}
 {{- if and $values.serviceAccountName (ne (toString $values.serviceAccountName) "default") -}}
   {{- fail "serviceAccountName was removed in chart 0.15.0. Set serviceAccount.name instead." -}}

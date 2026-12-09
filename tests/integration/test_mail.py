@@ -2,7 +2,7 @@
 
 Covers the cross-component mail wiring end to end: an HTTP action enqueues an
 Absurd task, the task runner drains it and sends via SMTP, and MailDev (the dev
-inbox, dev.deployMaildev) catches the message. Its REST API on :1080 is the
+inbox, dev.maildev.enabled) catches the message. Its REST API on :1080 is the
 assertion surface; CI port-forwards svc/logfire-maildev.
 """
 

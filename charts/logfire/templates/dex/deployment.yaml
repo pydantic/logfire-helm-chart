@@ -162,7 +162,7 @@ spec:
       volumes:
         - name: config-cm
           configMap:
-            name: {{ include "logfire.dexSecretName" . }}
+            name: {{ include "logfire.dexConfigMapName" . }}
         {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName "volumeName" "logfire-incluster-tls" "crtPath" "tls.crt" "keyPath" "tls.key") | nindent 8 }}
         - name: temp
           emptyDir: {}

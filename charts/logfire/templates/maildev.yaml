@@ -1,4 +1,4 @@
-{{ if .Values.dev.deployMaildev }}
+{{- if include "logfire.dev.maildevEnabled" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,8 +29,8 @@ spec:
       {{- if .Values.priorityClassName }}
       priorityClassName: {{ .Values.priorityClassName }}
       {{- end }}
-      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" "maildev") | nindent 6 }}
-      {{- $maildev := default (dict) .Values.maildev }}
+      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" "dev.maildev") | nindent 6 }}
+      {{- $maildev := dig "maildev" dict (.Values.dev | default dict) }}
       {{- $maildevImage := get $maildev "image" | default dict }}
       {{- $maildevPodSecurityContext := get $maildev "podSecurityContext" | default (include "logfire.podSecurityContext" . | fromJson) }}
       {{- include "logfire.securityContext" $maildevPodSecurityContext | nindent 6 }}
@@ -38,7 +38,7 @@ spec:
         - name: logfire-maildev
           image: {{ include "logfire.imageRef" (dict "image" $maildevImage "defaultRepository" "maildev/maildev" "defaultTag" "3.0.0") }}
           imagePullPolicy: {{ default .Values.image.pullPolicy (get $maildevImage "pullPolicy") | quote }}
-          {{- $maildevSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "maildev" "readOnlyRootFilesystem" true) | fromJson }}
+          {{- $maildevSecurityContext := include "logfire.thirdPartyContainerSecurityContext" (dict "ctx" . "identity" "maildev" "serviceName" "dev.maildev" "readOnlyRootFilesystem" true) | fromJson }}
           {{- include "logfire.securityContext" $maildevSecurityContext | nindent 10 }}
           ports:
             - containerPort: 1080

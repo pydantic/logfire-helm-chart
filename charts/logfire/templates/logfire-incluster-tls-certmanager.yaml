@@ -2,7 +2,7 @@
 {{- $namespace := .Release.Namespace -}}
 {{- $clusterDomain := .Values.clusterDomain | default "cluster.local" -}}
 {{- $autoIssuer := include "logfire.inClusterTls.certs.certManager.autoIssuer" . | eq "true" -}}
-{{- $useHooks := dig "deployCertManager" false .Values.dev -}}
+{{- $useHooks := include "logfire.dev.certManagerEnabled" . | eq "true" -}}
 {{- $selfSignedIssuerName := printf "%s-incluster-selfsigned" .Release.Name -}}
 {{- $caIssuerName := printf "%s-incluster-ca" .Release.Name -}}
 {{- $caSecretName := include "logfire.inClusterTls.certs.certManager.autoCaSecretName" . -}}

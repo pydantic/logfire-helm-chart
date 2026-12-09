@@ -206,12 +206,9 @@
         "array",
         "null"
       ],
-      "description": "Image pull secret names or LocalObjectReference objects used by all pods.",
+      "description": "Image pull secret names used by all pods.",
       "items": {
-        "type": [
-          "string",
-          "object"
-        ]
+        "type": "string"
       }
     },
     "defaultStorageClassName": {
@@ -327,17 +324,26 @@
       }
     },
     "admin": {
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
       "properties": {
-        "email": {
+        "groups": {
           "type": [
-            "string",
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "breakGlassToken": {
+          "type": [
+            "boolean",
             "null"
           ]
-        },
-        "existingSecret": {
-          "$ref": "#/definitions/existingSecret"
         },
         "apiKeys": {
           "type": [
@@ -349,34 +355,31 @@
             "additionalProperties": false,
             "properties": {
               "name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "string"
               },
               "scopes": {
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": "array",
                 "items": {
                   "type": "string"
                 }
               },
               "secretName": {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "string"
               },
               "secretKey": {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "string"
               }
             }
           }
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "existingSecret": {
+          "$ref": "#/definitions/existingSecret"
         }
       }
     },
@@ -434,17 +437,17 @@
               ]
             }
           }
-        }
-      }
-    },
-    "hooks": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
+        },
         "annotations": {
           "$ref": "#/definitions/stringMap"
         }
       }
+    },
+    "hooks": {
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "auth": {
       "type": "object",
@@ -1097,6 +1100,156 @@
               ]
             }
           }
+        },
+        "github": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "appId": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "appSlug": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "privateKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "clientId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clientSecret": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "webhookSecret": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "githubWrite": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "appId": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "appSlug": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "privateKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "clientId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clientSecret": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "webhookSecret": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "visualTestsGithub": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "appId": {
+              "type": [
+                "string",
+                "integer",
+                "null"
+              ]
+            },
+            "appSlug": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "privateKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "clientId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clientSecret": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "webhookSecret": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "notion": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "clientId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clientSecret": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "gcp": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "sourcePrincipal": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "delegatePrincipal": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
         }
       }
     },
@@ -1167,6 +1320,21 @@
                 "string",
                 "null"
               ]
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serviceAccountKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "anthropicRegion": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         },
@@ -1184,6 +1352,81 @@
               "$ref": "#/definitions/credentialValue"
             },
             "apiVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "sqlEditorModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "insightModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fastModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thoroughModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "linkifyModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "anthropic": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "apiKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "baseUrl": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "google": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "apiKey": {
+              "$ref": "#/definitions/credentialValue"
+            }
+          }
+        },
+        "bedrock": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "apiKey": {
+              "$ref": "#/definitions/credentialValue"
+            },
+            "region": {
               "type": [
                 "string",
                 "null"
@@ -1229,16 +1472,48 @@
         },
         "existingSecret": {
           "$ref": "#/definitions/existingSecret"
-        }
-      }
-    },
-    "sourceMaps": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
+        },
+        "awsEnvironmentCredentialsEnabled": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "blockedUpstreamCidrs": {
+          "type": [
+            "array",
+            "string",
+            "null"
+          ]
+        },
+        "allowCustomProviderBaseUrls": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "routingMetricsEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "callOutcomeMetricsEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "endUserBudgetsEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "customProviders": {
+          "type": [
+            "array",
+            "string",
             "null"
           ]
         }
@@ -1370,12 +1645,6 @@
           ]
         },
         "authImage": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "sourceMapsImage": {
           "type": [
             "string",
             "null"
@@ -1517,14 +1786,167 @@
       }
     },
     "dev": {
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
       "properties": {
-        "deployMaildev": {
+        "postgres": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "fullnameOverride": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "image": {
+              "$ref": "#/definitions/imageRef"
+            },
+            "auth": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "initdb": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "persistence": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "podSecurityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "securityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "resources": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "rustfs": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "image": {
+              "$ref": "#/definitions/imageRef"
+            },
+            "auth": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "bucket": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "persistence": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "resources": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "podSecurityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "securityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "maildev": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "hostname": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "image": {
+              "$ref": "#/definitions/imageRef"
+            },
+            "podSecurityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "securityContext": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "certManager": {
           "type": [
-            "boolean",
+            "object",
             "null"
-          ]
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
         },
         "deployPostgres": {
           "type": [
@@ -1538,13 +1960,24 @@
             "null"
           ]
         },
+        "deployMaildev": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "deployCertManager": {
           "type": [
             "boolean",
             "null"
           ]
         },
-        "deployMinio": {}
+        "deployMinio": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
       }
     },
     "cert-manager": {
@@ -1554,127 +1987,22 @@
       ]
     },
     "maildev": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "hostname": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "image": {
-          "$ref": "#/definitions/imageRef"
-        },
-        "podSecurityContext": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "securityContext": {
-          "type": [
-            "object",
-            "null"
-          ]
-        }
-      }
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "devPostgres": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "fullnameOverride": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "image": {
-          "$ref": "#/definitions/imageRef"
-        },
-        "auth": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "initdb": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "persistence": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "podSecurityContext": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "securityContext": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "resources": {
-          "type": [
-            "object",
-            "null"
-          ]
-        }
-      }
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "rustfs": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "image": {
-          "$ref": "#/definitions/imageRef"
-        },
-        "auth": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "bucket": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "persistence": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "resources": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "podSecurityContext": {
-          "type": [
-            "object",
-            "null"
-          ]
-        },
-        "securityContext": {
-          "type": [
-            "object",
-            "null"
-          ]
-        }
-      }
+      "type": [
+        "object",
+        "null"
+      ]
     },
     "serviceAccountName": {},
     "adminEmail": {},
@@ -1703,6 +2031,154 @@
     "intakeOauth": {},
     "hooksAnnotations": {},
     "variablesApiKey": {},
-    "frontendApplicationToken": {}
+    "frontendApplicationToken": {},
+    "grpcIngest": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "appProtocol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ingressAnnotations": {
+          "$ref": "#/definitions/stringMap"
+        },
+        "filters": {
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      }
+    },
+    "egressProxy": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "$ref": "#/definitions/credentialValue"
+        }
+      }
+    },
+    "logfire-dex": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "config": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "storage": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "type": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "config": {
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "connectors": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              ]
+            },
+            "staticClients": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              ]
+            },
+            "staticPasswords": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "boolean",
+                  "enum": [
+                    false
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              ]
+            },
+            "signer": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "enablePasswordDB": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
   }
 }

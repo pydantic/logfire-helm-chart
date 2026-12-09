@@ -1,7 +1,6 @@
 admin:
+  # Match the 0.16.x baseline owner for the in-place stable-upgrade test.
   email: hello@example.dev
-  existingSecret:
-    name: "logfire-admin"
   apiKeys:
     - name: ci-automation
       scopes: ["instance:admin"]
@@ -23,9 +22,6 @@ ingress:
   enabled: true
   tls: false
 
-maildev:
-  hostname: maildev.example.com
-
 # Exercise the OTLP/gRPC ingest path end to end.
 grpcIngest:
   enabled: true
@@ -39,9 +35,21 @@ ai:
     apiKey: dummy
 
 dev:
-  deployPostgres: true
-  deployRustfs: true
-  deployMaildev: true
+  postgres:
+    enabled: true
+    persistence:
+      size: 1Gi
+  # Keep object storage across pod restarts, so an upgrade that rolls RustFS keeps the data
+  # that tests wrote before it.
+  rustfs:
+    enabled: true
+    persistence:
+      enabled: true
+      storageClassName: standard
+      size: 2Gi
+  maildev:
+    enabled: true
+    hostname: maildev.example.com
 
 postgres:
   existingSecret:
@@ -70,7 +78,7 @@ logfire-dex:
         port: 5432
         user: postgres
         database: dex
-        password: postgres
+        password: ""
         ssl:
           mode: disable
     staticClients: []
@@ -116,15 +124,3 @@ logfire-ff-bcache:
 logfire-ff-compaction-worker:
   scratchVolume:
     storageClassName: standard
-
-devPostgres:
-  persistence:
-    size: 1Gi
-
-# Keep object storage across pod restarts, so an upgrade that rolls RustFS keeps the data
-# that tests wrote before it.
-rustfs:
-  persistence:
-    enabled: true
-    storageClassName: standard
-    size: 2Gi
