@@ -308,3 +308,24 @@ These optional services are off by default and deploy their own workloads when e
 * **Remote MCP (`mcp.enabled: true`):** deploys `logfire-remote-mcp` behind `/mcp` using `public.hostname` for MCP OAuth.
 
 See [Values](../README.md#values) for workload overrides (`logfire-ai-gateway`, `logfire-remote-mcp`).
+
+## Source maps and native debug symbols (experimental)
+
+`debugArtifacts.enabled` is off by default. With it off, the chart deploys nothing for this feature, and no workload points at it. Query pods then leave native profile frames unresolved, and the UI answers 404 for source map resolution.
+
+With `debugArtifacts.enabled: true`, the chart:
+
+| Object | What it does |
+|---|---|
+| `logfire-ff-debug-artifacts` Deployment and Service | Takes source map uploads on `/v1/sourcemaps/` and `/v1/debug-artifacts/sourcemap/`, compiles them, and serves the read routes. Port 8015 (or the in-cluster HTTPS port) is public. `debugArtifacts.internalPort` (8444) is internal. |
+| `logfire-ff-debug-artifacts-migrations` Job | Applies the `debug_artifacts` schema in the crud database. It runs as a pre-install and pre-upgrade hook after the backend migrations. |
+| `logfire-ff-debug-artifacts` NetworkPolicy | Admits only the ingest processor, the query pods and the debug-artifacts pods to the internal port. Your CNI must enforce NetworkPolicy. Otherwise, restrict the port in another way and set `debugArtifacts.networkPolicy.enabled: false`. |
+| Ingest, query and backend env | The ingest processor compiles through the internal port. The query pods symbolize profile frames through it. The backend calls the public port. |
+
+The service stores uploads under `objectStore.debugArtifactsUri`, which defaults to `<objectStore.uri>/debug-artifacts`. It uses the same credentials as `objectStore.uri`.
+
+With `inClusterTls.enabled`, the internal listener requires a client certificate. The callers present their own service certificate, so a certificate that you supply must allow client authentication.
+
+`debugArtifacts.nativeUploads.enabled` also routes native symbol uploads (`/v1/debug-artifacts/native/`). A native upload can be 4GiB. Before you turn it on, raise `logfire-ff-debug-artifacts.resources` memory by about 8GiB and `debugArtifacts.spool.storage` to at least twice `debugArtifacts.spool.uploadBudgetBytes` plus 8GiB.
+
+The service runs the `debug-artifacts` image (`image.debugArtifactsImage`) at the chart's `appVersion`. Mirror it if you use a private registry.
