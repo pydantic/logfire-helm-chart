@@ -140,6 +140,9 @@ spec:
                   key: postgresDsn
             {{- include "logfire.objectStoreEnv" . | nindent 12 -}}
             {{- include "logfire.ffBcacheReaderEnv" (dict "root" . "noWarm" false) | nindent 12 }}
+            {{- with include "logfire.debugArtifacts.callerEnv" (dict "ctx" . "role" "query") }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}

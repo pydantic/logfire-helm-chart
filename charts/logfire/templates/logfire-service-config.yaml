@@ -8,6 +8,8 @@
 {{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" . -}}
 {{- $remoteMcpEnabled := include "logfire.mcp.enabled" . -}}
 {{- $fleetEnabled := include "logfire.fleet.enabled" . | eq "true" -}}
+{{- $debugArtifactsEnabled := include "logfire.debugArtifacts.enabled" . | eq "true" -}}
+{{- $nativeUploadsEnabled := dig "nativeUploads" "enabled" false (.Values.debugArtifacts | default dict) -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}
 {{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
@@ -83,6 +85,10 @@ data:
       # Backend paths. The path of each backend, for strict host checks and routing below.
       acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
       acl path_query_v2 path /v2/query
+      {{- if $debugArtifactsEnabled }}
+      # Without native uploads, only the source map paths of `/v1/debug-artifacts/` are public.
+      acl path_debug_artifacts path_beg /v1/sourcemaps/ {{ ternary "/v1/debug-artifacts/" "/v1/debug-artifacts/sourcemap/" $nativeUploadsEnabled }}
+      {{- end }}
       acl path_dex path_beg /auth-api
       acl path_backend path_reg -i ^/(ui-api|v1|api)/
       acl path_backend path_beg /.well-known/oauth-authorization-server /.well-known/openid-configuration
@@ -135,6 +141,9 @@ data:
 
       {{- /* The upstream names are the `serviceName` of each backend below. */}}
       {{- $upstreamServices := list "logfire-backend" "logfire-frontend-service" "logfire-dex" "logfire-ff-ingest" "logfire-ff-query-api" "logfire-ai-gateway" "logfire-remote-mcp" }}
+      {{- if $debugArtifactsEnabled }}
+      {{- $upstreamServices = append $upstreamServices "logfire-ff-debug-artifacts" }}
+      {{- end }}
       {{- if $fleetEnabled }}
       {{- $upstreamServices = append $upstreamServices "logfire-opamp" }}
       {{- end }}
@@ -167,6 +176,9 @@ data:
 
       use_backend logfire-ingest if path_ingest
       use_backend logfire-ff-query-api if path_query_v2
+      {{- if $debugArtifactsEnabled }}
+      use_backend logfire-ff-debug-artifacts if path_debug_artifacts
+      {{- end }}
       use_backend logfire-dex if path_dex
       {{- if $fleetEnabled }}
       use_backend logfire-opamp if path_opamp
@@ -259,6 +271,20 @@ data:
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-query-api") }}
       {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ff-query-api" "serviceName" "logfire-ff-query-api" "cleartextPort" 8011 "replicas" $queryApiMaxCount "options" "check resolvers kubernetes inter 250ms") | nindent 6 }}
+
+    {{- if $debugArtifactsEnabled }}
+    backend logfire-ff-debug-artifacts
+      balance roundrobin
+      option httpchk
+      http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-debug-artifacts") }}
+      http-check expect status 200
+      timeout connect 3s
+      # A native symbol body can take 20 minutes to arrive, and its compression and write some more.
+      timeout server 1800s
+
+      http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-debug-artifacts") }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ff-debug-artifacts" "serviceName" "logfire-ff-debug-artifacts" "cleartextPort" 8015 "options" "check resolvers kubernetes inter 250ms") | nindent 6 }}
+    {{- end }}
 
     backend logfire-dex
       balance roundrobin
