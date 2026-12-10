@@ -352,7 +352,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     "code": 2,
                                     "message": (
                                         "Failed for alice.canary@secretcorp.example on "
-                                        "/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/?q=CANARY_QUERY_STRING_PARAM "
+                                        "/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/?state=(ok)&q=CANARY_QUERY_STRING_PARAM "
                                         "with Bearer CANARY_BEARER_TOKEN_99999"
                                     ),
                                 },

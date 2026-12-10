@@ -320,13 +320,13 @@ data:
               - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
               - 'replace_pattern(attributes["path"], "(?s)\\?.*$", "") where IsString(attributes["path"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?s)\\s\\?\\s+[^\\s=]+=.*$", "") where IsString(attributes["logfire.msg"])'
-              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'')}][^\\s\"'']*", "") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"]) and IsMatch(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(name, "(?s)\\s\\?\\s+[^\\s=]+=.*$", "")'
-              - 'replace_pattern(name, "\\?[^\\s\"'')}]+", "")'
-              - 'replace_pattern(status.message, "\\?[^\\s\"'')}]+", "")'
+              - 'replace_pattern(name, "\\?[^\\s\"'')}][^\\s\"'']*", "")'
+              - 'replace_pattern(status.message, "\\?[^\\s\"'')}][^\\s\"'']*", "")'
               {{- if $egressScrubEntityNames }}
               - 'replace_pattern(attributes["url.full"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.full"])'
               - 'replace_pattern(attributes["url.full"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.full"])'
@@ -375,8 +375,8 @@ data:
           - context: spanevent
             statements:
               # Keep exception diagnostic text & stack frames intact; scrub query strings, DSNs, emails, and tokens (and org/project slugs when scrubEntityNames is enabled).
-              - 'replace_pattern(attributes["exception.message"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["exception.message"])'
-              - 'replace_pattern(attributes["exception.stacktrace"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["exception.stacktrace"])'
+              - 'replace_pattern(attributes["exception.message"], "\\?[^\\s\"'')}][^\\s\"'']*", "") where IsString(attributes["exception.message"])'
+              - 'replace_pattern(attributes["exception.stacktrace"], "\\?[^\\s\"'')}][^\\s\"'']*", "") where IsString(attributes["exception.stacktrace"])'
               {{- if $egressScrubEntityNames }}
               - 'replace_pattern(attributes["exception.message"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["exception.message"])'
               - 'replace_pattern(attributes["exception.message"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["exception.message"])'
@@ -427,7 +427,7 @@ data:
               - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
               - 'replace_pattern(attributes["path"], "(?s)\\?.*$", "") where IsString(attributes["path"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?s)\\s\\?\\s+[^\\s=]+=.*$", "") where IsString(attributes["logfire.msg"])'
-              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'')}][^\\s\"'']*", "") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"]) and IsMatch(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
@@ -460,7 +460,7 @@ data:
               - 'replace_all_patterns(attributes, "value", "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
               - 'set(attributes["logfire.tags"], cache["tags"]) where cache["tags"] != nil'
               - 'replace_pattern(body, "(?s)\\s\\?\\s+[^\\s=]+=.*$", "") where IsString(body)'
-              - 'replace_pattern(body, "\\?[^\\s\"'')}]+", "") where IsString(body)'
+              - 'replace_pattern(body, "\\?[^\\s\"'')}][^\\s\"'']*", "") where IsString(body)'
               {{- if $egressScrubEntityNames }}
               - 'replace_pattern(body, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(body)'
               - 'replace_pattern(body, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(body)'
