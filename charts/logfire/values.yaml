@@ -2367,13 +2367,20 @@ telemetry:
     extraPipelines: {}
     # -- Collector-boundary privacy scrubbing for external operational telemetry export.
     # When enabled, inserts a `transform/egress_scrub` processor on the `traces`, `metrics`,
-    # and `logs` pipelines before export to strip LLM prompts/responses, raw SQL/AST/query
+    # and `logs` pipelines before export to strip LLM prompts/responses, raw customer SQL/AST/query
     # plans, FastAPI request arguments (while preserving ISO-8601 query time-window bounds in
-    # `logfire.query.*`), customer organization/project/user names, raw HTTP headers, query
-    # strings, and client IP addresses, plus regex redaction for emails, bearer/Logfire tokens,
-    # and DSN credentials. Disabled by default when telemetry stays in-cluster.
+    # `logfire.query.*`), user PII/prompts, raw HTTP headers (except a safe operational allowlist),
+    # query strings, and client IP addresses, plus regex redaction for emails, bearer/Logfire tokens,
+    # and DSN credentials. Internal parameterized DB SQL, exception stack frames, and org/project
+    # names/slugs are preserved by default for debugging; set `scrubEntityNames: true` to also redact
+    # organization/project/dashboard names, URL slugs, `x-logfire-context`, and `user_provider_groups`.
+    # Disabled by default when telemetry stays in-cluster.
     egressScrubbing:
       enabled: false
+      # -- Also redact organization/project/dashboard names and URL slugs (and drop
+      # `x-logfire-context` and `user_provider_groups`). Enable for strict BYOC environments
+      # where internal org/project names must not leave the cluster.
+      scrubEntityNames: false
     # -- Disk-backed OTLP queues on a per-pod emptyDir. Survives container restarts,
     # but not pod replacement, rollouts, or eviction. Disable to use memory queues.
     # Storage exhaustion can still lose already-acknowledged records.

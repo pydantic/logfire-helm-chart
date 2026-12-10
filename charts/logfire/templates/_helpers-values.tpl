@@ -392,7 +392,7 @@ non-default 0.16 value for the same setting fails clearly at render.
   "extraExporters" (dict)
   "extraProcessors" (dict)
   "extraPipelines" (dict)
-  "egressScrubbing" (dict "enabled" false)
+  "egressScrubbing" (dict "enabled" false "scrubEntityNames" false)
   "queueStorage" (dict
     "enabled" true
     "sizeLimit" "4Gi"

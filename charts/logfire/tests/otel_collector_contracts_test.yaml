@@ -386,3 +386,25 @@ tests:
       - matchRegex:
           path: data["otel-collector-config.yaml"]
           pattern: 'logs:\n\s+receivers: \[otlp\]\n\s+processors: \[memory_limiter, k8s_attributes, transform/egress_scrub\]'
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'x-logfire-context'
+      - notMatchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: '/organizations/\{organization\}'
+
+  - it: scrubs organization/project slugs and x-logfire-context when scrubEntityNames is enabled
+    set:
+      telemetry.collector.egressScrubbing.enabled: true
+      telemetry.collector.egressScrubbing.scrubEntityNames: true
+    template: templates/logfire-otel-collector-cfg.yaml
+    asserts:
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: '/organizations/\{organization\}'
+      - matchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: '/tab_name_generator/\{organization\}/\{project\}'
+      - notMatchRegex:
+          path: data["otel-collector-config.yaml"]
+          pattern: 'x-logfire-context'

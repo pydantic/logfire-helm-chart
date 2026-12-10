@@ -11,7 +11,9 @@
 {{- $promValues := kindIs "map" $promRaw | ternary $promRaw (dict) }}
 {{- $selfMetricsEnabled := dig "enabled" true ($otel.selfMetrics | default dict) }}
 {{- $debugEnabled := dig "enabled" false (get $otel "debug" | default dict) }}
-{{- $egressScrubbingEnabled := dig "enabled" false (get $otel "egressScrubbing" | default dict) }}
+{{- $egressScrubbing := get $otel "egressScrubbing" | default dict }}
+{{- $egressScrubbingEnabled := dig "enabled" false $egressScrubbing }}
+{{- $egressScrubEntityNames := dig "scrubEntityNames" false $egressScrubbing }}
 {{- $headers := include "logfire.otelCollectorExporterHeaders" . | fromJson }}
 {{- if $queueStorage.enabled }}
   {{- /* Each of the three signal databases needs room for its compaction copy. */}}
@@ -266,13 +268,20 @@ data:
               - 'set(attributes["logfire.query.max_timestamp"], cache["fa"]["max_timestamp"]) where IsMap(cache["fa"]) and IsString(cache["fa"]["max_timestamp"]) and IsMatch(cache["fa"]["max_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
               - 'set(attributes["logfire.query.min_start_timestamp"], cache["fa"]["request"]["min_start_timestamp"]) where IsMap(cache["fa"]) and IsMap(cache["fa"]["request"]) and IsString(cache["fa"]["request"]["min_start_timestamp"]) and IsMatch(cache["fa"]["request"]["min_start_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
               - 'set(attributes["logfire.query.max_start_timestamp"], cache["fa"]["request"]["max_start_timestamp"]) where IsMap(cache["fa"]) and IsMap(cache["fa"]["request"]) and IsString(cache["fa"]["request"]["max_start_timestamp"]) and IsMatch(cache["fa"]["request"]["max_start_timestamp"], "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:?[0-9]{2})?$")'
-              # Drop request arguments, LLM payloads, customer SQL/query plans, customer names/PII, raw HTTP headers, query strings, and client IPs.
+              # Drop request arguments, LLM payloads, customer SQL/query plans, user PII/prompts, raw HTTP headers, query strings, and client IPs.
               # Internal parameterized Postgres SQL (`db.statement`, `db.query.text`, `db.query.plan`, `db.query.summary`) is preserved for DB debugging
               # and still passes through the DSN/email/token regex safety net below.
-              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent)|enduser\\.id|idp\\.client_name|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              {{- if $egressScrubEntityNames }}
+              - 'delete_matching_keys(attributes, "^(mcp\\.(organization|project)|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|logfire\\.dashboard\\.slug)$")'
+              {{- end }}
               # Default-deny all `http.*.header.*` attributes except a narrow allowlist of operational headers (restored before flatten + regex scrubbing).
               - 'set(cache["h_pool"], attributes["http.response.header.x-ff-worker-pool"]) where attributes["http.response.header.x-ff-worker-pool"] != nil'
               - 'set(cache["h_apiv"], attributes["http.response.header.x_api_version"]) where attributes["http.response.header.x_api_version"] != nil'
+              {{- if not $egressScrubEntityNames }}
+              - 'set(cache["h_lf_ctx"], attributes["http.response.header.x-logfire-context"]) where attributes["http.response.header.x-logfire-context"] != nil'
+              - 'set(cache["h_lf_ctx2"], attributes["http.response.header.x_logfire_context"]) where attributes["http.response.header.x_logfire_context"] != nil'
+              {{- end }}
               - 'set(cache["h_res_ct"], attributes["http.response.header.content-type"]) where attributes["http.response.header.content-type"] != nil'
               - 'set(cache["h_res_ct2"], attributes["http.response.header.content_type"]) where attributes["http.response.header.content_type"] != nil'
               - 'set(cache["h_res_cl"], attributes["http.response.header.content-length"]) where attributes["http.response.header.content-length"] != nil'
@@ -288,6 +297,10 @@ data:
               - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
               - 'set(attributes["http.response.header.x-ff-worker-pool"], cache["h_pool"]) where cache["h_pool"] != nil'
               - 'set(attributes["http.response.header.x_api_version"], cache["h_apiv"]) where cache["h_apiv"] != nil'
+              {{- if not $egressScrubEntityNames }}
+              - 'set(attributes["http.response.header.x-logfire-context"], cache["h_lf_ctx"]) where cache["h_lf_ctx"] != nil'
+              - 'set(attributes["http.response.header.x_logfire_context"], cache["h_lf_ctx2"]) where cache["h_lf_ctx2"] != nil'
+              {{- end }}
               - 'set(attributes["http.response.header.content-type"], cache["h_res_ct"]) where cache["h_res_ct"] != nil'
               - 'set(attributes["http.response.header.content_type"], cache["h_res_ct2"]) where cache["h_res_ct2"] != nil'
               - 'set(attributes["http.response.header.content-length"], cache["h_res_cl"]) where cache["h_res_cl"] != nil'
@@ -300,34 +313,46 @@ data:
               - 'set(attributes["http.request.header.cf_ray"], cache["h_cf_ray"]) where cache["h_cf_ray"] != nil'
               - 'set(attributes["http.request.header.mcp_method"], cache["h_mcp_m"]) where cache["h_mcp_m"] != nil'
               - 'set(attributes["http.request.header.mcp_protocol_version"], cache["h_mcp_v"]) where cache["h_mcp_v"] != nil'
-              # Strip query strings (including multiline) and redact organization/project slugs in URLs, span names, status, and formatted messages.
+              # Strip query strings (including multiline and FastAPI formatted ` ? key=val` suffixes) from URLs, span names, status, and formatted messages.
               - 'replace_pattern(attributes["url.full"], "(?s)\\?.*$", "") where IsString(attributes["url.full"])'
               - 'replace_pattern(attributes["http.url"], "(?s)\\?.*$", "") where IsString(attributes["http.url"])'
               - 'replace_pattern(attributes["http.target"], "(?s)\\?.*$", "") where IsString(attributes["http.target"])'
               - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
               - 'replace_pattern(attributes["path"], "(?s)\\?.*$", "") where IsString(attributes["path"])'
-              - 'replace_pattern(attributes["url.full"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.full"])'
-              - 'replace_pattern(attributes["url.full"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.full"])'
-              - 'replace_pattern(attributes["http.url"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.url"])'
-              - 'replace_pattern(attributes["http.url"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.url"])'
-              - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
-              - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
-              - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
-              - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
-              - 'replace_pattern(attributes["path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["path"])'
-              - 'replace_pattern(attributes["path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["path"])'
-              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'']+", "") where IsString(attributes["logfire.msg"])'
-              - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
-              - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "(?s)\\s\\?\\s+[^\\s=]+=.*$", "") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"]) and IsMatch(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
-              - 'replace_pattern(name, "\\?[^\\s\"'']+", "")'
+              - 'replace_pattern(name, "(?s)\\s\\?\\s+[^\\s=]+=.*$", "")'
+              - 'replace_pattern(name, "\\?[^\\s\"'')}]+", "")'
+              - 'replace_pattern(status.message, "\\?[^\\s\"'')}]+", "")'
+              {{- if $egressScrubEntityNames }}
+              - 'replace_pattern(attributes["url.full"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["url.full"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["url.full"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["http.url"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.url"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.url"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["path"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(name, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}")'
               - 'replace_pattern(name, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}")'
-              - 'replace_pattern(status.message, "\\?[^\\s\"'']+", "")'
+              - 'replace_pattern(name, "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}")'
               - 'replace_pattern(status.message, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}")'
               - 'replace_pattern(status.message, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}")'
+              - 'replace_pattern(status.message, "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}")'
+              {{- end }}
               # Flatten nested Map/Slice attributes so regex redaction covers nested strings (preserving safe static logfire.tags arrays).
               - 'set(cache["tags"], attributes["logfire.tags"]) where IsList(attributes["logfire.tags"]) and IsMatch(Concat(attributes["logfire.tags"], ","), "^[A-Za-z0-9_.:/-]+(,[A-Za-z0-9_.:/-]+)*$") and not IsMatch(Concat(attributes["logfire.tags"], ","), "pylf_")'
               - 'delete_key(attributes, "logfire.tags") where cache["tags"] != nil'
@@ -349,13 +374,17 @@ data:
               - 'replace_pattern(status.message, "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
           - context: spanevent
             statements:
-              # Keep exception diagnostic text & stack frames intact; scrub query strings, org/project slugs, DSNs, emails, and tokens.
-              - 'replace_pattern(attributes["exception.message"], "\\?[^\\s\"'']+", "") where IsString(attributes["exception.message"])'
+              # Keep exception diagnostic text & stack frames intact; scrub query strings, DSNs, emails, and tokens (and org/project slugs when scrubEntityNames is enabled).
+              - 'replace_pattern(attributes["exception.message"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["exception.message"])'
+              - 'replace_pattern(attributes["exception.stacktrace"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["exception.stacktrace"])'
+              {{- if $egressScrubEntityNames }}
               - 'replace_pattern(attributes["exception.message"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["exception.message"])'
               - 'replace_pattern(attributes["exception.message"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["exception.message"])'
-              - 'replace_pattern(attributes["exception.stacktrace"], "\\?[^\\s\"'']+", "") where IsString(attributes["exception.stacktrace"])'
+              - 'replace_pattern(attributes["exception.message"], "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["exception.message"])'
               - 'replace_pattern(attributes["exception.stacktrace"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["exception.stacktrace"])'
               - 'replace_pattern(attributes["exception.stacktrace"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["exception.stacktrace"])'
+              - 'replace_pattern(attributes["exception.stacktrace"], "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["exception.stacktrace"])'
+              {{- end }}
               - 'flatten(attributes)'
               - 'replace_all_patterns(attributes, "value", "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
               - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
@@ -364,14 +393,21 @@ data:
         metric_statements:
           - context: datapoint
             statements:
-              - 'delete_matching_keys(attributes, "^(organization_name|project_name|logfire\\.organization\\.name|mcp\\.(organization|project|user_name)|enduser\\.id|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              - 'delete_matching_keys(attributes, "^(mcp\\.user_name|enduser\\.id|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              {{- if $egressScrubEntityNames }}
+              - 'delete_matching_keys(attributes, "^(organization_name|project_name|logfire\\.organization\\.name|mcp\\.(organization|project))$")'
+              {{- end }}
               - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
               - 'replace_pattern(attributes["http.target"], "(?s)\\?.*$", "") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
+              {{- if $egressScrubEntityNames }}
               - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
               - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
-              - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["http.target"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["http.target"])'
               - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
               - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["url.path"])'
+              {{- end }}
               - 'flatten(attributes)'
               - 'replace_all_patterns(attributes, "value", "://[^:@/\\s]+:[^@/\\s]+@", "://[REDACTED]@")'
               - 'replace_all_patterns(attributes, "value", "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "[REDACTED_EMAIL]")'
@@ -380,29 +416,41 @@ data:
         log_statements:
           - context: log
             statements:
-              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent|organization|project)|enduser\\.id|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|idp\\.client_name|logfire\\.dashboard\\.slug|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent)|enduser\\.id|idp\\.client_name|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
+              {{- if $egressScrubEntityNames }}
+              - 'delete_matching_keys(attributes, "^(mcp\\.(organization|project)|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|logfire\\.dashboard\\.slug)$")'
+              {{- end }}
               - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
               - 'replace_pattern(attributes["url.full"], "(?s)\\?.*$", "") where IsString(attributes["url.full"])'
               - 'replace_pattern(attributes["http.url"], "(?s)\\?.*$", "") where IsString(attributes["http.url"])'
               - 'replace_pattern(attributes["http.target"], "(?s)\\?.*$", "") where IsString(attributes["http.target"])'
               - 'replace_pattern(attributes["url.path"], "(?s)\\?.*$", "") where IsString(attributes["url.path"])'
               - 'replace_pattern(attributes["path"], "(?s)\\?.*$", "") where IsString(attributes["path"])'
-              - 'replace_pattern(attributes["url.full"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.full"])'
-              - 'replace_pattern(attributes["url.full"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.full"])'
-              - 'replace_pattern(attributes["http.url"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.url"])'
-              - 'replace_pattern(attributes["http.url"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.url"])'
-              - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
-              - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
-              - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
-              - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
-              - 'replace_pattern(attributes["path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["path"])'
-              - 'replace_pattern(attributes["path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["path"])'
-              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'']+", "") where IsString(attributes["logfire.msg"])'
-              - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
-              - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "(?s)\\s\\?\\s+[^\\s=]+=.*$", "") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "\\?[^\\s\"'')}]+", "") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"]) and IsMatch(attributes["logfire.msg"], "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(attributes["logfire.msg"])'
+              {{- if $egressScrubEntityNames }}
+              - 'replace_pattern(attributes["url.full"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["url.full"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["url.full"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["url.full"])'
+              - 'replace_pattern(attributes["http.url"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.url"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.url"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["http.url"])'
+              - 'replace_pattern(attributes["http.target"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["http.target"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["http.target"])'
+              - 'replace_pattern(attributes["url.path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["url.path"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["url.path"])'
+              - 'replace_pattern(attributes["path"], "/organizations/[^/?#]+", "/organizations/{organization}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["path"], "/projects/[^/?#]+", "/projects/{project}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["path"], "/tab_name_generator/[^/?#]+/[^/?#]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["path"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["logfire.msg"])'
+              {{- end }}
               - 'set(cache["tags"], attributes["logfire.tags"]) where IsList(attributes["logfire.tags"]) and IsMatch(Concat(attributes["logfire.tags"], ","), "^[A-Za-z0-9_.:/-]+(,[A-Za-z0-9_.:/-]+)*$") and not IsMatch(Concat(attributes["logfire.tags"], ","), "pylf_")'
               - 'delete_key(attributes, "logfire.tags") where cache["tags"] != nil'
               - 'flatten(attributes)'
@@ -411,9 +459,13 @@ data:
               - 'replace_all_patterns(attributes, "value", "(?i)Bearer\\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]")'
               - 'replace_all_patterns(attributes, "value", "pylf_[A-Za-z0-9_-]+", "[REDACTED_TOKEN]")'
               - 'set(attributes["logfire.tags"], cache["tags"]) where cache["tags"] != nil'
-              - 'replace_pattern(body, "\\?[^\\s\"'']+", "") where IsString(body)'
+              - 'replace_pattern(body, "(?s)\\s\\?\\s+[^\\s=]+=.*$", "") where IsString(body)'
+              - 'replace_pattern(body, "\\?[^\\s\"'')}]+", "") where IsString(body)'
+              {{- if $egressScrubEntityNames }}
               - 'replace_pattern(body, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(body)'
               - 'replace_pattern(body, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(body)'
+              - 'replace_pattern(body, "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(body)'
+              {{- end }}
               - 'replace_pattern(body, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(body) and IsMatch(body, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
               - 'replace_pattern(body, "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(body)'
               - 'replace_pattern(body, "(?is)\\bWITH\\s+(?:RECURSIVE\\s+)?[A-Za-z_][A-Za-z0-9_]*\\s+AS\\s*\\(.+", "[REDACTED_SQL]") where IsString(body)'
