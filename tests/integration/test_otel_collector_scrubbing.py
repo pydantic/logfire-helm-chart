@@ -34,7 +34,7 @@ import yaml
 
 CHART = Path(__file__).resolve().parents[2] / "charts" / "logfire"
 
-CANARIES = [
+CRITICAL_CANARIES = [
     "alice.canary@secretcorp.example",
     "CANARY_LLM_PROMPT_TEXT",
     "CANARY_LLM_RESPONSE_TEXT",
@@ -47,19 +47,15 @@ CANARIES = [
     "CANARY_WHERE_CLAUSE_LITERAL",
     "CANARY_MCP_USER_JANE_DOE",
     "CANARY_MCP_NATURAL_LANGUAGE_INTENT",
-    "CANARY_SECRET_ORG_SLUG",
-    "CANARY_SECRET_PROJECT_SLUG",
-    "CANARY_IDP_GROUP_EXECS",
-    "CANARY_DASHBOARD_SLUG",
     "CANARY_BEARER_TOKEN_99999",
     "pylf_v1_us_canary_secret_token_888",
     "canary_db_password_777",
     "CANARY_QUERY_STRING_PARAM",
+    "CANARY_FASTAPI_MSG_SQL",
     "CANARY_COOKIE_SESSION_666",
     "203.0.113.42",
     "CANARY_POISONED_NOT_A_TIMESTAMP",
     "CANARY_TRAILING_TIMESTAMP_BYPASS",
-    "CANARY_X_LOGFIRE_CONTEXT_ORG",
     "CANARY_MIXED_CASE_AUTH_HEADER",
     "CANARY_SLICE_HEADER_VALUE",
     "CANARY_MULTILINE_QUERY_LINE2",
@@ -71,6 +67,14 @@ CANARIES = [
     "CANARY_SELECT_NO_FROM_LITERAL",
     "CANARY_K8S_ANNOTATION_SECRET",
     "CANARY_K8S_MANAGED_FIELD",
+]
+
+ENTITY_NAME_CANARIES = [
+    "CANARY_SECRET_ORG_SLUG",
+    "CANARY_SECRET_PROJECT_SLUG",
+    "CANARY_IDP_GROUP_EXECS",
+    "CANARY_DASHBOARD_SLUG",
+    "CANARY_X_LOGFIRE_CONTEXT_ORG",
 ]
 
 
@@ -112,7 +116,7 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _render_collector_config() -> dict[str, Any]:
+def _render_collector_config(*, scrub_entity_names: bool = False) -> dict[str, Any]:
     cmd = [
         "helm",
         "template",
@@ -126,6 +130,8 @@ def _render_collector_config() -> dict[str, Any]:
         "objectStore.uri=s3://test-bucket",
         "--set",
         "telemetry.collector.egressScrubbing.enabled=true",
+        "--set",
+        f"telemetry.collector.egressScrubbing.scrubEntityNames={'true' if scrub_entity_names else 'false'}",
         "--set",
         "telemetry.collector.queueStorage.enabled=false",
         "--set",
@@ -166,7 +172,7 @@ def _standalone_config(
 
 
 @contextmanager
-def running_collector() -> Iterator[CollectorHarness]:
+def running_collector(*, scrub_entity_names: bool = False) -> Iterator[CollectorHarness]:
     assert shutil.which("docker"), "These tests run otelcol-contrib in a container and need docker"
     received: dict[str, list[dict[str, Any]]] = {"traces": [], "metrics": [], "logs": []}
     lock = threading.Lock()
@@ -198,7 +204,7 @@ def running_collector() -> Iterator[CollectorHarness]:
     otlp_http_port = _free_port()
     otlp_grpc_port = _free_port()
     health_port = _free_port()
-    rendered = _render_collector_config()
+    rendered = _render_collector_config(scrub_entity_names=scrub_entity_names)
     cfg = _standalone_config(
         rendered,
         otlp_http_port=otlp_http_port,
@@ -276,15 +282,24 @@ def _attrs_to_dict(attrs: list[dict[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def _assert_zero_canaries(payloads: list[dict[str, Any]], label: str) -> None:
+def _assert_zero_canaries(
+    payloads: list[dict[str, Any]], label: str, *, include_entity_names: bool = False
+) -> None:
     serialized = json.dumps(payloads)
-    leaked = [c for c in CANARIES if c in serialized]
+    targets = CRITICAL_CANARIES + (ENTITY_NAME_CANARIES if include_entity_names else [])
+    leaked = [c for c in targets if c in serialized]
     assert not leaked, f"Canaries leaked in exported {label}: {leaked}\nPayload: {serialized}"
 
 
 @pytest.fixture(scope="module")
 def collector() -> Iterator[CollectorHarness]:
-    with running_collector() as harness:
+    with running_collector(scrub_entity_names=False) as harness:
+        yield harness
+
+
+@pytest.fixture(scope="module")
+def strict_collector() -> Iterator[CollectorHarness]:
+    with running_collector(scrub_entity_names=True) as harness:
         yield harness
 
 
@@ -337,7 +352,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     "code": 2,
                                     "message": (
                                         "Failed for alice.canary@secretcorp.example on "
-                                        "/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/?q=CANARY_QUERY_STRING_PARAM "
+                                        "/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/?state=(ok)&q=CANARY_QUERY_STRING_PARAM "
                                         "with Bearer CANARY_BEARER_TOKEN_99999"
                                     ),
                                 },
@@ -425,7 +440,11 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                             }
                                         },
                                     },
-                                    _kv("logfire.msg", "POST /ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/?q=CANARY_QUERY_STRING_PARAM"),
+                                    _kv(
+                                        "logfire.msg",
+                                        "POST /ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/ "
+                                        "? json_rows='true' & sql='select de…CANARY_FASTAPI_MSG_SQL'",
+                                    ),
                                 ],
                                 "events": [
                                     {
@@ -527,16 +546,21 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert "fastapi.arguments.values" not in fa_attrs
     assert "fastapi.arguments.errors" not in fa_attrs
     assert fa_attrs["http.route"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
-    assert fa_attrs["url.path"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
-    assert fa_attrs["http.target"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
+    assert fa_attrs["url.path"] == "/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"
+    assert fa_attrs["http.target"] == "/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"
+    assert fa_attrs["logfire.msg"] == "POST /ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"
     assert fa_attrs["http.response.header.x-ff-worker-pool"] == "interactive-pool-1"
     assert fa_attrs["http.response.header.x_api_version"] == "2026-12-01"
+    assert fa_attrs["http.response.header.x-logfire-context"] == "CANARY_X_LOGFIRE_CONTEXT_ORG/CANARY_SECRET_PROJECT_SLUG"
     assert fa_attrs["http.request.header.cf_ray"] == "8f1234567890abcd-IAD"
     assert fa_attrs["http.request.header.content_type"] == "application/json"
-    assert "http.response.header.x-logfire-context" not in fa_attrs
     assert "http.request.header.Authorization" not in fa_attrs
     assert "http.request.header.x_custom_slice" not in fa_attrs
     assert fa_attrs["logfire.organization.id"] == "11111111-2222-3333-4444-555555555555"
+    assert fa_attrs["logfire.organization.name"] == "CANARY_SECRET_ORG_SLUG"
+    assert fa_attrs["organization_name"] == "CANARY_SECRET_ORG_SLUG"
+    assert fa_attrs["project_name"] == "CANARY_SECRET_PROJECT_SLUG"
+    assert fa_attrs["user_provider_groups"] == "CANARY_IDP_GROUP_EXECS"
     assert fa_attrs["logfire.fusionfire_query"] is True
     assert fa_attrs["logfire.tags"] == {
         "arrayValue": {"values": [{"stringValue": "alerts"}, {"stringValue": "alert-runner"}]}
@@ -544,7 +568,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert fa_attrs["credentials.0"] == "Bearer [REDACTED]"
     assert fa_attrs["details.dsn"] == "postgres://[REDACTED]@db:5432/app"
     assert fa_attrs["details.nested.0"] == "[REDACTED_TOKEN]"
-    assert fastapi_span["name"] == "POST /ui-api/organizations/{organization}/projects/{project}/query/"
+    assert fastapi_span["name"] == "POST /ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"
 
     exc_attrs = _attrs_to_dict(fastapi_span["events"][0]["attributes"])
     assert exc_attrs["exception.type"] == "FusionfireResponseError"
@@ -553,7 +577,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert "Bearer [REDACTED]" in exc_attrs["exception.message"]
     assert "[REDACTED_TOKEN]" in exc_attrs["exception.message"]
     assert "://[REDACTED]@" in exc_attrs["exception.stacktrace"]
-    assert "/organizations/{organization}/projects/{project}/" in exc_attrs["exception.stacktrace"]
+    assert "/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/" in exc_attrs["exception.stacktrace"]
     assert "in query_runner.py:42: OutOfMemory" in exc_attrs["exception.stacktrace"]
 
     second_span = next(s for s in spans if s["spanId"] == "1112131415161718")
@@ -573,7 +597,7 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert s2_attrs["logfire.msg"] == "[REDACTED_SQL]"
 
 
-def test_metrics_scrub_org_and_project_names_while_preserving_routes(collector: CollectorHarness) -> None:
+def test_metrics_scrub_query_strings_while_preserving_routes_and_org_names(collector: CollectorHarness) -> None:
     now_ns = str(time.time_ns())
     payload = {
         "resourceMetrics": [
@@ -639,9 +663,9 @@ def test_metrics_scrub_org_and_project_names_while_preserving_routes(collector: 
     assert len(dps) == 2
     first = _attrs_to_dict(dps[0]["attributes"])
     assert first["organization_id"] == "11111111-2222-3333-4444-555555555555"
-    assert first["http.target"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
-    assert "organization_name" not in first
-    assert "project_name" not in first
+    assert first["http.target"] == "/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"
+    assert first["organization_name"] == "CANARY_SECRET_ORG_SLUG"
+    assert first["project_name"] == "CANARY_SECRET_PROJECT_SLUG"
 
     second = _attrs_to_dict(dps[1]["attributes"])
     assert second["http.target"] == "/v1/info"
@@ -685,7 +709,7 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
                             {
                                 "timeUnixNano": now_ns,
                                 "body": {
-                                    "stringValue": "Request failed with timeout from upstream worker; please select a project"
+                                    "stringValue": "Request failed with timeout from upstream worker; please select a project (retrying in {dur:?})"
                                 },
                                 "attributes": [
                                     _kv("organization_id", "11111111-2222-3333-4444-555555555555"),
@@ -786,9 +810,9 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
     assert "[REDACTED_EMAIL]" in app_log["body"]["stringValue"]
     assert "[REDACTED_SQL]" in app_log["body"]["stringValue"]
 
-    # Normal English prose containing "with ... from" and "select a project" must NOT be falsely redacted as SQL.
+    # Normal English prose containing "with ... from", "select a project", and Rust "{dur:?}" must NOT be falsely redacted.
     english_log = records[1]
-    assert english_log["body"]["stringValue"] == "Request failed with timeout from upstream worker; please select a project"
+    assert english_log["body"]["stringValue"] == "Request failed with timeout from upstream worker; please select a project (retrying in {dur:?})"
 
     k8s_log = records[2]
     k8s_obj = _attrs_to_dict(
@@ -801,3 +825,71 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
     meta = _attrs_to_dict(k8s_obj["metadata"]["kvlistValue"]["values"])
     assert "annotations" not in meta
     assert "managedFields" not in meta
+
+
+def test_strict_scrub_entity_names_redacts_org_project_slugs_and_context_header(
+    strict_collector: CollectorHarness,
+) -> None:
+    now_ns = str(time.time_ns())
+    trace_payload = {
+        "resourceSpans": [
+            {
+                "resource": {"attributes": [_kv("service.name", "logfire-backend")]},
+                "scopeSpans": [
+                    {
+                        "scope": {"name": "opentelemetry.instrumentation.fastapi"},
+                        "spans": [
+                            {
+                                "traceId": "2102030405060708090a0b0c0d0e0f10",
+                                "spanId": "2102030405060708",
+                                "name": "GET /ui-api/ai/tab_name_generator/CANARY_SECRET_ORG_SLUG/CANARY_SECRET_PROJECT_SLUG/ ? query='CANARY_FASTAPI_MSG_SQL'",
+                                "kind": 2,
+                                "startTimeUnixNano": now_ns,
+                                "endTimeUnixNano": now_ns,
+                                "attributes": [
+                                    _kv("url.path", "/ui-api/organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG/query/"),
+                                    _kv("http.target", "/ui-api/ai/tab_name_generator/CANARY_SECRET_ORG_SLUG/CANARY_SECRET_PROJECT_SLUG/?query=CANARY_QUERY_STRING_PARAM"),
+                                    _kv("logfire.organization.name", "CANARY_SECRET_ORG_SLUG"),
+                                    _kv("organization_name", "CANARY_SECRET_ORG_SLUG"),
+                                    _kv("project_name", "CANARY_SECRET_PROJECT_SLUG"),
+                                    _kv("mcp.organization", "CANARY_SECRET_ORG_SLUG"),
+                                    _kv("mcp.project", "CANARY_SECRET_PROJECT_SLUG"),
+                                    _kv("logfire.dashboard.slug", "CANARY_DASHBOARD_SLUG"),
+                                    _kv("user_provider_groups", "CANARY_IDP_GROUP_EXECS"),
+                                    _kv("http.response.header.x-logfire-context", "CANARY_X_LOGFIRE_CONTEXT_ORG/CANARY_SECRET_PROJECT_SLUG"),
+                                    _kv("http.response.header.x-ff-worker-pool", "interactive-pool-1"),
+                                    _kv("logfire.msg", "GET /ui-api/ai/tab_name_generator/CANARY_SECRET_ORG_SLUG/CANARY_SECRET_PROJECT_SLUG/ ? query='CANARY_FASTAPI_MSG_SQL'"),
+                                    _kv("logfire.organization.id", "11111111-2222-3333-4444-555555555555"),
+                                ],
+                                "events": [
+                                    {
+                                        "timeUnixNano": now_ns,
+                                        "name": "exception",
+                                        "attributes": [
+                                            _kv("exception.type", "RuntimeError"),
+                                            _kv("exception.message", "Failed on /organizations/CANARY_SECRET_ORG_SLUG/projects/CANARY_SECRET_PROJECT_SLUG"),
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    strict_collector.post_otlp("traces", trace_payload)
+    batches = strict_collector.wait_for("traces", min_count=1)
+    _assert_zero_canaries(batches, "strict traces", include_entity_names=True)
+
+    span = batches[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    attrs = _attrs_to_dict(span["attributes"])
+    assert span["name"] == "GET /ui-api/ai/tab_name_generator/{organization}/{project}/"
+    assert attrs["url.path"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
+    assert attrs["http.target"] == "/ui-api/ai/tab_name_generator/{organization}/{project}/"
+    assert attrs["logfire.msg"] == "GET /ui-api/ai/tab_name_generator/{organization}/{project}/"
+    assert attrs["http.response.header.x-ff-worker-pool"] == "interactive-pool-1"
+    assert "http.response.header.x-logfire-context" not in attrs
+    assert "logfire.organization.name" not in attrs
+    assert "user_provider_groups" not in attrs
+    assert attrs["logfire.organization.id"] == "11111111-2222-3333-4444-555555555555"
