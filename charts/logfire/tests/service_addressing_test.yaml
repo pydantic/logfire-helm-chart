@@ -1509,3 +1509,146 @@ tests:
       - notExists:
           path: spec.ports[?(@.name == "grpc")].appProtocol
         documentSelector: {path: kind, value: Service}
+
+  - it: no workload points at debug-artifacts while it is off
+    templates:
+      - templates/logfire-ff-debug-artifacts.yaml
+      - templates/logfire-ff-debug-artifacts-migrations.yaml
+      - templates/logfire-ff-query-api.yaml
+      - templates/logfire-ff-ingest-processor.yaml
+      - templates/logfire-backend.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/logfire-ff-debug-artifacts.yaml
+      - hasDocuments:
+          count: 0
+        template: templates/logfire-ff-debug-artifacts-migrations.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_DEBUG_ARTIFACTS_INTERNAL_URL
+            value: http://logfire-ff-debug-artifacts:8444
+        template: templates/logfire-ff-query-api.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_SOURCE_MAPS_COMPILER_URL
+            value: http://logfire-ff-debug-artifacts:8444
+        template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FUSIONFIRE_DEBUG_ARTIFACTS_URL
+            value: http://logfire-ff-debug-artifacts:8015
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: debug-artifacts callers reach the ports that its Service and NetworkPolicy expose
+    set:
+      debugArtifacts:
+        enabled: true
+      inClusterTls:
+        enabled: true
+        caBundle:
+          existingConfigMap:
+            name: logfire-incluster-ca
+      logfire-ff-query-worker:
+        enabled: true
+    templates:
+      - templates/logfire-ff-debug-artifacts.yaml
+      - templates/logfire-ff-query-worker.yaml
+      - templates/logfire-ff-ingest-processor.yaml
+      - templates/logfire-backend.yaml
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: internal
+            port: 8444
+            targetPort: internal
+        template: templates/logfire-ff-debug-artifacts.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - contains:
+          path: spec.ports
+          content:
+            name: https
+            port: 8443
+            targetPort: https
+            appProtocol: HTTPS
+            protocol: TCP
+        template: templates/logfire-ff-debug-artifacts.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 8444
+        template: templates/logfire-ff-debug-artifacts.yaml
+        documentSelector:
+          path: kind
+          value: NetworkPolicy
+      - contains:
+          path: spec.ingress[1].from
+          content:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: logfire
+                app.kubernetes.io/instance: lf
+                app.kubernetes.io/component: logfire-ff-query-worker
+        template: templates/logfire-ff-debug-artifacts.yaml
+        documentSelector:
+          path: kind
+          value: NetworkPolicy
+      - contains:
+          path: spec.ingress[1].from
+          content:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: logfire
+                app.kubernetes.io/instance: lf
+                app.kubernetes.io/component: logfire-ff-ingest-processor
+        template: templates/logfire-ff-debug-artifacts.yaml
+        documentSelector:
+          path: kind
+          value: NetworkPolicy
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_DEBUG_ARTIFACTS_INTERNAL_URL
+            value: https://logfire-ff-debug-artifacts:8444
+        template: templates/logfire-ff-query-worker.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_TLS_CLIENT_CERT_PATH
+            value: /etc/tls/tls.crt
+        template: templates/logfire-ff-query-worker.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_SOURCE_MAPS_COMPILER_URL
+            value: https://logfire-ff-debug-artifacts:8444
+        template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FUSIONFIRE_DEBUG_ARTIFACTS_URL
+            value: https://logfire-ff-debug-artifacts:8443
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
