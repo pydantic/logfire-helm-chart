@@ -32,7 +32,6 @@
           command: ["python", "-m", "logfire_auth.main"]
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
-          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           ports:
             - containerPort: {{ $servicePort }}
               protocol: TCP
@@ -65,6 +64,12 @@
           env:
             - name: APP_PORT
               value: {{ $servicePort | quote }}
+            # The process keeps serving for the lame duck and fails readiness, so callers leave
+            # before it closes. The grace matches `terminationGracePeriodSeconds`.
+            - name: SHUTDOWN_GRACE_SECONDS
+              value: "30"
+            - name: SHUTDOWN_LAME_DUCK_SECONDS
+              value: "5"
             - name: LOGFIRE_SERVICE_NAME
               value: {{ $serviceName }}
             - name: LOGFIRE_SERVICE_VERSION
