@@ -1,0 +1,6 @@
+# The Kind node pulls Docker Hub images from Google's public mirror first. containerd falls back to
+# Docker Hub for an image that the mirror does not have.
+server = "https://registry-1.docker.io"
+
+[host."https://mirror.gcr.io"]
+  capabilities = ["pull", "resolve"]
