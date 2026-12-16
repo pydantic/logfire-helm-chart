@@ -116,17 +116,13 @@ jobs:
         with:
           enable-cache: true
 
+      # The edge tests run this image with Docker. Docker Hub can reject the pull from a shared runner,
+      # so take the same image from Google's public mirror.
       - name: Pull the HAProxy image
         run: |
           image=$("$VIRTUAL_ENV/bin/python" -c 'import yaml; i = yaml.safe_load(open("charts/logfire/values.yaml"))["haproxy"]["image"]; print(i["repository"] + ":" + i["tag"])')
-          for attempt in 1 2 3; do
-            if docker pull "$image"; then
-              exit 0
-            fi
-            echo "docker pull $image failed (attempt $attempt); retrying..." >&2
-            sleep 10
-          done
-          exit 1
+          docker pull "mirror.gcr.io/library/$image"
+          docker tag "mirror.gcr.io/library/$image" "$image"
 
       - name: Run HAProxy edge tests
         run: uv run --directory tests/integration pytest -v --tb=short test_haproxy_edge.py
