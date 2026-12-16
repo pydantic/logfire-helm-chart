@@ -149,6 +149,9 @@ tests:
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-options"]
           value: Prune=false
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/compare-options"]
+          value: IgnoreExtraneous
 
   - it: replaces a failed or evicted pod at most twice and bounds each Job as a whole
     asserts:
