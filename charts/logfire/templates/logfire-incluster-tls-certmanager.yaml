@@ -23,9 +23,6 @@
   (dict "serviceName" "logfire-ff-query-api")
   (dict "serviceName" "logfire-ff-query-worker")
 -}}
-{{- if (include "logfire.sourceMaps.enabled" .) }}
-{{- $certServices = append $certServices (dict "serviceName" "logfire-source-maps") }}
-{{- end -}}
 {{- if (include "logfire.mcp.enabled" .) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-remote-mcp") }}
 {{- end -}}

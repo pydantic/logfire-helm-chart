@@ -1,0 +1,157 @@
+suite: releaseVersion and APP_VERSION rendering
+release:
+  name: lf
+  namespace: default
+set:
+  adminEmail: test@example.com
+  objectStore:
+    uri: s3://test-bucket
+tests:
+  - it: defaults APP_VERSION to the bundled platform release tag from Chart.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+          any: true
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: ""
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "v2026-10-06.01"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: ""
+        template: templates/logfire-frontend-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: ignores a stale releaseVersion carried forward by helm upgrade --reuse-values
+    # Charts 0.13.45 through 0.16.4 defaulted values.yaml releaseVersion to the bundled release
+    # tag (for example v2026-10-06.01 on 0.14.0). Upgrading with --reuse-values passes that old
+    # string forward while workloads pull the new chart's appVersion images.
+    set:
+      releaseVersion: "v2026-10-06.01"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "v2026-10-06.01"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "v2026-10-06.01"
+        template: templates/logfire-frontend-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: falls back to the custom image tag when image.tag overrides appVersion without releaseVersion
+    set:
+      image:
+        tag: "deadbeef"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "deadbeef"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "deadbeef"
+        template: templates/logfire-frontend-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: honors explicit releaseVersion when running a custom image.tag
+    set:
+      image:
+        tag: "deadbeef"
+      releaseVersion: "v2026-12-01.01"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "v2026-12-01.01"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "v2026-12-01.01"
+        template: templates/logfire-frontend-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: applies per-service image.tag overrides independently from bundled workloads
+    set:
+      logfire-backend:
+        image:
+          tag: "custom-backend"
+      releaseVersion: "v2026-10-06.01"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "v2026-10-06.01"
+        template: templates/logfire-backend.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "v2026-10-06.01"
+        template: templates/logfire-frontend-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_VERSION
+            value: "custom-backend"
+        template: templates/logfire-frontend-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment

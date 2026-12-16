@@ -1,4 +1,5 @@
 {{- $serviceName := "logfire-dex" }}
+{{- $dex := include "logfire.dex.configAndSecrets" . | fromJson }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -51,7 +52,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/config: {{ include "logfire.configChecksum" (include (print $.Template.BasePath "/dex/secret.yaml") .) }}
+        checksum/config: {{ include "logfire.configChecksum" (include (print $.Template.BasePath "/dex/configmap.yaml") .) }}
         {{- include "logfire.inClusterTls.server.checksumAnnotation" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
         {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-dex-client-secret")) | nindent 8 }}
@@ -104,9 +105,22 @@ spec:
                 secretKeyRef:
                   name: {{ include "logfire.externalSecretName" (dict "external" .Values.existingSecret "secretName" "logfire-dex-client-secret") }}
                   key: logfire-dex-client-secret
+            {{- if $dex.useDevPostgresPassword }}
+            {{- $devPostgres := include "logfire.devPostgres.values" . | fromJson }}
+            - name: DEX_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $devPostgres.fullnameOverride }}
+                  key: postgres-password
+            {{- end }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end}}
+          {{- with $dex.inlineSecrets }}
+          envFrom:
+            - secretRef:
+                name: {{ include "logfire.dex.inlineSecretsName" $ }}
+          {{- end }}
           {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           ports:
             - name: http
@@ -135,7 +149,7 @@ spec:
               path: /healthz/ready
               port: telemetry
           volumeMounts:
-            - name: config
+            - name: config-cm
               mountPath: /etc/dex
               readOnly: true
             {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "volumeName" "logfire-incluster-tls" "mountPath" "/etc/dex/tls") | nindent 12 }}
@@ -145,9 +159,9 @@ spec:
             {{- (get .Values $serviceName).volumeMounts  | toYaml | nindent 12 }}
             {{- end }}
       volumes:
-        - name: config
-          secret:
-            secretName: {{ include "logfire.dexSecretName" . }}
+        - name: config-cm
+          configMap:
+            name: {{ include "logfire.dexSecretName" . }}
         {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName "volumeName" "logfire-incluster-tls" "crtPath" "tls.crt" "keyPath" "tls.key") | nindent 8 }}
         - name: temp
           emptyDir: {}

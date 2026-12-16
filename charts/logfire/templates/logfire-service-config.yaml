@@ -12,13 +12,13 @@
 {{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}
 {{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
 apiVersion: v1
-kind: Secret
+kind: ConfigMap
 metadata:
   name: logfire-haproxy-config
   labels:
     {{- include "logfire.labels" . | nindent 4 }}
     app.kubernetes.io/component: logfire-haproxy-config
-stringData:
+data:
   haproxy.cfg: |+
     global
       daemon
@@ -82,9 +82,6 @@ stringData:
 
       # Backend paths. The path of each backend, for strict host checks and routing below.
       acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
-      {{- if (include "logfire.sourceMaps.enabled" .) }}
-      acl path_ingest path_beg -i /v1/sourcemaps/
-      {{- end }}
       acl path_query_v2 path /v2/query
       acl path_dex path_beg /auth-api
       acl path_backend path_reg -i ^/(ui-api|v1|api)/

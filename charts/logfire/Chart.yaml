@@ -1,9 +1,12 @@
 apiVersion: v2
-version: 0.16.5-rc.1
+version: 0.16.6-rc.1
 name: logfire
 description: Helm chart for self-hosted Pydantic Logfire
 
 appVersion: "9eb7b9fd"
+
+annotations:
+  logfire.pydantic.dev/releaseVersion: "v2026-12-07.01"
 
 dependencies:
   - name: cert-manager

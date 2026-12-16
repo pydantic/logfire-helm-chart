@@ -71,8 +71,35 @@ fall back to default.
 {{- end -}}
 
 {{- define "logfire.serviceVersion" -}}
-{{- include "logfire.serviceTag" (dict "Values" .root.Values "serviceName" .serviceName
+{{- include "logfire.serviceTag" (dict "Values" .root.Values "serviceName" (.imageTagOwner | default .serviceName)
     "Chart" .root.Chart) -}}
+{{- end -}}
+
+{{/*
+Platform release tag reported in `APP_VERSION` / `Logfire-Version`.
+
+Workloads running the chart's own `appVersion` images report `Chart.yaml`'s
+`annotations["logfire.pydantic.dev/releaseVersion"]` when present. Earlier charts (0.13.45 through
+0.16.4) defaulted `values.yaml` `releaseVersion` to the bundled tag, which `helm upgrade
+--reuse-values` carries forward across upgrades; reading the bundled release from `Chart.yaml`
+ensures upgrades advance `APP_VERSION` with `appVersion` instead of staying pinned to the initially
+installed chart's tag.
+
+When a workload overrides its image tag (`image.tag` or `<service>.image.tag`) to something other
+than `.Chart.AppVersion`, or when the chart carries no release annotation, an explicit
+`.Values.releaseVersion` is used if set, falling back to `logfire.serviceVersion`.
+*/}}
+{{- define "logfire.releaseVersion" -}}
+{{- $serviceVersion := include "logfire.serviceVersion" . -}}
+{{- $chartReleaseVersion := "" -}}
+{{- with .root.Chart.Annotations -}}
+  {{- $chartReleaseVersion = index . "logfire.pydantic.dev/releaseVersion" | default "" -}}
+{{- end -}}
+{{- if and $chartReleaseVersion (eq $serviceVersion .root.Chart.AppVersion) -}}
+  {{- $chartReleaseVersion -}}
+{{- else -}}
+  {{- .root.Values.releaseVersion | default $serviceVersion -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "logfire.otelResourceAttributes" -}}
@@ -420,7 +447,7 @@ The post-deploy migrations Job name hashes this output, so keep its whitespace s
 {{- end -}}
 {{- $trustedCa := include "logfire.trustedCa.enabled" (dict "ctx" $ctx "serviceName" $serviceName) -}}
 {{- $devInit := and $ctx.Values.dev.deployPostgres (not (has "check-db-ready" $userNames))
-    (has $serviceName (list "logfire-backend" "logfire-backend-auth" "logfire-source-maps" "logfire-worker"
+    (has $serviceName (list "logfire-backend" "logfire-backend-auth" "logfire-worker"
         "logfire-task-runner" "logfire-alert-runner" "logfire-dex" "logfire-backend-migrations"
         "logfire-backend-post-deploy-migrations" "logfire-ff-migrations" "logfire-ff-crud-api"
         "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"

@@ -84,7 +84,7 @@ spec:
           image: {{ include "logfire.imageRef" (dict "image" $haproxyImage "defaultRepository" "haproxy" "defaultTag" "3.4") }}
           imagePullPolicy: {{ default .Values.image.pullPolicy (get $haproxyImage "pullPolicy") | quote }}
           volumeMounts:
-            - name: logfire-haproxy-config
+            - name: logfire-haproxy-configmap
               mountPath: /usr/local/etc/haproxy/haproxy.cfg
               subPath: haproxy.cfg
               readOnly: true
@@ -123,9 +123,9 @@ spec:
       volumes:
         {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName "keyPath" "tls.crt.key") | nindent 8 }}
         {{- include "logfire.inClusterTls.caBundle.volume" (dict "ctx" .) | nindent 8 }}
-        - name: logfire-haproxy-config
-          secret:
-            secretName: logfire-haproxy-config
+        - name: logfire-haproxy-configmap
+          configMap:
+            name: logfire-haproxy-config
             items:
               - key: haproxy.cfg
                 path: haproxy.cfg

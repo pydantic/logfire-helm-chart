@@ -43,6 +43,12 @@ fails TLS verification. See the In-cluster HTTPS docs.
 {{- end }}
 
 For more information and documentation, visit: https://logfire.pydantic.dev/docs/
+{{- $dexInfo := include "logfire.dex.configAndSecrets" . | fromJson }}
+{{- if $dexInfo.inlineSecrets }}
+
+Note: Inline Dex credentials were extracted into Secret {{ include "logfire.dex.inlineSecretsName" . }}.
+For zero-Secret GitOps/Argo CD rendering, supply values via `logfire-dex.env` (`valueFrom`) and reference them with `$VAR` in storage/connectors/signer, `secretEnv` in `staticClients`, and `hashFromEnv` in `staticPasswords`.
+{{- end }}
 {{- $deprecated := (include "logfire.deprecatedKeys" . | fromJson).items }}
 {{- if $deprecated }}
 

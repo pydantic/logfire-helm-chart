@@ -21,12 +21,30 @@ const readYamlScalar = (content, key) => {
   return (match[1] ?? match[2] ?? match[3] ?? '').trim();
 };
 
+const readChartAnnotation = (content, key) => {
+  const blockMatch = content.match(/^annotations:\s*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*#.*\n?|[ \t]*\n)*)/m);
+  if (!blockMatch) return '';
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(
+    `^[ \\t]+(?:"${escaped}"|'${escaped}'|${escaped}):\\s*(?:"([^"]*)"|'([^']*)'|([^\\s#]+(?:[ \\t]+[^\\s#]+)*))\\s*(?:#.*)?$`,
+    'm',
+  );
+  const match = blockMatch[1].match(pattern);
+  if (!match) return '';
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+};
+
 const chartYaml = fs.readFileSync(path.join(repo, 'charts/logfire/Chart.yaml'), 'utf8');
 const chartVersion = readYamlScalar(chartYaml, 'version');
 const appVersion = readYamlScalar(chartYaml, 'appVersion');
 const chartDescription = readYamlScalar(chartYaml, 'description');
 const valuesYaml = fs.readFileSync(path.join(repo, 'charts/logfire/values.yaml'), 'utf8');
-const releaseVersion = readYamlScalar(valuesYaml, 'releaseVersion');
+assert.equal(
+  readYamlScalar(valuesYaml, 'releaseVersion'),
+  '',
+  'charts/logfire/values.yaml must keep releaseVersion empty so helm upgrade --reuse-values does not pin older tags; set Chart.yaml annotations["logfire.pydantic.dev/releaseVersion"] instead',
+);
+const releaseVersion = readChartAnnotation(chartYaml, 'logfire.pydantic.dev/releaseVersion');
 
 const expectedMetadata = [
   `**Chart:** \`${chartVersion}\``,
@@ -323,8 +341,22 @@ async function checkMinimalReleasePrAndFallbacks() {
   console.log('PASS minimal release PR rollup, error fallback, retry healing, and existing body preservation');
 }
 
+function checkChartAnnotationParser() {
+  const cases = [
+    ['annotations:\n  logfire.pydantic.dev/releaseVersion: "v2026-12-01.01"\n', 'v2026-12-01.01'],
+    ['annotations:\n# column-0 comment\n  "logfire.pydantic.dev/releaseVersion": \'v2026-12-02.01\' # trailing\n', 'v2026-12-02.01'],
+    ['annotations:\n  other: foo\ndependencies:\n  - name: cert-manager\n', ''],
+    ['apiVersion: v2\nversion: 0.16.4\n', ''],
+  ];
+  for (const [sample, expected] of cases) {
+    assert.equal(readChartAnnotation(sample, 'logfire.pydantic.dev/releaseVersion'), expected);
+  }
+  console.log('PASS Chart.yaml annotation parser cases');
+}
+
 (async () => {
   process.chdir(repo);
+  checkChartAnnotationParser();
   for (const summary of [
     'Normal release prose.',
     'Keep the literal replacement examples $& and $$ in the docs.',

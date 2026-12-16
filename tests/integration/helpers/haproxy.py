@@ -1,6 +1,6 @@
 """Run the chart's rendered HAProxy in front of a stub upstream, with no cluster.
 
-`running_proxy(values)` renders the `logfire-haproxy-config` Secret for the CI values plus `values`,
+`running_proxy(values)` renders the `logfire-haproxy-config` ConfigMap for the CI values plus `values`,
 points every backend at one stub that records its requests, and runs the pinned HAProxy image with
 `docker`. The stub answers 200, or a 307 whose `Location` is the request's `X-Stub-Location`.
 """
@@ -74,7 +74,7 @@ def render_config(values: dict | None) -> str:
     rendered = subprocess.run(
         command, input=json.dumps(values or {}), check=True, capture_output=True, text=True, timeout=60
     ).stdout
-    return yaml.safe_load(rendered)["stringData"]["haproxy.cfg"]
+    return yaml.safe_load(rendered)["data"]["haproxy.cfg"]
 
 
 def _against_stub(config: str, proxy_port: int, upstream_port: int) -> str:

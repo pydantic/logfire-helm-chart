@@ -300,12 +300,11 @@ Run at least two `logfire-opamp` pods so agents have somewhere to reconnect duri
 The `small`, `standard`, and `large` sizing presets run two `logfire-opamp` pods and autoscale `logfire-fleet-control` from two; `tiny` runs one of each.
 `logfire-opamp` has a fixed replica count rather than an autoscaler, because a scale-down closes the stopped pod's sockets.
 
-## AI Gateway, Remote MCP & Source Maps
+## AI Gateway & Remote MCP
 
 These optional services are off by default and deploy their own workloads when enabled (mirror their images if using a private registry):
 
 * **AI Gateway (`aiGateway.enabled: true`):** deploys `logfire-ai-gateway` behind `/proxy`. Configure encryption/internal secrets via `aiGateway.existingSecret` and optional OAuth under `aiGateway.oauth.*`.
 * **Remote MCP (`mcp.enabled: true`):** deploys `logfire-remote-mcp` behind `/mcp` using `public.hostname` for MCP OAuth.
-* **Source maps (`sourceMaps.enabled: true`):** deploys `logfire-source-maps` for JavaScript source map upload and symbolication.
 
-See [Values](../README.md#values) for workload overrides (`logfire-ai-gateway`, `logfire-remote-mcp`, `logfire-source-maps`).
+See [Values](../README.md#values) for workload overrides (`logfire-ai-gateway`, `logfire-remote-mcp`).

@@ -30,7 +30,11 @@ integrations:
           key: signing-secret
 ```
 
-Dex reads `$VAR` references in `logfire-dex.config` from `logfire-dex.env`, which also accepts `valueFrom`.
+Dex renders `<release>-dex-config` as a `ConfigMap` (and `logfire-haproxy-config` is likewise a `ConfigMap`).
+Dex reads `$VAR` references in `logfire-dex.config` (`storage`, `connectors`, and `signer`) from `logfire-dex.env`, which also accepts `valueFrom`; for `staticClients` and `staticPasswords`, use Dex's `secretEnv` and `hashFromEnv` fields instead of `secret` and `hash`.
+Any literal credentials left in `logfire-dex.config` (storage password, `signer.config.token`, `staticClients[].secret`, `staticPasswords[].hash`, or connector secrets) are automatically extracted into a `<release>-dex-inline-secrets` `Secret` mounted via `envFrom`. Note that composite `$VAR` expressions (e.g. `prefix_${VAR}`) should be assembled in the env var value rather than inline.
+When all Dex credentials use `$VAR` / `secretEnv` / `hashFromEnv` + `logfire-dex.env` (`valueFrom`) alongside the chart's existing-Secret options (and `dev.deployPostgres: false`, `dev.deployRustfs: false`, `redis.bundled.enabled: false`), the chart emits **0 `kind: Secret`** manifests—ready for least-privilege Argo CD deployments.
+On upgrades from earlier releases under Argo CD with `Prune=false`, delete the superseded `Secret/logfire-haproxy-config` and `Secret/<release>-dex-config` after rollout (`helm upgrade` removes them automatically).
 The collector works the same way for `telemetry.collector.extraExporters`, `extraProcessors`, and `extraPipelines`, which the chart writes into a ConfigMap as given.
 Write `${env:VAR}` there and set `VAR` in `logfire-otel-collector.env`:
 

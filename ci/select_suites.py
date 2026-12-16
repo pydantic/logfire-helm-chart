@@ -25,14 +25,17 @@ NON_CLUSTER_EXACT = {
     'LICENSE',
     'tests/integration/README.md',
     'tests/integration/test_haproxy_edge.py',
+    'tests/integration/test_otel_collector_scrubbing.py',
     'ci/check-release-notes.cjs',
     'ci/chart_docs_only.py',
     'ci/test_chart_docs_only.py',
+    'ci/test_prepare_kind.py',
     'ci/test_select_suites.py',
 }
 NON_CLUSTER_PREFIXES = (
     'charts/logfire/tests/',
     'docs/',
+    '.cursor/',
     '.github/ISSUE_TEMPLATE/',
 )
 ISTIO_EXACT = {
@@ -61,7 +64,7 @@ def _chart_yaml_runtime_changed(before: str, after: str) -> bool:
         return True
     if not isinstance(old, dict) or not isinstance(new, dict):
         return True
-    runtime_keys = ('appVersion', 'dependencies', 'kubeVersion', 'apiVersion')
+    runtime_keys = ('appVersion', 'annotations', 'dependencies', 'kubeVersion', 'apiVersion')
     return any(old.get(k) != new.get(k) for k in runtime_keys)
 
 

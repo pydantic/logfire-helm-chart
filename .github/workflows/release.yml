@@ -116,6 +116,19 @@ jobs:
               return (match[1] ?? match[2] ?? match[3] ?? '').trim();
             };
 
+            const readChartAnnotation = (content, key) => {
+              const blockMatch = content.match(/^annotations:\s*(?:#.*)?\n((?:[ \t]+.*\n?|[ \t]*#.*\n?|[ \t]*\n)*)/m);
+              if (!blockMatch) return '';
+              const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const pattern = new RegExp(
+                `^[ \\t]+(?:"${escaped}"|'${escaped}'|${escaped}):\\s*(?:"([^"]*)"|'([^']*)'|([^\\s#]+(?:[ \\t]+[^\\s#]+)*))\\s*(?:#.*)?$`,
+                'm',
+              );
+              const match = blockMatch[1].match(pattern);
+              if (!match) return '';
+              return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+            };
+
             const chartYaml = fs.readFileSync('charts/logfire/Chart.yaml', 'utf8');
             const version = readYamlScalar(chartYaml, 'version');
             if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][^\s]+)?$/.test(version)) {
@@ -129,7 +142,9 @@ jobs:
             const valuesYaml = fs.existsSync('charts/logfire/values.yaml')
               ? fs.readFileSync('charts/logfire/values.yaml', 'utf8')
               : '';
-            const releaseVersion = readYamlScalar(valuesYaml, 'releaseVersion');
+            const releaseVersion =
+              readChartAnnotation(chartYaml, 'logfire.pydantic.dev/releaseVersion') ||
+              readYamlScalar(valuesYaml, 'releaseVersion');
 
             const owner = context.repo.owner;
             const repo = context.repo.repo;

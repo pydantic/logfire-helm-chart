@@ -36,3 +36,53 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].command
           value: ["python", "-m", "logfire_db.migrations.main"]
+
+  - it: inherits logfire-backend.image.tag when logfire-backend-migrations.image.tag is unset
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":local-backend$"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: local-backend
+
+  - it: honors an explicit logfire-backend-migrations.image.tag over logfire-backend.image.tag
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+      logfire-backend-migrations:
+        image:
+          tag: pinned-migrations
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":pinned-migrations$"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: pinned-migrations
+
+  - it: falls back safely when logfire-backend-migrations.image is explicitly null
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+      logfire-backend-migrations:
+        image: null
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":local-backend$"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: local-backend

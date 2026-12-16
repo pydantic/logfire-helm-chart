@@ -14,7 +14,9 @@ Each Job replaces a failed pod at most twice (`backoffLimit: 2`). So a node scal
 eviction does not fail the Job. A crash repeats at most twice. The deadline is on the Job, so a
 replacement pod gets no new budget.
 
-The image is the image of `logfire-backend-migrations`, so both jobs apply the same migration list.
+The image tag resolves in order: `logfire-backend-post-deploy-migrations.image.tag`, then
+`logfire-backend-migrations.image.tag`, falling back to `logfire-backend.image.tag` (and then
+`image.tag` / `Chart.AppVersion`) so both migration jobs track the backend image by default.
 */}}
 {{- $serviceName := "logfire-backend-post-deploy-migrations" }}
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
@@ -68,6 +70,12 @@ spec:
 {{- define "logfire.backendPostDeployMigrations.podTemplate" -}}
 {{- $ctx := .ctx -}}
 {{- $serviceName := .serviceName -}}
+{{- $imageTagOwner := "logfire-backend" -}}
+{{- if ((index $ctx.Values $serviceName | default dict).image | default dict).tag -}}
+  {{- $imageTagOwner = $serviceName -}}
+{{- else if ((index $ctx.Values "logfire-backend-migrations" | default dict).image | default dict).tag -}}
+  {{- $imageTagOwner = "logfire-backend-migrations" -}}
+{{- end -}}
 metadata:
   labels:
     {{- include "logfire.selectorLabels" $ctx | nindent 4 }}
@@ -87,7 +95,7 @@ spec:
   {{- include "logfire.securityContext" (include "logfire.podSecurityContext" $ctx | fromJson) | nindent 2 }}
   containers:
     - name: {{ $serviceName }}
-      image: '{{ $ctx.Values.image.repository | default "" }}{{ include "logfire.pythonImage" (dict "Values" $ctx.Values "key" "backendImage") }}:{{ include "logfire.serviceTag" (dict "Values" $ctx.Values "serviceName" "logfire-backend-migrations" "Chart" $ctx.Chart) }}'
+      image: '{{ $ctx.Values.image.repository | default "" }}{{ include "logfire.pythonImage" (dict "Values" $ctx.Values "key" "backendImage") }}:{{ include "logfire.serviceTag" (dict "Values" $ctx.Values "serviceName" $imageTagOwner "Chart" $ctx.Chart) }}'
       imagePullPolicy: "{{ $ctx.Values.image.pullPolicy }}"
       {{- include "logfire.securityContext" .containerSecurityContext | nindent 6 }}
       command:
@@ -97,7 +105,7 @@ spec:
       env:
         - name: LOGFIRE_SEND_TO_LOGFIRE
           value: "false"
-        {{- include "logfire.otlpExporterEnv" (dict "root" $ctx "serviceName" $serviceName "codeWorkDir" "/app") | nindent 8 }}
+        {{- include "logfire.otlpExporterEnv" (dict "root" $ctx "serviceName" $serviceName "imageTagOwner" $imageTagOwner "codeWorkDir" "/app") | nindent 8 }}
         - name: ON_PREM
           value: "true"
         - name: CRUD_PG_DSN
