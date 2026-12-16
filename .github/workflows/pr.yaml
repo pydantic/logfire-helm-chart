@@ -183,6 +183,8 @@ jobs:
         uses: helm/kind-action@v1
         with:
           config: 'ci/kind.yaml'
+          # The default node image of kind v0.31.0, from Google's public mirror of Docker Hub.
+          node_image: mirror.gcr.io/kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f
 
       - name: Verify image pull concurrency
         shell: bash
