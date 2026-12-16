@@ -23,7 +23,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
 
 | Chart version | Platform release (`appVersion`) | Direct upgrade from | Required stop? | `helm rollback` supported? | Summary of upgrade gate / breaking change |
 | --- | --- | --- | --- | --- | --- |
-| **`0.16.6`** *(rc)* | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **No** (restore `crud` DB backup) | Pre-upgrade migrations drop `crud` columns/plan values read by `<= 0.16.5` (~20s quiet window); `logfire-admin-totp-secret` must be ≥ 16 base32 chars; frontend requires matching image (`render-app-config.sh`). |
+| **`0.16.6`** *(rc)* | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **No** (restore `crud` DB backup) | Pre-upgrade migrations drop `crud` columns/plan values read by `<= 0.16.5` (~1–3m quiet window on multi-replica clusters); `logfire-admin-totp-secret` must be ≥ 16 base32 chars; frontend requires matching image (`render-app-config.sh`). |
 | **`0.16.5`** | `v2026-11-27.03` (`ccb9c5cf`) | `0.15.4`, `0.16.x` | Recommended | Yes (to `0.15.4` or `0.16.x`) | Last reversible `0.16` checkpoint before `0.16.6`. Adds `0.16` domain values API (`0.15` keys still work with `NOTES.txt` warnings), distroless Python images, tightened HAProxy edge rules, and HAProxy/Dex ConfigMaps. |
 | **`0.15.4`** | `v2026-11-20.01` (`9f15587a`) | `0.14.3+`, `0.15.x` | **Yes** (from `<= 0.15.3`) | **No** to `<= 0.14.x`; `helm rollback` only to `0.15.3` | Retires `python-prod` (moves to per-service Python images + `logfire-alert-runner-prod`); removes `serviceAccountName`, `ingress.hostname`, `rateLimits`, `istio.disableSidecarOnKnownWorkloads`; adds post-deploy migration Job. Required before `0.16.x` drops a FusionFire column read by `<= 0.15.3`. |
 | **`0.14.5`** | `v2026-10-23.01` (`b8d349fa`) | `0.13.47`, `0.14.x` | Recommended | Within `0.14.4`–`0.14.5` | Replaces `logfire-ff-cache-byte` with `logfire-ff-bcache` (`bcache` image); switches containers to non-root & read-only rootfs; requires `smtp.fromAddress` when `smtp.host` is set; HAProxy sets upstream `Host` to internal service name; native Istio sidecars. |
@@ -56,7 +56,8 @@ Follow these stops in order starting from your current chart version. **Bold** s
 
 ### Hop 2: `0.13.47` → `0.14.5` (Recommended stop)
 
-1. **Breaking values changes (chart render fails if not updated):**
+1. **Breaking values & DB checks (chart render or migration fails if missed):**
+   - Ensure `intarray` is installed **only** on the `ff` database, not on `crud` (if present on `crud`, `add_scheduled_query_run_weekdays` fails with `operator is not unique: smallint[] <@ smallint[]`; run `DROP EXTENSION IF EXISTS intarray;` on `crud`).
    - Move any `logfire-ff-cache-byte.*` settings to **`logfire-ff-bcache.*`** (`scratchVolume` / `cacheDiskCapacity` → `logfire-ff-bcache.disk.storage`, default `32Gi`; `clientSideRouting.zoneAware` → `logfire-ff-bcache.topology.zoneAware`).
    - If `smtp.host` is configured, set **`smtp.fromAddress`** (cannot use `pydantic.dev`).
    - Do **not** override `logfire-ff-ingest.podSecurityContext.fsGroupChangePolicy` to `OnRootMismatch` during this hop: `0.14.0+` sets `Always` so kubelet repairs root-owned spool files from `0.13.x` as containers switch to non-root.
@@ -90,7 +91,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
 2. **Runtime & edge changes:**
    - **Distroless Python images:** no shell in Python containers (`kubectl exec ... sh` no longer works; use `kubectl debug`). Clusters older than Kubernetes 1.30 lose shell `preStop` sleep hooks on non-FusionFire pods.
    - **HAProxy edge rules:** exact-origin CORS only, unconditional `X-Forwarded-Host` from `Host`, `:port` hostnames rejected when `ingress.enabled` or `gateway.enabled` is true.
-   - **HAProxy & Dex ConfigMaps (`0.16.5`):** `logfire-haproxy-config` and `<release>-dex-config` move from `Secret` to `ConfigMap`. **Argo CD users with `Prune=false`** should delete the superseded `Secret/logfire-haproxy-config` and `Secret/<release>-dex-config` after rollout. Remove `DEX_EXPAND_ENV=false` and replace `$VAR` inside `staticClients[].secret` / `staticPasswords[].hash` with `secretEnv` / `hashFromEnv`.
+   - **HAProxy & Dex ConfigMaps (`0.16.5`):** `logfire-haproxy-config` and `<fullname>-dex-config` (e.g. `<release>-logfire-dex-config`) move from `Secret` to `ConfigMap`. **Argo CD users with `Prune=false`** should delete the superseded `Secret/logfire-haproxy-config` and `Secret/<fullname>-dex-config` after rollout. Remove `DEX_EXPAND_ENV=false` and replace `$VAR` inside `staticClients[].secret` / `staticPasswords[].hash` with `secretEnv` / `hashFromEnv`.
    - **Optional Fleet (`fleet.enabled: true`):** add `logfire-fleet-transport-token` (≥ 32 chars) to `existingSecret`, mirror `logfire-opamp` and `logfire-fleet-control-prod`, and add their TLS Secrets if using `inClusterTls.certs.mode=existingSecrets`.
 3. **Rollback boundary:** FusionFire `0.16.x` drops a column read by `<= 0.15.3`. **Only roll back to `0.15.4`**, never `<= 0.15.3`.
 
@@ -101,7 +102,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
    ```sh
    kubectl get secret <name> -o jsonpath='{.data.logfire-admin-totp-secret}' | base64 -d | tr -d '=' | wc -c
    ```
-3. **Upgrade during a quiet window:** While backend pods roll (~20s), the organization list and read-token queries can briefly return HTTP 500 and usage counters may briefly under-report. Ingest is unaffected; avoid creating new organizations until the rollout completes.
+3. **Upgrade during a quiet window:** While `logfire-backend` and `logfire-backend-auth` pods roll (~1–3 minutes on multi-replica clusters), organization list and read-token queries can return HTTP 500, uncached write-token ingest requests can briefly return HTTP 503 (retried automatically by OTel SDKs), and usage counters may briefly under-report. Avoid creating new organizations until the rollout completes.
 4. **Images:** Mirror `f500c58a` images. Do not pin an older `logfire-frontend-service` image tag (container startup now runs `sh /docker-entrypoint.d/render-app-config.sh`).
 
 ---
