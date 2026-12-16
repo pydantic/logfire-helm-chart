@@ -10,3 +10,6 @@ nodes:
   extraMounts:
   - containerPath: /var/lib/kubelet/config.json
     hostPath: ./config.json
+  - containerPath: /etc/containerd/certs.d/docker.io
+    hostPath: ./ci/containerd/docker.io
+    readOnly: true

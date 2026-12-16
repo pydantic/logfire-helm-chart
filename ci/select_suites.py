@@ -43,6 +43,7 @@ ISTIO_EXACT = {
     '.github/workflows/pr.yaml',
     'ci/run-kind-tests.sh',
     'ci/kind.yaml',
+    'ci/containerd/docker.io/hosts.toml',
 }
 ISTIO_PREFIXES = (
     'charts/logfire/templates/',

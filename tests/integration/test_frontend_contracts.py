@@ -44,6 +44,20 @@ async def test_app_documents_allow_the_pinned_editor_policies(client: httpx.Asyn
     assert "allow-duplicates" not in policy["trusted-types"]
 
 
+@pytest.mark.parametrize(
+    "path", ["/", "/index.html", "/synthetic-org/synthetic-project", "/auth/oauth-consent", "/public-trace/synthetic"]
+)
+async def test_app_documents_carry_the_runtime_config(client: httpx.AsyncClient, path: str) -> None:
+    config = await client.get("/config.1.js")
+    assert config.status_code == 200, config.text
+    response = await client.get(path)
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    inline = re.search(r'<script id="runtime-config">(.*?)</script>', response.text, re.DOTALL)
+    assert inline is not None
+    assert inline[1].strip() == config.text.replace("<", r"\u003c").strip()
+
+
 async def test_built_enhanced_view_worker_receives_its_network_restrictions(client: httpx.AsyncClient) -> None:
     manifest = await client.get("/frontend-assets.txt")
     assert manifest.status_code == 200, manifest.text
@@ -52,9 +66,9 @@ async def test_built_enhanced_view_worker_receives_its_network_restrictions(clie
     response = await client.get(f"/{workers[0].lstrip('/')}")
     assert response.status_code == 200, response.text
     policy = _policy(response)
-    assert policy["script-src"] == ["blob:"]
+    assert policy["script-src"] == ["data:"]
     assert policy["connect-src"] == ["'none'"]
-    assert policy["worker-src"] == ["'none'"]
+    assert policy["worker-src"] == ["data:"]
 
 
 
