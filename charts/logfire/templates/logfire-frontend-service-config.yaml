@@ -305,13 +305,15 @@ data:
                 add_header X-Content-Type-Options "nosniff" always;
             }
 
-            location /genai-prices/data.json {
-              rewrite /genai-prices/data.json /pydantic/genai-prices/main/prices/new_data/v2/data.json  break;
-              proxy_pass https://raw.githubusercontent.com;
-              proxy_redirect off;
-
-              add_header X-Content-Type-Options "nosniff" always;
+            # Older frontends expect a provider array. The v3 feed includes unit definitions.
+            {{- range $path, $version := dict "/genai-prices/data.json" "v2" "/genai-prices/v3/data.json" "v3" }}
+            location = {{ $path }} {
+                proxy_pass https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/{{ $version }}/data.json;
+                proxy_pass_request_headers off;
+                proxy_redirect off;
+                add_header X-Content-Type-Options "nosniff" always;
             }
+            {{- end }}
 
             # OAuth consent/device screens render third-party OAuth client logos.
             location ~ ^/auth/(oauth-consent|oauth-device)$ {
