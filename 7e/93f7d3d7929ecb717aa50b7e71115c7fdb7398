@@ -1,0 +1,19 @@
+charts/logfire/templates/logfire-frontend-service-config.yaml
+  s_ccbdf5043d38dc::t_5ed05212a67891 308-314,316
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7e93f7d3d7929ecb717aa50b7e71115c7fdb7398",
+  "prompts": {},
+  "sessions": {
+    "s_ccbdf5043d38dc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27f05-3f2d-7540-8009-4711156b731c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Alex Hall <alex.mojaki@gmail.com>"
+    }
+  }
+}
