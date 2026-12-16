@@ -52,9 +52,9 @@ async def test_built_enhanced_view_worker_receives_its_network_restrictions(clie
     response = await client.get(f"/{workers[0].lstrip('/')}")
     assert response.status_code == 200, response.text
     policy = _policy(response)
-    assert policy["script-src"] == ["blob:"]
+    assert policy["script-src"] == ["data:"]
     assert policy["connect-src"] == ["'none'"]
-    assert policy["worker-src"] == ["'none'"]
+    assert policy["worker-src"] == ["data:"]
 
 
 

@@ -190,13 +190,14 @@ data:
             }
             {{- end }}
 
-            # Enhanced JSON view render worker. This worker executes saved/transpiled
-            # view code, so it gets a tighter policy than the main app chunks.
+            # Enhanced JSON view render worker. It starts the renderer in a nested `data:`
+            # worker, which has an opaque origin and inherits this policy. The renderer imports
+            # saved view code as `data:` modules, and `connect-src 'none'` blocks its requests.
             location ~ "^/assets/safe-render-.+\.js$" {
                 expires 30d;
                 add_header X-Content-Type-Options "nosniff" always;
                 add_header Cache-Control "public, max-age=2592000";
-                add_header Content-Security-Policy "default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'; child-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'; frame-ancestors 'none';" always;
+                add_header Content-Security-Policy "default-src 'none'; script-src data:; connect-src 'none'; worker-src data:; child-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'; frame-ancestors 'none';" always;
             }
 
             # Custom panels static assets - must come before general static assets
