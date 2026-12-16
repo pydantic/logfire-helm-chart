@@ -12,6 +12,7 @@ import gzip
 import json
 import os
 import subprocess
+import time
 
 import httpx
 import pytest
@@ -20,11 +21,13 @@ pytestmark = pytest.mark.anyio
 
 ORG = "logfire-meta"
 
-# One rrweb-style event with the only field the ingest route requires.
-_EVENT = {"type": 4, "timestamp": 1_700_000_000_000, "data": {"href": "https://app.example/"}}
+
+def _event(href: str = "https://app.example/") -> dict[str, object]:
+    """One rrweb-style event with a fresh timestamp within the backend's 24-hour ingest window."""
+    return {"type": 4, "timestamp": int(time.time() * 1000), "data": {"href": href}}
 
 
-def _gzipped_envelope(event: dict[str, object] = _EVENT) -> bytes:
+def _gzipped_envelope(event: dict[str, object]) -> bytes:
     """The envelope the browser SDK sends: one gzipped chunk."""
     envelope = {
         "version": 1,
@@ -43,7 +46,7 @@ def _gzipped_envelope(event: dict[str, object] = _EVENT) -> bytes:
 
 
 async def _upload_chunk(
-    client: httpx.AsyncClient, write_token: str, session_id: str, event: dict[str, object] = _EVENT
+    client: httpx.AsyncClient, write_token: str, session_id: str, event: dict[str, object]
 ) -> httpx.Response:
     return await client.post(
         f"/v1/replay/{session_id}",
@@ -76,14 +79,15 @@ async def test_replay_chunk_round_trips_through_the_object_store(
     assertion is on the served events rather than on the status codes.
     """
     session_id = "helm-it-replay"
-    uploaded = await _upload_chunk(client, write_token, session_id)
+    event = _event()
+    uploaded = await _upload_chunk(client, write_token, session_id, event)
     assert uploaded.is_success, uploaded.text
 
     served = await _read_chunk(client, meta_frontend_token, project, session_id)
     assert served.is_success, served.text
     # The playback route answers the stored gzip blob, which httpx decodes transparently.
     body = json.loads(served.content)
-    assert body["events"] == [_EVENT], body
+    assert body["events"] == [event], body
 
 
 async def test_a_second_writer_cannot_replace_a_chunk(
@@ -95,17 +99,18 @@ async def test_a_second_writer_cannot_replace_a_chunk(
     would replace the first writer's recording and the playback would show the loser's events.
     """
     session_id = "helm-it-replay-conflict"
-    first = await _upload_chunk(client, write_token, session_id)
+    event = _event()
+    first = await _upload_chunk(client, write_token, session_id, event)
     assert first.is_success, first.text
 
     conflicting = await _upload_chunk(
-        client, write_token, session_id, event={**_EVENT, "data": {"href": "https://app.example/other"}}
+        client, write_token, session_id, event={**event, "data": {"href": "https://app.example/other"}}
     )
     assert conflicting.status_code == 409, conflicting.text
 
     served = await _read_chunk(client, meta_frontend_token, project, session_id)
     assert served.is_success, served.text
-    assert json.loads(served.content)["events"] == [_EVENT]
+    assert json.loads(served.content)["events"] == [event]
 
 
 async def test_replay_chunk_survives_a_backend_restart(
@@ -118,7 +123,8 @@ async def test_replay_chunk_survives_a_backend_restart(
     the two storage paths apart.
     """
     session_id = "helm-it-replay-restart"
-    uploaded = await _upload_chunk(client, write_token, session_id)
+    event = _event()
+    uploaded = await _upload_chunk(client, write_token, session_id, event)
     assert uploaded.is_success, uploaded.text
 
     context = os.environ.get("LOGFIRE_TEST_KUBE_CONTEXT")
@@ -152,7 +158,7 @@ async def test_replay_chunk_survives_a_backend_restart(
 
     served = await _read_chunk(client, meta_frontend_token, project, session_id)
     assert served.is_success, served.text
-    assert json.loads(served.content)["events"] == [_EVENT]
+    assert json.loads(served.content)["events"] == [event]
 
 
 async def test_replay_frame_is_served_under_the_strict_frame_policy(client: httpx.AsyncClient) -> None:
