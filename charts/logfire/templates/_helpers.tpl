@@ -453,7 +453,8 @@ The post-deploy migrations Job name hashes this output, so keep its whitespace s
         "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
         "logfire-ff-compaction-worker" "logfire-ff-query-api" "logfire-ff-query-worker"
         "logfire-ff-ingest" "logfire-ff-ingest-processor" "logfire-ai-gateway"
-        "logfire-remote-mcp" "logfire-fleet-control")) -}}
+        "logfire-remote-mcp" "logfire-fleet-control" "logfire-ff-debug-artifacts"
+        "logfire-ff-debug-artifacts-migrations")) -}}
 {{- $absurdInit := and (eq $serviceName "logfire-task-runner")
     (not (has "wait-for-absurd-schema" $userNames)) -}}
 {{- if or $trustedCa $devInit $userInit $absurdInit -}}

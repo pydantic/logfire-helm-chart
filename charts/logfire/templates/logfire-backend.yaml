@@ -262,6 +262,10 @@
               value: "{{ include "logfire.scheme" . }}://logfire-ff-ingest-processor"
             - name: FUSIONFIRE_INGEST_PORT
               value: "{{ include "logfire.port" (dict "port" 8012 "root" .) }}"
+            {{- if include "logfire.debugArtifacts.enabled" . | eq "true" }}
+            - name: FUSIONFIRE_DEBUG_ARTIFACTS_URL
+              value: "{{ include "logfire.scheme" . }}://logfire-ff-debug-artifacts:{{ include "logfire.port" (dict "port" 8015 "root" .) }}"
+            {{- end }}
             - name: FUSIONFIRE_CRUD_HOST
               value: "{{ include "logfire.scheme" . }}://logfire-ff-crud-api"
             - name: FUSIONFIRE_CRUD_PORT

@@ -51,7 +51,7 @@ The other in-cluster TLS clients are unaffected. They trust `LOGFIRE_CA_PATH` ex
     "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"
     "logfire-ff-crud-api" "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
-    "logfire-ff-compaction-worker"))
+    "logfire-ff-compaction-worker" "logfire-ff-debug-artifacts"))
     (or (dig "existingConfigMap" "name" "" $trusted) (dig "existingSecret" "name" "" $trusted)) -}}
   {{- $sources = append $sources (dict "bundle" $trusted "path" "trusted-ca.crt") -}}
 {{- end -}}

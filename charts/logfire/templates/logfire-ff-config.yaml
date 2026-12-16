@@ -101,3 +101,7 @@ data:
   FF_INGEST_MAX_TIME_SKEW: "120s"
   FF_INGEST_MAX_FUTURE_TIME_DRIFT: "1h"
   FF_INGEST_MAX_PAST_TIME_DRIFT: "24h"
+{{- if include "logfire.debugArtifacts.enabled" . | eq "true" }}
+  FF_DEBUG_ARTIFACTS_ENABLED: "true"
+  FF_DEBUG_ARTIFACTS_OBJECT_STORE_URI: {{ include "logfire.featureObjectStoreUri" (dict "root" . "value" "debugArtifactsUri" "suffix" "debug-artifacts") | quote }}
+{{- end }}

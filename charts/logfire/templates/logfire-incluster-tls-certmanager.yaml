@@ -29,6 +29,9 @@
 {{- if (include "logfire.aiGateway.enabled" .) }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-ai-gateway") }}
 {{- end -}}
+{{- if (include "logfire.debugArtifacts.enabled" . | eq "true") }}
+{{- $certServices = append $certServices (dict "serviceName" "logfire-ff-debug-artifacts") }}
+{{- end -}}
 {{- if (include "logfire.fleet.enabled" . | eq "true") }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-opamp") }}
 {{- $certServices = append $certServices (dict "serviceName" "logfire-fleet-control") }}

@@ -313,3 +313,47 @@ default applies. Args: Values, serviceName, ladder (true for the workers).
   value: "5"
 {{- end }}
 {{- end -}}
+
+{{/*
+"true" when the experimental debug-artifacts service is on, else "false".
+*/}}
+{{- define "logfire.debugArtifacts.enabled" -}}
+{{- dig "enabled" false (.Values.debugArtifacts | default dict) | toString -}}
+{{- end -}}
+
+{{/*
+The URL of the internal listener of `logfire-ff-debug-artifacts`. The ingest processor sends source
+map compiles there, and the query pods send profile symbolization there.
+*/}}
+{{- define "logfire.debugArtifacts.internalUrl" -}}
+{{- printf "%s://logfire-ff-debug-artifacts:%v" (include "logfire.scheme" .)
+    (dig "internalPort" 8444 (.Values.debugArtifacts | default dict)) -}}
+{{- end -}}
+
+{{/*
+The env of a caller of the internal listener of `logfire-ff-debug-artifacts`. It is empty when the
+service is off, so a query pod leaves native frames unresolved. With in-cluster TLS, the listener
+requires a client certificate, so the caller presents its own service certificate.
+
+Pass (dict "ctx" . "role" "processor") or (dict "ctx" . "role" "query").
+*/}}
+{{- define "logfire.debugArtifacts.callerEnv" -}}
+{{- $ctx := .ctx -}}
+{{- if include "logfire.debugArtifacts.enabled" $ctx | eq "true" -}}
+{{- if eq .role "processor" }}
+- name: FF_SOURCE_MAPS_COMPILER_URL
+  value: {{ include "logfire.debugArtifacts.internalUrl" $ctx | quote }}
+{{- else if eq .role "query" }}
+- name: FF_DEBUG_ARTIFACTS_INTERNAL_URL
+  value: {{ include "logfire.debugArtifacts.internalUrl" $ctx | quote }}
+{{- else }}
+{{- fail (printf "logfire.debugArtifacts.callerEnv: unknown role %q" .role) }}
+{{- end }}
+{{- if include "logfire.inClusterTls.enabled" $ctx | eq "true" }}
+- name: FF_TLS_CLIENT_CERT_PATH
+  value: /etc/tls/tls.crt
+- name: FF_TLS_CLIENT_KEY_PATH
+  value: /etc/tls/tls.key
+{{- end }}
+{{- end -}}
+{{- end -}}

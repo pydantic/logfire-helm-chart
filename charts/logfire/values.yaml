@@ -1039,6 +1039,72 @@ logfire-ff-ingest-processor:
   #   maxUnavailable: 1
   #   minAvailable: 1
 
+# -- Experimental: source maps and native debug symbols. Operators opt in. When this is off, the
+# chart deploys no debug-artifacts workload, migration Job or route, and no other workload points at
+# it. Query workers then leave native profile frames unresolved, and the UI answers 404 for source
+# map resolution. When it is on, the chart deploys `logfire-ff-debug-artifacts`, runs the migrations
+# of its `debug_artifacts` schema in the crud database, and stores the uploads under
+# `objectStore.debugArtifactsUri`.
+debugArtifacts:
+  # -- Deploy the debug-artifacts service and wire ingest, query and the backend to it.
+  enabled: false
+  nativeUploads:
+    # -- Also route native symbol uploads (`/v1/debug-artifacts/native/`) to the service. Without
+    # it, only the source map upload paths are public. A native upload can take up to 4GiB and
+    # hold a pod for 20 minutes, so give the pod more memory and spool before you turn it on.
+    enabled: false
+  # -- The port of the internal compile and symbolization routes. Only the ingest processor, the
+  # query pods and the debug-artifacts pods may reach it. With in-cluster TLS, the listener also
+  # requires a client certificate.
+  internalPort: 8444
+  # -- The NetworkPolicy that limits the internal port to the ingest processor, the query pods and
+  # the debug-artifacts pods. Keep it on unless your CNI does not enforce NetworkPolicy and you
+  # restrict the port in another way.
+  networkPolicy:
+    enabled: true
+  # -- The upload spool of each pod. The service writes each upload and its compressed copy
+  # there, and a native compile writes its inputs there.
+  spool:
+    # -- Size of the ephemeral PVC of each pod. An empty value uses an 8Gi emptyDir instead.
+    storage: 8Gi
+    # -- StorageClass of the ephemeral PVC. Defaults to `defaultStorageClassName`.
+    # Set it to `-` to disable dynamic provisioning.
+    storageClassName: ""
+    # -- The upload budget of the spool. A larger upload gets 503 until space frees up.
+    # Keep it well below `storage`. The rest holds a native compile.
+    uploadBudgetBytes: "4294967296"
+
+# -- Resources, autoscaling and env for the experimental `logfire-ff-debug-artifacts` pod. The chart
+# deploys it only when `debugArtifacts.enabled` is true.
+logfire-ff-debug-artifacts:
+  # -- Workload labels
+  labels: {}
+  # -- Workload annotations
+  annotations: {}
+  # -- Pod labels
+  podLabels: {}
+  # -- Pod annotations
+  podAnnotations: {}
+  service:
+    # -- Service annotations
+    annotations: {}
+  # -- Number of replicas when no autoscaler is enabled
+  replicas: 1
+  # -- Requests and limits. The read routes size their source map cache from the memory limit.
+  resources:
+    cpu: "1"
+    memory: 4Gi
+  # -- Extra env vars for the debug-artifacts pod
+  env:
+    - name: RUST_LOG
+      value: warn,otel::tracing=info
+  # autoscaling:
+  #   minReplicas: 2
+  #   maxReplicas: 8
+  #   hpa:
+  #     enabled: true
+  #     cpuAverage: 60
+
 # -- Environment overrides for the query API pod
 logfire-ff-query-api:
   env: ~
@@ -1969,6 +2035,10 @@ objectStore:
   # -- Optional override for the visual-test blob store, e.g. `az://logfirefiles/visual-tests`.
   # Defaults to `<uri>/visual-tests`, with the same requirements as `sessionReplayUri`.
   visualTestsUri:
+  # -- Optional override for the debug artifact store of `debugArtifacts`, e.g.
+  # `s3://logfire-debug-artifacts`. Defaults to `<uri>/debug-artifacts`, with the same
+  # requirements as `sessionReplayUri`. The chart reads it only when `debugArtifacts.enabled` is true.
+  debugArtifactsUri:
   # -- Opt-in S3 Server-Side Encryption with Customer-provided Keys (SSE-C).
   # Base64-encoded 256-bit key applied to all S3 PUT/GET/HEAD/multipart/copy
   # requests. Only used when the object store is S3, and only for FusionFire: the
@@ -2128,6 +2198,8 @@ image:
   frontendImage: frontend
   # @ignored
   fusionfireImage: fusionfire
+  # @ignored
+  debugArtifactsImage: debug-artifacts
   # @ignored
   bcacheImage: bcache
   # @ignored

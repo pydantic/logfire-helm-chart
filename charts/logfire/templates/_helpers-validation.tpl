@@ -195,6 +195,11 @@ hostnames are the URL hostnames and the hostnames that an enabled Ingress render
 
 {{- include "logfire.validateValuesConsolidation" . -}}
 
+{{- if and (include "logfire.debugArtifacts.enabled" . | eq "true")
+    (eq (toString (dig "internalPort" 8444 ($values.debugArtifacts | default dict))) (toString $values.inClusterTls.httpsPort)) -}}
+  {{- fail "debugArtifacts.internalPort must differ from inClusterTls.httpsPort." -}}
+{{- end -}}
+
 {{- if not $values.dev.deployPostgres -}}
   {{- $pgSecret := include "logfire.postgres.existingSecret" . | fromJson -}}
   {{- $pgDsn := include "logfire.postgres.dsn" . -}}

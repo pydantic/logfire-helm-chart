@@ -1,0 +1,75 @@
+{{- if include "logfire.debugArtifacts.enabled" . | eq "true" }}
+{{- $serviceName := "logfire-ff-debug-artifacts-migrations" }}
+{{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
+{{- $podSecurityContext := include "logfire.fusionfirePodSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson -}}
+{{- $imageTagOwner := "logfire-ff-debug-artifacts" }}
+{{- if ((index .Values $serviceName | default dict).image | default dict).tag }}
+  {{- $imageTagOwner = $serviceName }}
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "logfire.migrationJobName" (dict "ctx" . "name" "logfire-ff-debug-artifacts-migrations") }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
+    app.kubernetes.io/component: logfire-ff-debug-artifacts-migrations
+  annotations:
+    {{- if not .Values.dev.deployPostgres }}
+    "helm.sh/hook": pre-install,pre-upgrade
+    # The `debug_artifacts` schema has a foreign key to `logfire.projects`, so this Job runs after
+    # the backend migrations (weight 0).
+    "helm.sh/hook-weight": "1"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    {{- end }}
+    {{- include "logfire.hooksAnnotations" . | nindent 4 }}
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      annotations:
+        {{- include "logfire.hooksAnnotations" . | nindent 8 }}
+      labels:
+        {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
+        app.kubernetes.io/component: logfire-ff-debug-artifacts-migrations
+    spec:
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName }}
+      {{- end }}
+      {{- include "logfire.securityContext" $podSecurityContext | nindent 6 }}
+      serviceAccountName: {{ include "logfire.hookServiceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+      {{- range . }}
+        - name: {{ . | quote }}
+      {{- end }}
+      {{- end }}
+      restartPolicy: OnFailure
+      {{- include "logfire.initContainers" (dict "ctx" . "serviceName" $serviceName) | nindent 6}}
+      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName) | nindent 6}}
+      containers:
+        - name: logfire-ff-debug-artifacts-migrations
+          image: '{{ .Values.image.repository | default "" }}{{ .Values.image.debugArtifactsImage }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $imageTagOwner "Chart" .Chart) }}'
+          imagePullPolicy: "{{ .Values.image.pullPolicy }}"
+          {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
+          args:
+            - migrate
+          env:
+            # The runner holds a session advisory lock, so it needs a session-mode connection.
+            - name: FF_DEBUG_ARTIFACTS_PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "logfire.postgresSecretName" . }}
+                  key: {{ include "logfire.postgresMigrationKey" (dict "ctx" . "key" "postgresDsn") }}
+            - name: FF_SEND_TO_LOGFIRE
+              value: "false"
+            - name: FF_FORCE_CONSOLE_LOGGING
+              value: "true"
+            - name: RUST_LOG
+              value: "info"
+          volumeMounts:
+            {{- include "logfire.tmpVolumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "logfire.tmpVolume" . | nindent 8 }}
+{{- end }}
