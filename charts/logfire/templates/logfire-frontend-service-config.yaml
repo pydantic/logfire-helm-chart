@@ -300,7 +300,7 @@ data:
 
             # Serve the generated config file from the ephemeral directory:
             location = /config.1.js {
-                alias /opt/nginx/config.1.js;
+                alias /tmp/nginx/config.1.js;
                 default_type application/javascript;
                 add_header Cache-Control "no-store";
                 add_header X-Content-Type-Options "nosniff" always;
@@ -327,11 +327,17 @@ data:
 
             location = / {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
                 add_header X-Content-Type-Options "nosniff" always;
                 add_header Content-Security-Policy "{{ $cspPrefix }} {{ $cspDefaultImgSrc }};{{ $cspTail }} 'self';" always;
+            }
+
+            location = /index.html {
+                error_page 418 = @index;
+                return 418;
             }
 
             # Main location block for the app
@@ -343,6 +349,7 @@ data:
             # Fallback location for OAuth auth screens that need broader remote image support.
             location @auth_index {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
@@ -354,6 +361,7 @@ data:
             # Fallback location for public trace pages: allows iframes from any origin.
             location @public_trace_index {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
@@ -364,6 +372,7 @@ data:
             # Fallback location for SPA routing
             location @index {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
