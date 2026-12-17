@@ -1,0 +1,19 @@
+charts/logfire/docs/features.md
+  s_017926808d015d::t_aa1164e04be9ba 235-239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a9ae8b44749c0d6580f01e42a5db1c66240d56f1",
+  "prompts": {},
+  "sessions": {
+    "s_017926808d015d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a283b7-ff82-7331-8931-f43e50851bd3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Alex Hall <alex.mojaki@gmail.com>"
+    }
+  }
+}
