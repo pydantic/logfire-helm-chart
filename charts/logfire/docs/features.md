@@ -207,6 +207,33 @@ On GKE with Workload Identity, `ai.vertexAi.region` (and `ai.vertexAi.multiRegio
 
 To split models by workload, override `ai.chatModel`, `ai.sqlEditorModel`, `ai.insightModel`, `ai.reasoningModel`, `ai.fastModel`, `ai.thoroughModel`, `ai.llmJudgeModel`, or `ai.linkifyModel`. See the `ai.*` entries in [Values](../README.md#values) for Azure OpenAI and all provider options.
 
+### Automatic model price updates
+
+The backend and worker use bundled model prices by default.
+To include newer models between upgrades, allow outbound HTTPS to `raw.githubusercontent.com` on port 443.
+Each enabled process downloads the [price catalog](https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/v3/data.json) at startup and every hour.
+The request contains no prompts, usage data or credentials.
+
+This option requires backend and worker images that support `GENAI_PRICES_AUTO_UPDATE`.
+The images in chart version `0.16.6-rc.1` ignore this setting.
+
+Add the following entries to your Helm values and upgrade the release.
+Keep any existing environment variables.
+
+```yaml
+logfire-backend:
+  env:
+    GENAI_PRICES_AUTO_UPDATE: "true"
+logfire-worker:
+  env:
+    GENAI_PRICES_AUTO_UPDATE: "true"
+```
+
+The services use bundled prices until the first successful download.
+If a later download fails, the services keep the last successful catalog in memory.
+To return to bundled prices, remove the entries and upgrade the release.
+The AI Gateway manages its own prices.
+
 ## AI Gateway
 
 Set `aiGateway.enabled: true` to deploy `logfire-ai-gateway` and expose `/proxy`. Additional self-hosted controls live under `aiGateway` (note: self-hosted deployments run with `ON_PREM=true`, which allows private/RFC1918 upstreams such as in-cluster vLLM or PrivateLink endpoints by default; use `blockedUpstreamCidrs` to block cloud metadata or restricted internal ranges):
