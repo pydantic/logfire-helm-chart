@@ -1,0 +1,50 @@
+charts/logfire/README.md.gotmpl
+  s_ccbdf5043d38dc::t_026ef398c360ef 30
+charts/logfire/templates/logfire-frontend-service.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 70-77
+charts/logfire/templates/logfire-backend-post-deploy-migrations.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 9-12,37
+charts/logfire/templates/logfire-fleet-control.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 64-70
+ci/select_suites.py
+  s_ccbdf5043d38dc::t_026ef398c360ef 46
+tests/integration/test_frontend_contracts.py
+  s_ccbdf5043d38dc::t_026ef398c360ef 47-60,69,71
+ci/kind.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 13-15
+charts/logfire/docs/upgrading.md
+  s_ccbdf5043d38dc::t_026ef398c360ef 1-127
+charts/logfire/tests/post_deploy_migrations_test.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 152-154
+.github/workflows/pr.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 119-126,186-187
+ci/containerd/docker.io/hosts.toml
+  s_ccbdf5043d38dc::t_026ef398c360ef 1-6
+charts/logfire/templates/logfire-backend-auth.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 67-72
+RELEASE.md
+  s_ccbdf5043d38dc::t_026ef398c360ef 15
+charts/logfire/Chart.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 2,6,9
+charts/logfire/templates/logfire-frontend-service-config.yaml
+  s_ccbdf5043d38dc::t_026ef398c360ef 193-195,200,303,311-313,327,335-339,349,361,372
+  s_ccbdf5043d38dc::t_9a0a4b569f9272 309-310
+charts/logfire/README.md
+  s_ccbdf5043d38dc::t_026ef398c360ef 3,29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f635fc0e0f78dcc89e04a12e1ea216df1eaee9f8",
+  "prompts": {},
+  "sessions": {
+    "s_ccbdf5043d38dc": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27f05-3f2d-7540-8009-4711156b731c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Alex Hall <alex.mojaki@gmail.com>"
+    }
+  }
+}
