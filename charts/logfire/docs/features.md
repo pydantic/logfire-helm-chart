@@ -232,7 +232,11 @@ logfire-worker:
 The services use bundled prices until the first successful download.
 If a later download fails, the services keep the last successful catalog in memory.
 To return to bundled prices, remove the entries and upgrade the release.
-The AI Gateway manages its own prices.
+
+This setting controls only the Python services.
+The frontend requests prices through the chart's `/genai-prices/data.json` proxy.
+The proxy and the AI Gateway fetch prices from `raw.githubusercontent.com` independently.
+Disabling Python updates does not stop those requests.
 
 ## AI Gateway
 
