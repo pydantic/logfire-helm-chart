@@ -190,13 +190,14 @@ data:
             }
             {{- end }}
 
-            # Enhanced JSON view render worker. This worker executes saved/transpiled
-            # view code, so it gets a tighter policy than the main app chunks.
+            # Enhanced JSON view render worker. It starts the renderer in a nested `data:`
+            # worker, which has an opaque origin and inherits this policy. The renderer imports
+            # saved view code as `data:` modules, and `connect-src 'none'` blocks its requests.
             location ~ "^/assets/safe-render-.+\.js$" {
                 expires 30d;
                 add_header X-Content-Type-Options "nosniff" always;
                 add_header Cache-Control "public, max-age=2592000";
-                add_header Content-Security-Policy "default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'; child-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'; frame-ancestors 'none';" always;
+                add_header Content-Security-Policy "default-src 'none'; script-src data:; connect-src 'none'; worker-src data:; child-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'none'; frame-ancestors 'none';" always;
             }
 
             # Custom panels static assets - must come before general static assets
@@ -299,19 +300,17 @@ data:
 
             # Serve the generated config file from the ephemeral directory:
             location = /config.1.js {
-                alias /opt/nginx/config.1.js;
+                alias /tmp/nginx/config.1.js;
                 default_type application/javascript;
                 add_header Cache-Control "no-store";
                 add_header X-Content-Type-Options "nosniff" always;
             }
 
-            location /genai-prices/data.json {
-              rewrite /genai-prices/data.json /pydantic/genai-prices/main/prices/new_data/v3/data.json  break;
-              proxy_pass https://raw.githubusercontent.com;
-              proxy_pass_request_headers off;
-              proxy_redirect off;
-
-              add_header X-Content-Type-Options "nosniff" always;
+            location = /genai-prices/data.json {
+                proxy_pass https://raw.githubusercontent.com/pydantic/genai-prices/main/prices/new_data/v3/data.json;
+                proxy_pass_request_headers off;
+                proxy_redirect off;
+                add_header X-Content-Type-Options "nosniff" always;
             }
 
             # OAuth consent/device screens render third-party OAuth client logos.
@@ -325,11 +324,17 @@ data:
 
             location = / {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
                 add_header X-Content-Type-Options "nosniff" always;
                 add_header Content-Security-Policy "{{ $cspPrefix }} {{ $cspDefaultImgSrc }};{{ $cspTail }} 'self';" always;
+            }
+
+            location = /index.html {
+                error_page 418 = @index;
+                return 418;
             }
 
             # Main location block for the app
@@ -341,6 +346,7 @@ data:
             # Fallback location for OAuth auth screens that need broader remote image support.
             location @auth_index {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
@@ -352,6 +358,7 @@ data:
             # Fallback location for public trace pages: allows iframes from any origin.
             location @public_trace_index {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;
@@ -362,6 +369,7 @@ data:
             # Fallback location for SPA routing
             location @index {
                 add_header "Cache-Control" "no-store";
+                root /tmp/nginx;
                 try_files /index.html =404;
 
                 add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload;" always;

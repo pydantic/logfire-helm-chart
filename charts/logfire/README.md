@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.5](https://img.shields.io/badge/Version-0.16.5-informational?style=flat-square) ![AppVersion: ccb9c5cf](https://img.shields.io/badge/AppVersion-ccb9c5cf-informational?style=flat-square)
+![Version: 0.16.6-rc.1](https://img.shields.io/badge/Version-0.16.6--rc.1-informational?style=flat-square) ![AppVersion: f500c58a](https://img.shields.io/badge/AppVersion-f500c58a-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -26,6 +26,7 @@ Shipped inside the chart under `docs/` and version-locked to each chart tag:
 | [Databases, Storage & Sizing](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md) | PostgreSQL 16+ (extensions, owner, post-deploy migrations), Connection poolers (PgBouncer & connection counts), Object storage & bucket settings, Redis / Memorystore for Valkey, Sizing presets & resizing bcache PVCs |
 | [Security, TLS & External Secrets](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/security-and-secrets.md) | Argo CD / ExternalSecrets / Stakater Reloader, `valueFrom` credentials, In-cluster HTTPS (`inClusterTls`), Private CA certificates (`trustedCaBundle`), Restricted Pod Security |
 | [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md) | Dex SSO & sign-in settings, Organization creation & group mappings, Admin bootstrap API keys, AI models, Alert runner (Slack/PagerDuty), Fleet (OpAMP), AI Gateway, Remote MCP |
+| [Upgrading & Compatibility Matrix](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/upgrading.md) | Recommended upgrade ladder (`0.12.x` → `0.16.6`), required intermediate stops, rollback boundaries, per-hop checklists, and `existingSecret` key matrix |
 
 ## Install the chart
 

@@ -6,9 +6,10 @@ Job counts as ready for `helm upgrade --wait`, so a slow build does not hold the
 The name ends with a hash of the pod template. So an upgrade that changes the image or the pod
 creates a new Job, and an upgrade that changes neither keeps the same Job. `helm.sh/resource-policy:
 keep` and `Prune=false` keep the Job of the previous upgrade running when the new release no longer
-renders it. If that Job still holds the post-deploy lock, the new Job exits, and the daily retry
-CronJob below runs what is left. `ttlSecondsAfterFinished` removes finished Jobs. The platform
-records each result in `migrations.post_deploy_runs`.
+renders it, and `IgnoreExtraneous` stops Argo CD from marking the application `OutOfSync` while a
+superseded Job waits out its `ttlSecondsAfterFinished`. If that Job still holds the post-deploy
+lock, the new Job exits, and the daily retry CronJob below runs what is left. `ttlSecondsAfterFinished`
+removes finished Jobs. The platform records each result in `migrations.post_deploy_runs`.
 
 Each Job replaces a failed pod at most twice (`backoffLimit: 2`). So a node scale-down or another
 eviction does not fail the Job. A crash repeats at most twice. The deadline is on the Job, so a
@@ -33,6 +34,7 @@ metadata:
   annotations:
     "helm.sh/resource-policy": keep
     "argocd.argoproj.io/sync-options": Prune=false
+    "argocd.argoproj.io/compare-options": IgnoreExtraneous
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: {{ dig "activeDeadlineSeconds" 21600 $settings }}
