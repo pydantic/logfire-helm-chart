@@ -29,12 +29,14 @@ NON_CLUSTER_EXACT = {
     'ci/check-release-notes.cjs',
     'ci/chart_docs_only.py',
     'ci/test_chart_docs_only.py',
+    'ci/test_prepare_kind.py',
     'ci/test_select_suites.py',
     'ci/test_values_schema.py',
 }
 NON_CLUSTER_PREFIXES = (
     'charts/logfire/tests/',
     'docs/',
+    '.cursor/',
     '.github/ISSUE_TEMPLATE/',
 )
 ISTIO_EXACT = {
@@ -42,6 +44,7 @@ ISTIO_EXACT = {
     '.github/workflows/pr.yaml',
     'ci/run-kind-tests.sh',
     'ci/kind.yaml',
+    'ci/containerd/docker.io/hosts.toml',
 }
 ISTIO_PREFIXES = (
     'charts/logfire/templates/',

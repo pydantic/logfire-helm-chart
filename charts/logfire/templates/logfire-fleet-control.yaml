@@ -34,9 +34,6 @@ transport token. It reads and writes the crud database, whose Fleet tables
           command: ["python", "-m", "logfire_fleet_control"]
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
-          # A stopping pod keeps serving until it is out of the Service's endpoints, so the
-          # `logfire-opamp` batches in flight to it don't fail the agents they carry.
-          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           ports:
             - containerPort: {{ $servicePort }}
               protocol: TCP
@@ -65,6 +62,13 @@ transport token. It reads and writes the crud database, whose Fleet tables
             {{- include "logfire.pythonServiceEnv" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             - name: APP_PORT
               value: {{ $servicePort | quote }}
+            # A stopping pod keeps serving for the lame duck and fails readiness until it is out of
+            # the Service's endpoints. So the `logfire-opamp` batches in flight to it do not fail the
+            # agents they carry. The grace matches `terminationGracePeriodSeconds`.
+            - name: SHUTDOWN_GRACE_SECONDS
+              value: "30"
+            - name: SHUTDOWN_LAME_DUCK_SECONDS
+              value: "5"
             # `logfire-opamp` keeps its connections here open between batches for up to 90 s. With
             # the server's 5 s default, a batch sent as the server closes an idle connection fails.
             - name: KEEP_ALIVE_TIMEOUT
