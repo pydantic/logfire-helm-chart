@@ -72,11 +72,6 @@ spec:
                 name: logfire-ff-maintenance-config
           env:
             {{- include "logfire.ffRedisEnv" . | nindent 12 }}
-            {{- include "logfire.ffShutdownEnv" (dict "graceSeconds" $grace) | nindent 12 }}
-            {{- if gt $grace 30 }}
-            - name: FF_MAINTENANCE_SHUTDOWN_DRAIN
-              value: {{ printf "%ds" (sub $grace 30) | quote }}
-            {{- end }}
             {{- include "logfire.ffBackgroundWorkerExecutionEnv" (dict "Values" .Values "serviceName" $serviceName) | nindent 12 }}
             {{- include "logfire.otelSamplerEnv" . | nindent 12 }}
             {{- include "logfire.otlpExporterEnv" (dict "root" . "serviceName" $serviceName "codeWorkDir" "/app") | nindent 12 }}

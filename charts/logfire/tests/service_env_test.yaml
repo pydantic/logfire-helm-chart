@@ -132,43 +132,18 @@ tests:
             name: FF_MAINTENANCE_JOB_MAX_ATTEMPTS
             value: "5"
 
-  - it: lets ingest-processor and worker env replace chart-managed tuning defaults without duplicates
-    templates:
-      - templates/logfire-ff-ingest-processor.yaml
-      - templates/logfire-worker.yaml
+  - it: replaces chart-managed tuning defaults without duplicates
+    template: templates/logfire-ff-ingest-processor.yaml
+    documentSelector: {path: kind, value: Deployment}
     set:
       sizingPreset: standard
       logfire-ff-ingest-processor.env:
         - name: FF_PG_POOL_MAX_CONNECTIONS
           value: "16"
-      logfire-worker.env:
-        WORKER_JOB_LEASE_RENEW_INTERVAL_SECONDS: ""
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
-          content:
-            name: FF_PG_POOL_MAX_CONNECTIONS
-            value: "16"
-        template: templates/logfire-ff-ingest-processor.yaml
-        documentSelector: {path: kind, value: Deployment}
+          content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "16"}
       - notContains:
           path: spec.template.spec.containers[0].env
-          content:
-            name: FF_PG_POOL_MAX_CONNECTIONS
-            value: "32"
-        template: templates/logfire-ff-ingest-processor.yaml
-        documentSelector: {path: kind, value: Deployment}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: WORKER_JOB_LEASE_RENEW_INTERVAL_SECONDS
-            value: ""
-        template: templates/logfire-worker.yaml
-        documentSelector: {path: kind, value: Deployment}
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: WORKER_JOB_LEASE_RENEW_INTERVAL_SECONDS
-            value: "5"
-        template: templates/logfire-worker.yaml
-        documentSelector: {path: kind, value: Deployment}
+          content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "32"}

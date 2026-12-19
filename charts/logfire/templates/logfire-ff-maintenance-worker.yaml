@@ -3,9 +3,7 @@
 {{- $podSecurityContext := include "logfire.fusionfirePodSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson -}}
 {{- $effectiveServiceValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson -}}
 {{- $grace := int (get $effectiveServiceValues "terminationGracePeriodSeconds" | default 30) -}}
-{{- $effectiveResources := include "logfire.effectiveResources" (dict "Values" .Values "serviceName" $serviceName) | fromJson -}}
-{{- $cpuMilli := include "logfire.cpuMilli" $effectiveResources.cpuLimit | int -}}
-{{- $cpuCores := max 1 (div (add $cpuMilli 999) 1000) -}}
+{{- $cpuCores := (include "logfire.effectiveResources" (dict "Values" .Values "serviceName" $serviceName) | fromJson).cpuCoresCeil | int -}}
 {{- $queryParallelism := get $effectiveServiceValues "queryParallelism" | default (min 4 (max 2 (mul $cpuCores 2))) -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -76,11 +74,6 @@ spec:
                 name: logfire-ff-maintenance-config
           env:
             {{- include "logfire.ffRedisEnv" . | nindent 12 }}
-            {{- include "logfire.ffShutdownEnv" (dict "graceSeconds" $grace) | nindent 12 }}
-            {{- if gt $grace 30 }}
-            - name: FF_MAINTENANCE_SHUTDOWN_DRAIN
-              value: {{ printf "%ds" (sub $grace 30) | quote }}
-            {{- end }}
             {{- include "logfire.ffBackgroundWorkerExecutionEnv" (dict "Values" .Values "serviceName" $serviceName) | nindent 12 }}
             - name: FF_QUERY_PARALLELISM
               value: {{ $queryParallelism | quote }}

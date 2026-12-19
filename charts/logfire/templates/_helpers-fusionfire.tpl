@@ -62,8 +62,6 @@ such as maintenance, sets `noWarm` so its reads do not displace query data.
       fieldPath: metadata.namespace
 - name: FF_BCACHE_K8S_PORT_NAME
   value: {{ ternary "https" "http" ($root.Values.inClusterTls.enabled | default false) }}
-- name: FF_BCACHE_HTTP_VERSION
-  value: http2
 - name: FF_BCACHE_SHARD_SIZE
   value: 16MiB
 {{- with $topology.zone }}
@@ -213,10 +211,8 @@ worker's effective CPU limit (or request when no limit is configured), rounded u
       | default false -}}
   {{- $executionServiceName := ternary "logfire-ff-query-worker" "logfire-ff-query-api"
       $queryWorkerEnabled -}}
-  {{- $cpuLimit := (include "logfire.effectiveResources"
-      (dict "Values" .Values "serviceName" $executionServiceName) | fromJson).cpuLimit -}}
-  {{- $maxCostPerWorker = max 1 (div (add (include "logfire.cpuMilli" $cpuLimit | int) 999)
-      1000) -}}
+  {{- $maxCostPerWorker = (include "logfire.effectiveResources"
+      (dict "Values" .Values "serviceName" $executionServiceName) | fromJson).cpuCoresCeil | int -}}
 {{- end -}}
 - name: FF_TEMP_DIR
   value: /scratch/fusionfire
@@ -280,9 +276,15 @@ Common execution env for background maintenance/compaction workers.
 */}}
 {{- define "logfire.ffBackgroundWorkerExecutionEnv" -}}
 {{- $values := include "logfire.effectiveServiceValues" . | fromJson -}}
+{{- $grace := int (get $values "terminationGracePeriodSeconds" | default 30) -}}
 {{- $datafusionMemory := get $values "datafusionMemory" | default "auto" -}}
 {{- $spillToDiskQuota := include "logfire.ffSpillToDiskQuota" . -}}
-{{- include "logfire.ffResourceEnv" . }}
+{{- include "logfire.ffShutdownEnv" (dict "graceSeconds" $grace) }}
+{{- if gt $grace 30 }}
+- name: FF_MAINTENANCE_SHUTDOWN_DRAIN
+  value: {{ printf "%ds" (sub $grace 30) | quote }}
+{{- end }}
+{{ include "logfire.ffResourceEnv" . }}
 - name: FF_IO_THREADS
   value: {{ get $values "ioThreads" | default "auto" | quote }}
 - name: FF_DATAFUSION_THREADS
@@ -316,22 +318,12 @@ spec has no duplicate entry. A map entry set to null removes the name from `env`
 default applies. Args: Values, serviceName, ladder (true for the workers).
 */}}
 {{- define "logfire.ffMaintenanceRetryEnv" -}}
-{{- $env := get (get .Values .serviceName | default dict) "env" | default list -}}
-{{- $names := list -}}
-{{- if kindIs "map" $env -}}
-  {{- range $name, $value := $env -}}
-    {{- if not (kindIs "invalid" $value) -}}
-      {{- $names = append $names $name -}}
-    {{- end -}}
-  {{- end -}}
-{{- else -}}
-  {{- range $env }}{{ $names = append $names .name }}{{ end -}}
-{{- end -}}
-{{- if and .ladder (not (has "FF_MAINTENANCE_RESOURCE_LADDER" $names)) }}
+{{- $names := include "logfire.serviceEnvNames" . | fromJson -}}
+{{- if and .ladder (not (hasKey $names "FF_MAINTENANCE_RESOURCE_LADDER")) }}
 - name: FF_MAINTENANCE_RESOURCE_LADDER
   value: "true"
 {{- end }}
-{{- if not (has "FF_MAINTENANCE_JOB_MAX_ATTEMPTS" $names) }}
+{{- if not (hasKey $names "FF_MAINTENANCE_JOB_MAX_ATTEMPTS") }}
 - name: FF_MAINTENANCE_JOB_MAX_ATTEMPTS
   value: "5"
 {{- end }}

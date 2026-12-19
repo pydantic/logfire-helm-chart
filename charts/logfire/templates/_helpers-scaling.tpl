@@ -41,7 +41,8 @@ Only sizing and portable availability keys are inherited from presets.
         (deepCopy $presetValues) -}}
   {{- end -}}
   {{- $presetServiceValues := get $presetValues $serviceName | default dict -}}
-  {{- $presetHpaBehavior := get $presetValues "hpaBehavior" | default dict -}}
+  {{- $presetHpaBehaviors := get $presetValues "hpaBehaviors" | default dict -}}
+  {{- $presetHpaBehavior := get $presetHpaBehaviors $serviceName | default (get $presetValues "hpaBehavior") | default dict -}}
   {{- if and $presetHpaBehavior (hasKey $presetServiceValues "autoscaling") -}}
     {{- $presetServiceValues = deepCopy $presetServiceValues -}}
     {{- $autoscaling := get $presetServiceValues "autoscaling" | default dict -}}

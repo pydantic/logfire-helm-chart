@@ -143,18 +143,10 @@ before the chart managed them, and a duplicate env name can fail an upgrade.
   {{- $entries = append $entries (dict "name" $name "valueFrom"
       (dict "secretKeyRef" (dict "name" $secretName "key" $key))) -}}
 {{- end -}}
-{{- $own := get (get $ctx.Values .serviceName | default dict) "env" -}}
-{{- $ownNames := list -}}
-{{- if kindIs "map" $own -}}
-  {{- $ownNames = keys $own -}}
-{{- else -}}
-  {{- range ($own | default list) -}}
-    {{- $ownNames = append $ownNames .name -}}
-  {{- end -}}
-{{- end -}}
+{{- $ownNames := include "logfire.serviceEnvNames" (dict "Values" $ctx.Values "serviceName" .serviceName) | fromJson -}}
 {{- $kept := list -}}
 {{- range $entries -}}
-  {{- if not (has .name $ownNames) -}}
+  {{- if not (hasKey $ownNames .name) -}}
     {{- $kept = append $kept . -}}
   {{- end -}}
 {{- end -}}
@@ -178,16 +170,8 @@ Takes `ctx` and `serviceName`.
 {{- $ctx := .ctx -}}
 {{- $url := get ($ctx.Values.egressProxy | default dict) "url" -}}
 {{- if $url -}}
-  {{- $own := get (get $ctx.Values .serviceName | default dict) "env" -}}
-  {{- $ownNames := list -}}
-  {{- if kindIs "map" $own -}}
-    {{- $ownNames = keys $own -}}
-  {{- else -}}
-    {{- range ($own | default list) -}}
-      {{- $ownNames = append $ownNames .name -}}
-    {{- end -}}
-  {{- end -}}
-  {{- if not (has "EGRESS_PROXY_URL" $ownNames) }}
+  {{- $ownNames := include "logfire.serviceEnvNames" (dict "Values" $ctx.Values "serviceName" .serviceName) | fromJson -}}
+  {{- if not (hasKey $ownNames "EGRESS_PROXY_URL") }}
     {{- if kindIs "map" $url -}}
       {{- $ref := include "logfire.credentialValueFrom" (dict "value" $url "path" "egressProxy.url") -}}
       {{- if not $ref -}}

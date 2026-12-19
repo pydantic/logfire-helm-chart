@@ -4,9 +4,7 @@
 {{- $effectiveServiceValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson -}}
 {{- $ioThreads := get $effectiveServiceValues "ioThreads" | default "auto" -}}
 {{- $datafusionThreads := get $effectiveServiceValues "datafusionThreads" | default "auto" -}}
-{{- $effectiveResources := include "logfire.effectiveResources" (dict "Values" .Values "serviceName" $serviceName) | fromJson -}}
-{{- $cpuMilli := include "logfire.cpuMilli" $effectiveResources.cpuLimit | int -}}
-{{- $cpuCores := max 1 (div (add $cpuMilli 999) 1000) -}}
+{{- $cpuCores := (include "logfire.effectiveResources" (dict "Values" .Values "serviceName" $serviceName) | fromJson).cpuCoresCeil | int -}}
 {{- $pgPoolMax := min 64 (max 16 (mul $cpuCores 16)) -}}
 
 apiVersion: v1
