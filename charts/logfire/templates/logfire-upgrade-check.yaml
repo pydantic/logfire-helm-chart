@@ -1,0 +1,120 @@
+{{- /*
+Pre-install and pre-upgrade database precondition check (`hook-weight: "-5"` / Argo CD `PreSync`
+wave `-5`). Runs `python -m logfire_db.migrations.upgrade_check` against the external CRUD and
+Fusionfire databases before `logfire-backend-migrations` and `logfire-ff-migrations` execute at
+`hook-weight: "0"`.
+
+Skipped when the bundled development Postgres (`dev.postgres.enabled: true`) is used, because that
+Deployment is created inside the main release rather than before pre-install hooks, or when
+`migrations.upgradeCheck.enabled` is explicitly `false`.
+*/}}
+{{- $serviceName := "logfire-upgrade-check" }}
+{{- $settings := dig "upgradeCheck" dict (.Values.migrations | default dict) }}
+{{- $enabledVal := index $settings "enabled" }}
+{{- if and (not (include "logfire.dev.postgresEnabled" .)) (or (kindIs "invalid" $enabledVal) $enabledVal) }}
+{{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
+{{- $podSecurityContext := mergeOverwrite (include "logfire.podSecurityContext" . | fromJson) (deepCopy (dig "podSecurityContext" dict (index .Values $serviceName | default dict))) }}
+{{- $imageTagOwner := "logfire-backend" }}
+{{- if ((index .Values $serviceName | default dict).image | default dict).tag }}
+  {{- $imageTagOwner = $serviceName }}
+{{- else if ((index .Values "logfire-backend-migrations" | default dict).image | default dict).tag }}
+  {{- $imageTagOwner = "logfire-backend-migrations" }}
+{{- end }}
+{{- $extraEnv := include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
+{{- $deadline := index $settings "activeDeadlineSeconds" }}
+{{- if kindIs "invalid" $deadline }}
+  {{- $deadline = 120 }}
+{{- end }}
+{{- $jobAnns := dict
+    "helm.sh/hook" "pre-install,pre-upgrade"
+    "helm.sh/hook-weight" "-5"
+    "helm.sh/hook-delete-policy" "before-hook-creation,hook-succeeded"
+    "argocd.argoproj.io/sync-wave" "-5" -}}
+{{- $jobAnns = mergeOverwrite $jobAnns (deepCopy (.Values.annotations | default dict)) -}}
+{{- $sharedMigrationAnns := deepCopy (dig "annotations" dict (.Values.migrations | default dict)) -}}
+{{- $_ := unset $sharedMigrationAnns "helm.sh/hook-weight" -}}
+{{- $_ := unset $sharedMigrationAnns "argocd.argoproj.io/sync-wave" -}}
+{{- $jobAnns = mergeOverwrite $jobAnns $sharedMigrationAnns -}}
+{{- $jobAnns = mergeOverwrite $jobAnns (deepCopy (dig "annotations" dict $settings)) -}}
+{{- $jobAnns = mergeOverwrite $jobAnns (deepCopy (dig "annotations" dict (index .Values $serviceName | default dict))) -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "logfire.migrationJobName" (dict "ctx" . "name" $serviceName) }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
+  annotations:
+    {{- include "logfire.renderStringMap" $jobAnns | nindent 4 }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ $deadline }}
+  template:
+    metadata:
+      {{- with (include "logfire.migrationPodAnnotations" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "logfire.selectorLabels" . | nindent 8 }}
+        {{- include "logfire.podLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
+        app.kubernetes.io/component: {{ $serviceName }}
+    spec:
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName }}
+      {{- end }}
+      serviceAccountName: {{ include "logfire.hookServiceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+      {{- range . }}
+        - name: {{ . | quote }}
+      {{- end }}
+      {{- end }}
+      restartPolicy: Never
+      {{- include "logfire.initContainers" (dict "ctx" . "serviceName" $serviceName) | nindent 6 }}
+      {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName) | nindent 6 }}
+      {{- include "logfire.securityContext" $podSecurityContext | nindent 6 }}
+      containers:
+        - name: {{ $serviceName }}
+          image: {{ include "logfire.platformImage" (dict "root" . "imageName" (include "logfire.pythonImage" (dict "Values" .Values "key" "backendImage")) "imageTagOwner" $imageTagOwner) | quote }}
+          imagePullPolicy: "{{ .Values.image.pullPolicy }}"
+          {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
+          {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
+          command:
+            - "python"
+            - "-m"
+            - "logfire_db.migrations.upgrade_check"
+          env:
+            - name: LOGFIRE_SEND_TO_LOGFIRE
+              value: "false"
+            {{- include "logfire.otlpExporterEnv" (dict "root" . "serviceName" $serviceName "imageTagOwner" $imageTagOwner "codeWorkDir" "/app") | nindent 12 }}
+            - name: ON_PREM
+              value: "true"
+            - name: CRUD_PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "logfire.postgresSecretName" . }}
+                  key: {{ include "logfire.postgresMigrationKey" (dict "ctx" . "key" "postgresDsn") }}
+            - name: FF_PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "logfire.postgresSecretName" . }}
+                  key: {{ include "logfire.postgresMigrationKey" (dict "ctx" . "key" "postgresFFDsn") }}
+            {{- with (include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with $extraEnv }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            {{- include "logfire.tmpVolumeMounts" . | nindent 12 }}
+            {{- with (include "logfire.trustedCa.volumeMount" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- include "logfire.tmpVolume" . | nindent 8 }}
+        {{- with (include "logfire.trustedCa.volumes" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+{{- end }}

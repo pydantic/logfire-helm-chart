@@ -68,7 +68,14 @@ spec:
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           command: ["/bin/sh", "-c"]
           args:
-            - /docker-entrypoint.d/04-set-version.sh && exec nginx -e stderr -c /usr/local/nginx/nginx.conf
+            - |
+              set -eu
+              mkdir -p /tmp/nginx
+              cp /opt/nginx/config.1.js /tmp/nginx/config.1.js
+              # Put the config in the page, so the browser does not request it separately.
+              sh /docker-entrypoint.d/render-app-config.sh
+              /docker-entrypoint.d/04-set-version.sh
+              exec nginx -e stderr -c /usr/local/nginx/nginx.conf
           volumeMounts:
             - name: logfire-frontend-nginx-config
               mountPath: /usr/local/nginx

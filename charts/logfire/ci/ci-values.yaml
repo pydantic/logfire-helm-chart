@@ -78,7 +78,7 @@ logfire-dex:
         port: 5432
         user: postgres
         database: dex
-        password: ""
+        password: postgres
         ssl:
           mode: disable
     staticClients: []

@@ -58,7 +58,7 @@ contract tests keep the image `USER` and these numbers in step.
   {{- $id = 33 -}}
 {{- else if not (has $serviceName (list
     "logfire-backend" "logfire-backend-auth" "logfire-backend-migrations"
-    "logfire-backend-post-deploy-migrations" "logfire-worker" "logfire-task-runner"
+    "logfire-backend-post-deploy-migrations" "logfire-upgrade-check" "logfire-worker" "logfire-task-runner"
     "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-fleet-control"
     "logfire-opamp" "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"

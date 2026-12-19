@@ -46,9 +46,10 @@ The other in-cluster TLS clients are unaffected. They trust `LOGFIRE_CA_PATH` ex
 {{- $sources := list -}}
 {{- $trusted := $ctx.Values.trustedCaBundle | default dict -}}
 {{- if and (has .serviceName (list
-    "logfire-backend" "logfire-backend-auth" "logfire-worker" "logfire-task-runner"
+    "logfire-backend" "logfire-backend-auth" "logfire-backend-migrations"
+    "logfire-backend-post-deploy-migrations" "logfire-upgrade-check" "logfire-worker" "logfire-task-runner"
     "logfire-alert-runner" "logfire-remote-mcp" "logfire-ai-gateway" "logfire-fleet-control"
-    "logfire-ff-ingest"
+    "logfire-ff-migrations" "logfire-ff-ingest"
     "logfire-ff-ingest-processor" "logfire-ff-query-api" "logfire-ff-query-worker"
     "logfire-ff-crud-api" "logfire-ff-maintenance-scheduler" "logfire-ff-maintenance-worker"
     "logfire-ff-compaction-worker"))
