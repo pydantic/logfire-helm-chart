@@ -31,6 +31,7 @@ NON_CLUSTER_EXACT = {
     'ci/test_chart_docs_only.py',
     'ci/test_prepare_kind.py',
     'ci/test_select_suites.py',
+    '.github/renovate.json',
 }
 NON_CLUSTER_PREFIXES = (
     'charts/logfire/tests/',
