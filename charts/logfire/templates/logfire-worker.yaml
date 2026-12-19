@@ -68,8 +68,11 @@
             timeoutSeconds: 3
             failureThreshold: 11
           env:
-            - name: MATERIALIZE_DASHBOARDS
-              value: "false"
+            {{- $ownEnvNames := include "logfire.serviceEnvNames" (dict "Values" .Values "serviceName" $serviceName) | fromJson }}
+            {{- if not (hasKey $ownEnvNames "WORKER_JOB_LEASE_RENEW_INTERVAL_SECONDS") }}
+            - name: WORKER_JOB_LEASE_RENEW_INTERVAL_SECONDS
+              value: "5"
+            {{- end }}
             {{- include "logfire.pythonServiceEnv" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
             {{- include "logfire.crudPgDsnEnv" . | nindent 12 }}
             {{- if include "logfire.postgresHasSessionDsn" (dict "ctx" . "key" "postgresDsn") }}

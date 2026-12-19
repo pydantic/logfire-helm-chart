@@ -151,6 +151,12 @@ spec:
             # bcache byte sizes take `MB` for MiB. Leave a fifth of the volume free.
             - name: FF_BCACHE_DISK_CAPACITY
               value: {{ printf "%dMB" (max 1 (div (mul $diskMi 4) 5)) | quote }}
+            # Admit prefetches and whole-object fills straight to disk so they do not evict hot memory blocks.
+            - name: FF_BCACHE_PREFETCH_ADMISSION
+              value: "disk"
+            # Enable 4MB whole-object fills once the disk tier is at least 2Gi (keeps 1Gi tiny disks from thrashing).
+            - name: FF_BCACHE_WHOLE_OBJECT_FILL_MAX_SIZE
+              value: {{ ternary "4MB" "0" (ge $diskMi 2048) | quote }}
             - name: SHUTDOWN_GRACE_SECONDS
               value: {{ $grace | quote }}
             - name: SHUTDOWN_LAME_DUCK_SECONDS

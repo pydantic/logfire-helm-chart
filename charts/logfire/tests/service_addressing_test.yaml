@@ -1509,3 +1509,112 @@ tests:
       - notExists:
           path: spec.ports[?(@.name == "grpc")].appProtocol
         documentSelector: {path: kind, value: Service}
+
+  - it: keeps all bcache readers on matching http2 and 16MiB sharding and gates whole-object fill on disk size
+    set:
+      sizingPreset: small
+      logfire-ff-query-worker:
+        enabled: true
+    templates:
+      - templates/logfire-ff-bcache.yaml
+      - templates/logfire-ff-crud-api.yaml
+      - templates/logfire-ff-query-api.yaml
+      - templates/logfire-ff-query-worker.yaml
+      - templates/logfire-ff-maintenance-worker.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_HTTP_VERSION, value: http2}
+        template: templates/logfire-ff-crud-api.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_SHARD_SIZE, value: 16MiB}
+        template: templates/logfire-ff-crud-api.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_HTTP_VERSION, value: http2}
+        template: templates/logfire-ff-query-api.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_SHARD_SIZE, value: 16MiB}
+        template: templates/logfire-ff-query-api.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_HTTP_VERSION, value: http2}
+        template: templates/logfire-ff-query-worker.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_SHARD_SIZE, value: 16MiB}
+        template: templates/logfire-ff-query-worker.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_HTTP_VERSION, value: http2}
+        template: templates/logfire-ff-maintenance-worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_SHARD_SIZE, value: 16MiB}
+        template: templates/logfire-ff-maintenance-worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_PREFETCH_ADMISSION, value: disk}
+        template: templates/logfire-ff-bcache.yaml
+        documentSelector: {path: kind, value: StatefulSet}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_WHOLE_OBJECT_FILL_MAX_SIZE, value: 4MB}
+        template: templates/logfire-ff-bcache.yaml
+        documentSelector: {path: kind, value: StatefulSet}
+
+  - it: disables bcache whole-object fill on 1Gi tiny disk
+    set:
+      sizingPreset: tiny
+    templates: [templates/logfire-ff-bcache.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_BCACHE_WHOLE_OBJECT_FILL_MAX_SIZE, value: "0"}
+        documentSelector: {path: kind, value: StatefulSet}
+
+  - it: keeps background worker pod grace period, SHUTDOWN_GRACE_SECONDS, and FF_MAINTENANCE_SHUTDOWN_DRAIN aligned
+    set:
+      sizingPreset: standard
+    templates:
+      - templates/logfire-ff-compaction-worker.yaml
+      - templates/logfire-ff-maintenance-worker.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 300
+        template: templates/logfire-ff-compaction-worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SHUTDOWN_GRACE_SECONDS, value: "300"}
+        template: templates/logfire-ff-compaction-worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_MAINTENANCE_SHUTDOWN_DRAIN, value: 270s}
+        template: templates/logfire-ff-compaction-worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 600
+        template: templates/logfire-ff-maintenance-worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SHUTDOWN_GRACE_SECONDS, value: "600"}
+        template: templates/logfire-ff-maintenance-worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_MAINTENANCE_SHUTDOWN_DRAIN, value: 570s}
+        template: templates/logfire-ff-maintenance-worker.yaml
+        documentSelector: {path: kind, value: Deployment}

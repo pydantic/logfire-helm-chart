@@ -54,11 +54,12 @@ Only sizing and portable availability keys are inherited from presets.
   {{- end -}}
   {{- range $key := list "resources" "autoscaling" "pdb" "replicas" "maxQueryCostPerPod"
       "queryParallelism" "datafusionThreads" "datafusionTargetPartitions"
-      "datafusionBatchSize" "ioThreads" "datafusionMemory" "maintenanceRecordBatchMemory"
-      "spillToDiskQuota" "scratchVolume" "disk" "volumeClaimTemplates" "jobParallelism"
-      "cpuConcurrency" "parquetSpoolThresholdBytes" "maxCompactionJobSizeBytes"
-      "directFileBufferMaxBytes" "directFileSubmitConcurrency" "topologySpreadConstraints"
-      "spreadAcrossZones" "sendingQueueBytes" "maxColdCompactionJobs" -}}
+      "datafusionBatchSize" "ioThreads" "datafusionMemory" "recordBatchMemoryLimit"
+      "maintenanceRecordBatchMemory" "spillToDiskQuota" "scratchVolume" "disk"
+      "volumeClaimTemplates" "jobParallelism" "cpuConcurrency" "parquetSpoolThresholdBytes"
+      "maxCompactionJobSizeBytes" "directFileBufferMaxBytes" "directFileSubmitConcurrency"
+      "topologySpreadConstraints" "spreadAcrossZones" "sendingQueueBytes"
+      "maxColdCompactionJobs" "closeoutSpread" "terminationGracePeriodSeconds" -}}
     {{- if hasKey $presetServiceValues $key -}}
       {{- $_ := set $merged $key (deepCopy (get $presetServiceValues $key)) -}}
     {{- end -}}

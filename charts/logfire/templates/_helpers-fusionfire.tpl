@@ -63,7 +63,9 @@ such as maintenance, sets `noWarm` so its reads do not displace query data.
 - name: FF_BCACHE_K8S_PORT_NAME
   value: {{ ternary "https" "http" ($root.Values.inClusterTls.enabled | default false) }}
 - name: FF_BCACHE_HTTP_VERSION
-  value: http1
+  value: http2
+- name: FF_BCACHE_SHARD_SIZE
+  value: 16MiB
 {{- with $topology.zone }}
 - name: FF_ZONE
   value: {{ . | quote }}
@@ -173,15 +175,18 @@ without rendering Kubernetes resources.
 {{- end -}}
 
 {{/*
-The shutdown budget of a Fusionfire role. The pod has the default grace period of 30 seconds.
+The shutdown budget of a Fusionfire role. The pod has a default grace period of 30 seconds
+unless `graceSeconds` is passed to match a longer `terminationGracePeriodSeconds`.
 The preStop sleep uses the first part of it, so the process gets the rest. Fusionfire stops its
 tasks at SIGTERM, so it takes no lame duck.
 
-Pass (dict "preStopSeconds" N). Omit `preStopSeconds` for a role without a preStop hook.
+Pass (dict "preStopSeconds" N "graceSeconds" M). Both are optional.
 */}}
 {{- define "logfire.ffShutdownEnv" -}}
+{{- $grace := int (.graceSeconds | default 30) -}}
+{{- $preStop := int (.preStopSeconds | default 0) -}}
 - name: SHUTDOWN_GRACE_SECONDS
-  value: {{ sub 30 (.preStopSeconds | default 0) | quote }}
+  value: {{ sub $grace $preStop | quote }}
 - name: SHUTDOWN_LAME_DUCK_SECONDS
   value: "0"
 {{- end -}}
@@ -225,12 +230,30 @@ worker's effective CPU limit (or request when no limit is configured), rounded u
   value: "4"
 {{- end }}
 {{- if ne $role "intake" }}
+{{- $datafusionMemory := get $effectiveServiceValues "datafusionMemory" | default "auto" -}}
+{{- $effectiveResources := include "logfire.effectiveResources" . | fromJson -}}
+{{- $memoryLimitMi := include "logfire.memoryToMi" $effectiveResources.memoryLimit | int -}}
+{{- $recordBatchMemoryLimit := get $effectiveServiceValues "recordBatchMemoryLimit" -}}
+{{- if not $recordBatchMemoryLimit -}}
+  {{- if ne (lower (trim (toString $datafusionMemory))) "auto" -}}
+    {{- $recordBatchMemoryLimit = $datafusionMemory -}}
+  {{- else -}}
+    {{- $recordBatchMemoryLimit = printf "%dMB" (max 128 (div $memoryLimitMi 2)) -}}
+  {{- end -}}
+{{- end }}
+{{- $spillToDiskQuota := include "logfire.ffSpillToDiskQuota" . }}
 - name: FF_IO_THREADS
   value: {{ get $effectiveServiceValues "ioThreads" | default "auto" | quote }}
 - name: FF_DATAFUSION_THREADS
   value: {{ get $effectiveServiceValues "datafusionThreads" | default "auto" | quote }}
 - name: FF_DATAFUSION_MEMORY_LIMIT
-  value: {{ get $effectiveServiceValues "datafusionMemory" | default "auto" | quote }}
+  value: {{ $datafusionMemory | quote }}
+- name: FF_QUERY_RECORD_BATCH_MEMORY_LIMIT
+  value: {{ $recordBatchMemoryLimit | quote }}
+{{- with $spillToDiskQuota }}
+- name: FF_SPILL_TO_DISK_QUOTA
+  value: {{ . | quote }}
+{{- end }}
 {{- if and (eq $role "combined") (hasKey $effectiveServiceValues "datafusionTargetPartitions") }}
 - name: FF_DATAFUSION_TARGET_PARTITIONS
   value: {{ get $effectiveServiceValues "datafusionTargetPartitions" | quote }}
