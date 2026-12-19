@@ -1,6 +1,6 @@
 # Upgrading Self-Hosted Logfire
 
-This guide covers supported upgrade paths, required intermediate stops, rollback boundaries, and external Secret additions across chart series `0.12.x` through `0.16.6`.
+This guide covers supported upgrade paths, required intermediate stops, rollback boundaries, and external Secret additions across chart series `0.12.x` through `0.17.0`.
 
 Always **back up the `crud` and `ff` PostgreSQL databases** before crossing a non-rollbackable boundary or jumping across minor versions.
 
@@ -9,19 +9,21 @@ Always **back up the `crud` and `ff` PostgreSQL databases** before crossing a no
 Follow these stops in order starting from your current chart version. **Bold** stops are mandatory database/storage gates; other stops are strongly recommended checkpoints that isolate large runtime changes or give you a safe rollback point before a one-way migration.
 
 ```text
-0.12.x ─► 0.13.47 (REQUIRED) ─► 0.14.5 ─► 0.15.4 (REQUIRED) ─► 0.16.6
+0.12.x ─► 0.13.47 (REQUIRED) ─► 0.14.5 ─► 0.15.4 (REQUIRED) ─► 0.16.6 ─► 0.17.0
 ```
 
 - **From `0.12.x` or `< 0.13.47`:** upgrade to **`0.13.47`**, wait for the `ff.files` backfill and spool drain gates to finish, then continue.
 - **From `0.13.47`:** upgrade to `0.14.5` (you can skip `0.14.0`–`0.14.4`).
 - **From `0.14.x` (`0.14.0`–`0.14.3`):** stopping at `0.14.5` first is recommended (especially with Istio or clusters without `MaxUnavailableStatefulSet`); `0.14.3+` can also go straight to **`0.15.4`**.
-- **From `0.14.5` or `<= 0.15.3`:** you **must** upgrade to **`0.15.4`** before any `0.16.x` release.
-- **From `0.15.4` or `0.16.0`–`0.16.5`:** back up `crud` Postgres and upgrade directly to `0.16.6` (if you are on `0.15.4` and want a reversible `0.16.x` checkpoint before crossing `0.16.6`'s one-way `crud` boundary, you can optionally stop at `0.16.5` first).
+- **From `0.14.5` or `<= 0.15.3`:** you **must** upgrade to **`0.15.4`** before any `0.16.x` or `0.17.x` release.
+- **From `0.15.4` or `0.16.0`–`0.16.5`:** back up `crud` Postgres and upgrade to `0.16.6` (or directly to `0.17.0` after migrating removed `0.15.x` values keys).
+- **From `0.16.6`:** back up `crud` Postgres, migrate any deprecated `0.15.x` / `0.16.x` values keys to the canonical `0.17` domain values, keep your existing `admin.email` set explicitly if upgrading an existing database in place, and upgrade to `0.17.0` (`--reset-values` or `--reset-then-reuse-values`).
 
 ## Compatibility & rollback matrix
 
 | Chart version | Platform release (`appVersion`) | Direct upgrade from | Required stop? | `helm rollback` supported? | Summary of upgrade gate / breaking change |
 | --- | --- | --- | --- | --- | --- |
+| **`0.17.0`** | *next platform release* | `0.16.6` (or `0.15.4` / `0.16.x` after migrating values) | — | **No** (restore `crud` DB backup) | Pre-upgrade migrations include one-way `crud` schema changes; removes deprecated `0.15.x` values keys & adds strict `values.schema.json`; consolidates `secrets.existingSecret`, `dev.*`, `migrations.*`, `auth.connectors`, and `admin.*` (retiring `admin.existingSecret` and defaulting fresh installs to `system@logfire.internal`); adds `logfire-upgrade-check` pre-upgrade DB safety hook (`hook-weight: "-5"`) and Argo CD `sync-wave: "5"` on post-deploy migrations. |
 | **`0.16.6`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **No** (restore `crud` DB backup) | Pre-upgrade migrations drop `crud` columns/plan values read by `<= 0.16.5` (~1–3m quiet window on multi-replica clusters); `logfire-admin-totp-secret` must be ≥ 16 base32 chars; frontend requires matching image (`render-app-config.sh`). Includes `0.16` domain values API (`0.15` keys still work), distroless Python images, tightened HAProxy edge rules, and HAProxy/Dex ConfigMaps. |
 | **`0.16.5`** | `v2026-11-27.03` (`ccb9c5cf`) | `0.15.4`, `0.16.x` | Optional | Yes (to `0.15.4` or `0.16.x`) | Optional last reversible `0.16.x` checkpoint before `0.16.6`. |
 | **`0.15.4`** | `v2026-11-20.01` (`9f15587a`) | `0.14.3+`, `0.15.x` | **Yes** (from `<= 0.15.3`) | **No** to `<= 0.14.x`; `helm rollback` only to `0.15.3` | Retires `python-prod` (moves to per-service Python images + `logfire-alert-runner-prod`); removes `serviceAccountName`, `ingress.hostname`, `rateLimits`, `istio.disableSidecarOnKnownWorkloads`; adds post-deploy migration Job. Required before `0.16.x` drops a FusionFire column read by `<= 0.15.3`. |
@@ -102,6 +104,29 @@ Follow these stops in order starting from your current chart version. **Bold** s
    - **Optional Fleet (`fleet.enabled: true`):** add `logfire-fleet-transport-token` (≥ 32 chars) to `existingSecret`, mirror `logfire-opamp` and `logfire-fleet-control-prod`, and add their TLS Secrets if using `inClusterTls.certs.mode=existingSecrets`.
 6. **Images:** Mirror `f500c58a` images. Do not pin an older `logfire-frontend-service` image tag (container startup now runs `sh /docker-entrypoint.d/render-app-config.sh`).
 
+### Hop 5: `0.16.6` (or `0.15.4` / `0.16.x`) → `0.17.0` (Values consolidation & pre-upgrade DB check)
+
+1. **Back up the `crud` PostgreSQL database first.** Pre-upgrade migrations include one-way `crud` schema updates (and direct upgrades from `<= 0.16.5` also cross `0.16.6`'s one-way `crud` column drops), so downgrading back to `<= 0.16.6` requires restoring the `crud` DB backup.
+2. **Migrate removed `0.15.x` / `0.16.x` values keys & avoid `--reuse-values`:**
+   - `0.17.0` enforces a strict `values.schema.json` (`additionalProperties: false` on chart-owned blocks) and fails fast with exact replacement paths if removed legacy keys remain. Upgrade with `--reset-values` (or `--reset-then-reuse-values`), passing your values files explicitly:
+     - `ingress.hostnames` / `gateway.hostnames` / `ingress.tls` / `gateway.tls` → `public.{hostname,additionalHostnames,intake,tls}` (`intakeOauth.resourceUrl` → `public.intakeOauthResourceUrl`).
+     - `postgresDsn` / `postgresFFDsn` / `postgresSessionDsn` / `postgresFFSessionDsn` / `postgresSecret` → `postgres.{dsn,ffDsn,sessionDsn,ffSessionDsn,existingSecret}`.
+     - `redisDsn` / `tokenRedis` / `usageRedis` / `redisSecret` / `logfire-redis` → `redis.{dsn,tokenDsn,usageDsn,existingSecret,bundled}`.
+     - `existingSecret.*` → `secrets.existingSecret.*` (`enabled: true` is optional once `name` is set; set `secrets.shareExistingSecret: true` to reuse one Secret across `postgres`, `redis`, and `aiGateway`).
+     - `adminEmail` / `adminApiKeys` → `admin.{email,apiKeys}`; `admin.existingSecret` / `adminSecret` → removed (bootstrap password/TOTP Secrets are retired in favor of `admin.breakGlassToken`, `admin.groups`, and normal SSO/signup).
+     - `allowOrganizationCreation` / `groupOrganizationMapping` / `logfire-dex.config.enablePasswordDB` → `auth.{allowOrganizationCreation,groupOrganizationMapping,passwordLogin}` (SSO connectors can also be configured under `auth.connectors`).
+     - `logfire-ai-gateway.*` / `aiGatewayOauth` / `existingGatewaySecret` → `aiGateway.*`; `logfire-remote-mcp.enabled` → `mcp.enabled`; `otel*` → `telemetry.*`; `fusionfire*` → `fusionfire.*`; `smtp.{use_tls,validate_certs}` → `smtp.{useTls,validateCerts}`.
+     - `hooksAnnotations` / `hooks.annotations` → `migrations.annotations`.
+     - `dev.deployPostgres` / `devPostgres.*` → `dev.postgres.*`; `dev.deployRustfs` / `rustfs.*` → `dev.rustfs.*`; `dev.deployMaildev` / `maildev.*` / `ingress.maildevHostname` → `dev.maildev.*`; `dev.deployCertManager` → `dev.certManager.enabled`.
+     - `variablesApiKey` / `frontendApplicationToken` → `frontend.{variablesApiKey,applicationToken}`; `keepAliveTimeout` → `haproxy.keepAliveTimeout`.
+     - If `webPush.enabled: true`, set `webPush.subject` explicitly (no longer falls back to `admin.email`).
+3. **Preserve `admin.email` on in-place upgrades:**
+   - Fresh `0.17.0` installs default `admin.email` to `system@logfire.internal` so human SSO emails never collide with the bootstrap owner. When upgrading an **existing** `<= 0.16.x` database in place, keep your previous `admin.email` set explicitly in `values.yaml` (e.g. `admin.email: admin@yourcompany.com`) so `logfire-backend` continues matching the existing `logfire-meta` owner record.
+4. **Automatic pre-upgrade database check (`logfire-upgrade-check`) & Argo CD sync waves:**
+   - On external PostgreSQL (`dev.postgres.enabled: false`), `0.17.0` runs `Job/logfire-upgrade-check` (`migrations.upgradeCheck.enabled: true`, `hook-weight: "-5"` / Argo CD `PreSync` wave `-5`) **before** `logfire-backend-migrations` and `logfire-ff-migrations` (`hook-weight: "0"`). Do not override `image.tag` or `logfire-backend.image.tag` to a `<= v2026-12-16.02` (`<= f500c58a`) image while `migrations.upgradeCheck.enabled: true`, because older backend images predate `logfire_db.migrations.upgrade_check`.
+   - The check is read-only and blocks upgrades early — with zero schema mutations and zero disruption to running pods — if `intarray` is installed on the `crud` database, if FusionFire `_sqlx_migrations` contains a failed row (`success = false`), if a required intermediate stop (`0.13.47` or `0.15.4`, including the `0.13.47` `ff.files` bounds backfill) was skipped, or if a prerequisite `post_deploy` migration has not yet finished.
+   - `Job/logfire-backend-post-deploy-migrations-<hash>` now carries `argocd.argoproj.io/sync-wave: "5"` alongside `Prune=false` and `IgnoreExtraneous`, ordering background post-deploy migrations after wave-`0` application rollouts under Argo CD.
+
 ---
 
 ## External Secret keys added by version (`existingSecret`)
@@ -118,7 +143,7 @@ If you manage secrets externally (`existingSecret.enabled: true` / `secrets.exis
 | `logfire-fleet-transport-token` | `0.16.2` | `fleet.enabled: true` (≥ 32 chars; optional `logfire-fleet-transport-rotating-token` in `0.16.3+`) |
 
 Companion external Secrets:
-- `admin.existingSecret` (`adminSecret`): `logfire-admin-password`, `logfire-admin-totp-secret` (≥ 16 base32 chars in `0.16.6+`), `logfire-admin-totp-recovery-codes`.
+- `admin.existingSecret` (`adminSecret`, `<= 0.16.6`; removed in `0.17.0`): `logfire-admin-password`, `logfire-admin-totp-secret` (≥ 16 base32 chars in `0.16.6`), `logfire-admin-totp-recovery-codes`.
 - `aiGateway.existingSecret` (`existingGatewaySecret`, `0.13.0+`): `key`, `internalSecret` (only when `aiGateway.enabled: true`).
 - `postgres.existingSecret` (`postgresSecret`): `postgresDsn`, `postgresFFDsn` (plus optional `postgresSessionDsn`, `postgresFFSessionDsn` in `0.14.4+`).
 - `redis.existingSecret` (`redisSecret`, `0.14.2+`): `sharedDsn`, `tailDsn`, `tokenDsn`, `usageDsn`.

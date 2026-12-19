@@ -88,6 +88,14 @@ migrations:
   annotations: {}
   #   argocd.argoproj.io/hook: PreSync
   #   argocd.argoproj.io/hook-delete-policy: HookSucceeded
+  # -- Pre-install and pre-upgrade database precondition check (`logfire-upgrade-check` Job, `hook-weight: "-5"` / Argo CD `PreSync` wave `-5`). Runs `python -m logfire_db.migrations.upgrade_check` against external CRUD and Fusionfire databases before `logfire-backend-migrations` and `logfire-ff-migrations` execute at `hook-weight: "0"`. Skipped automatically when `dev.postgres.enabled: true`.
+  upgradeCheck:
+    # -- Enable the `logfire-upgrade-check` pre-install/pre-upgrade hook Job when external PostgreSQL is used.
+    enabled: true
+    # -- Maximum time the `logfire-upgrade-check` Job may run, in seconds (`backoffLimit: 0`).
+    activeDeadlineSeconds: 120
+    # -- Extra annotations applied only to the `logfire-upgrade-check` Job (merged over `migrations.annotations`).
+    annotations: {}
   # -- Settings of the `logfire-backend-post-deploy-migrations` Job. It runs the slow migrations that a release marks `post_deploy`, such as a concurrent index on a large table, with the new version. An upgrade does not wait for it. A failed migration runs again on the next upgrade or the daily retry. The `migrations.post_deploy_runs` table records each result.
   postDeploy:
     # -- Maximum time the post-deploy migration Job may run, in seconds.

@@ -63,7 +63,16 @@ spec:
               value: "full"
             - name: RUST_LOG
               value: "info"
+            {{- with (include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
           volumeMounts:
             {{- include "logfire.tmpVolumeMounts" . | nindent 12 }}
+            {{- with (include "logfire.trustedCa.volumeMount" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
       volumes:
         {{- include "logfire.tmpVolume" . | nindent 8 }}
+        {{- with (include "logfire.trustedCa.volumes" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}

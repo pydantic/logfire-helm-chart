@@ -79,6 +79,18 @@ tests:
       value: StatefulSet
     asserts: *consumerAsserts
 
+  - it: the pre-upgrade check and migration Jobs read the joined file through SSL_CERT_FILE without forcing PGSSLROOTCERT
+    templates:
+      - templates/logfire-upgrade-check.yaml
+      - templates/logfire-backend-migrations.yaml
+      - templates/logfire-backend-post-deploy-migrations.yaml
+      - templates/logfire-ff-migrations.yaml
+    documentSelector:
+      path: kind
+      value: Job
+      matchMany: true
+    asserts: *consumerAsserts
+
   # Contract with the images: the init container runs Python, so it runs the backend image for
   # every workload. The service images need no shell or interpreter for it.
   - it: the init container runs the backend image for every workload

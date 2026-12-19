@@ -6,10 +6,12 @@ Job counts as ready for `helm upgrade --wait`, so a slow build does not hold the
 The name ends with a hash of the pod template. So an upgrade that changes the image or the pod
 creates a new Job, and an upgrade that changes neither keeps the same Job. `helm.sh/resource-policy:
 keep` and `Prune=false` keep the Job of the previous upgrade running when the new release no longer
-renders it, and `IgnoreExtraneous` stops Argo CD from marking the application `OutOfSync` while a
-superseded Job waits out its `ttlSecondsAfterFinished`. If that Job still holds the post-deploy
-lock, the new Job exits, and the daily retry CronJob below runs what is left. `ttlSecondsAfterFinished`
-removes finished Jobs. The platform records each result in `migrations.post_deploy_runs`.
+renders it, `IgnoreExtraneous` stops Argo CD from marking the application `OutOfSync` while a
+superseded Job waits out its `ttlSecondsAfterFinished`, and `argocd.argoproj.io/sync-wave: "5"`
+orders the Job after wave-0 application rollouts finish under Argo CD. If that Job still holds the
+post-deploy lock, the new Job exits, and the daily retry CronJob below runs what is left.
+`ttlSecondsAfterFinished` removes finished Jobs. The platform records each result in
+`migrations.post_deploy_runs`.
 
 Each Job replaces a failed pod at most twice (`backoffLimit: 2`). So a node scale-down or another
 eviction does not fail the Job. A crash repeats at most twice. The deadline is on the Job, so a
@@ -32,7 +34,7 @@ metadata:
     {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
     app.kubernetes.io/component: {{ $serviceName }}
   annotations:
-    {{- $jobAnns := dict "helm.sh/resource-policy" "keep" "argocd.argoproj.io/sync-options" "Prune=false" "argocd.argoproj.io/compare-options" "IgnoreExtraneous" -}}
+    {{- $jobAnns := dict "helm.sh/resource-policy" "keep" "argocd.argoproj.io/sync-options" "Prune=false" "argocd.argoproj.io/compare-options" "IgnoreExtraneous" "argocd.argoproj.io/sync-wave" "5" -}}
     {{- $jobAnns = mergeOverwrite $jobAnns (deepCopy (.Values.annotations | default dict)) -}}
     {{- $jobAnns = mergeOverwrite $jobAnns (deepCopy (dig "annotations" dict (index .Values $serviceName | default dict))) -}}
     {{- include "logfire.renderStringMap" $jobAnns | nindent 4 }}
@@ -124,8 +126,17 @@ spec:
             secretKeyRef:
               name: {{ include "logfire.postgresSecretName" $ctx }}
               key: {{ include "logfire.postgresMigrationKey" (dict "ctx" $ctx "key" "postgresDsn") }}
+        {{- with (include "logfire.trustedCa.env" (dict "ctx" $ctx "serviceName" $serviceName) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
       volumeMounts:
         {{- include "logfire.tmpVolumeMounts" $ctx | nindent 8 }}
+        {{- with (include "logfire.trustedCa.volumeMount" (dict "ctx" $ctx "serviceName" $serviceName) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
   volumes:
     {{- include "logfire.tmpVolume" $ctx | nindent 4 }}
+    {{- with (include "logfire.trustedCa.volumes" (dict "ctx" $ctx "serviceName" $serviceName) | trim) }}
+    {{- . | nindent 4 }}
+    {{- end }}
 {{- end -}}

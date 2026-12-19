@@ -414,7 +414,10 @@
       }
     },
     "migrations": {
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
       "properties": {
         "activeDeadlineSeconds": {
@@ -423,6 +426,31 @@
             "null"
           ],
           "minimum": 1
+        },
+        "upgradeCheck": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "activeDeadlineSeconds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "annotations": {
+              "$ref": "#/definitions/stringMap"
+            }
+          }
         },
         "postDeploy": {
           "type": "object",
