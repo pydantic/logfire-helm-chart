@@ -197,10 +197,22 @@
             failureThreshold: 3
             successThreshold: 2
           env:
-            - name: MATERIALIZE_DASHBOARDS
-              value: "false"
             - name: APP_PORT
               value: "8000"
+            - name: KEEP_ALIVE_TIMEOUT
+              value: "620"
+            {{- if semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version }}
+            # Matches the 5s preStop sleep inside the default 30s pod terminationGracePeriodSeconds.
+            - name: SHUTDOWN_GRACE_SECONDS
+              value: "25"
+            - name: SHUTDOWN_LAME_DUCK_SECONDS
+              value: "0"
+            {{- else }}
+            - name: SHUTDOWN_GRACE_SECONDS
+              value: "30"
+            - name: SHUTDOWN_LAME_DUCK_SECONDS
+              value: "5"
+            {{- end }}
             - name: CRUD_PG_DSN
               valueFrom:
                 secretKeyRef:

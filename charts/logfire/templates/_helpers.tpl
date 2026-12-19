@@ -181,6 +181,31 @@ from a non-null default. Call with `(dict "Values" .Values "serviceName" $servic
 {{- end -}}
 
 {{/*
+JSON object mapping non-null env var names explicitly set in `<service>.env` to `true`. Templates
+that emit chart-managed defaults for overridable env vars skip keys present here so user overrides
+never produce duplicate container env entries.
+Call with `(dict "Values" .Values "serviceName" $serviceName)`.
+*/}}
+{{- define "logfire.serviceEnvNames" -}}
+{{- $env := get (get .Values .serviceName | default dict) "env" | default list -}}
+{{- $names := dict -}}
+{{- if kindIs "map" $env -}}
+  {{- range $name, $value := $env -}}
+    {{- if not (kindIs "invalid" $value) -}}
+      {{- $_ := set $names $name true -}}
+    {{- end -}}
+  {{- end -}}
+{{- else -}}
+  {{- range $env -}}
+    {{- if .name -}}
+      {{- $_ := set $names .name true -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- toJson $names -}}
+{{- end -}}
+
+{{/*
 Whether users may sign in with an email address and a password, as "true" or "false". The Logfire
 sign-in page and Dex's password database both follow it. `logfire-dex.config.enablePasswordDB:
 false` predates `auth.passwordLogin` and still turns password sign-in off.
