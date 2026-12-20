@@ -6,6 +6,8 @@
 {{- $selfSignedIssuerName := printf "%s-incluster-selfsigned" .Release.Name -}}
 {{- $caIssuerName := printf "%s-incluster-ca" .Release.Name -}}
 {{- $caSecretName := include "logfire.inClusterTls.certs.certManager.autoCaSecretName" . -}}
+{{- $defaultPrivateKeyAlgorithm := dig "certs" "certManager" "privateKey" "algorithm" "RSA" .Values.inClusterTls -}}
+{{- $defaultPrivateKeySize := dig "certs" "certManager" "privateKey" "size" 2048 .Values.inClusterTls -}}
 
 {{- $certServices := list
   (dict "serviceName" "logfire-backend")
@@ -50,6 +52,14 @@ metadata:
 spec:
   selfSigned: {}
 ---
+{{- $existingCaCert := (lookup "cert-manager.io/v1" "Certificate" $namespace $caIssuerName) | default dict }}
+{{- $existingCaPrivateKey := dig "spec" "privateKey" dict $existingCaCert }}
+{{- $caPrivateKeyAlgorithm := $defaultPrivateKeyAlgorithm }}
+{{- $caPrivateKeySize := $defaultPrivateKeySize }}
+{{- if get $existingCaPrivateKey "algorithm" }}
+  {{- $caPrivateKeyAlgorithm = get $existingCaPrivateKey "algorithm" }}
+  {{- $caPrivateKeySize = get $existingCaPrivateKey "size" }}
+{{- end }}
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
@@ -68,8 +78,10 @@ spec:
   secretName: {{ $caSecretName }}
   duration: 87600h # 10y
   privateKey:
-    algorithm: RSA
-    size: 2048
+    algorithm: {{ $caPrivateKeyAlgorithm }}
+    {{- if $caPrivateKeySize }}
+    size: {{ int $caPrivateKeySize }}
+    {{- end }}
     rotationPolicy: Never
   issuerRef:
     name: {{ $selfSignedIssuerName }}
@@ -96,11 +108,20 @@ spec:
 
 {{- range $svc := $certServices }}
 {{- $serviceName := required "in-cluster certManager: serviceName is required" (get $svc "serviceName") -}}
+{{- $certName := printf "%s-incluster-tls" $serviceName -}}
 {{- $certSecretName := include "logfire.inClusterTls.secretName" (dict "ctx" $ "serviceName" $serviceName) -}}
+{{- $existingCert := (lookup "cert-manager.io/v1" "Certificate" $namespace $certName) | default dict -}}
+{{- $existingPrivateKey := dig "spec" "privateKey" dict $existingCert -}}
+{{- $privateKeyAlgorithm := $defaultPrivateKeyAlgorithm -}}
+{{- $privateKeySize := $defaultPrivateKeySize -}}
+{{- if get $existingPrivateKey "algorithm" -}}
+  {{- $privateKeyAlgorithm = get $existingPrivateKey "algorithm" -}}
+  {{- $privateKeySize = get $existingPrivateKey "size" -}}
+{{- end -}}
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ printf "%s-incluster-tls" $serviceName }}
+  name: {{ $certName }}
   labels:
     {{- include "logfire.labels" $ | nindent 4 }}
   {{- if $useHooks }}
@@ -114,8 +135,10 @@ spec:
   duration: 87600h # 10y
   renewBefore: 720h # 30d
   privateKey:
-    algorithm: RSA
-    size: 2048
+    algorithm: {{ $privateKeyAlgorithm }}
+    {{- if $privateKeySize }}
+    size: {{ int $privateKeySize }}
+    {{- end }}
     rotationPolicy: Never
   dnsNames:
     - {{ $serviceName }}

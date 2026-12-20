@@ -117,7 +117,9 @@ true
 {{- $host := include "logfire.serviceHost" . -}}
 {{- $certificateHost := include "logfire.serviceHost"
     (dict "ctx" $ctx "serviceName" (.certificateServiceName | default .serviceName)) -}}
-{{- if .replicas -}}
+{{- $isTemplate := not (empty .replicas) -}}
+{{- $alpn := hasKey . "alpn" | ternary .alpn (ternary "h2,http/1.1" "" $isTemplate) -}}
+{{- if $isTemplate -}}
 server-template {{ .name }} 1-{{ .replicas }}
 {{- else -}}
 server {{ .name }}
@@ -125,8 +127,10 @@ server {{ .name }}
 {{- with .options }} {{ . }}{{ end }}
 {{- if
     $tls }} ssl verify required ca-file /usr/local/etc/haproxy/ca/ca.crt sni str({{ $certificateHost }}) verifyhost {{ $certificateHost }}
+{{- with $alpn }} alpn {{ . }}{{ end }}
 {{- if hasKey . "checkSsl" | ternary .checkSsl true }} check-ssl{{ end }}
-{{- end -}}
+{{- end }}
+{{- if not $isTemplate }} init-addr last,libc,none{{- end -}}
 {{- end -}}
 
 {{- define "logfire.inClusterTls.secretName" -}}

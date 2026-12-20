@@ -27,6 +27,9 @@ spec:
     appProtocol: {{ include "logfire.grpcIngest.appProtocol" . }}
   {{- end }}
   {{- include "logfire.inClusterTls.https.servicePort" (dict "ctx" . "targetPort" .Values.inClusterTls.httpsPort) | nindent 2 }}
+  {{- with dig "service" "trafficDistribution" "" (index .Values $serviceName | default dict) }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   type: ClusterIP
 ---
 apiVersion: apps/v1
@@ -66,6 +69,7 @@ spec:
       {{- $haproxy := default (dict) .Values.haproxy }}
       {{- $haproxyImage := get $haproxy "image" | default dict }}
       {{- $haproxyPodSecurityContext := get $haproxy "podSecurityContext" | default (include "logfire.podSecurityContext" . | fromJson) }}
+      terminationGracePeriodSeconds: {{ int (get $haproxy "terminationGracePeriodSeconds" | default 65) }}
       {{- include "logfire.securityContext" $haproxyPodSecurityContext | nindent 6 }}
       {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName) | nindent 6}}
       {{- $haproxyDefaults := dict
@@ -81,7 +85,7 @@ spec:
       containers:
         - name: {{ $serviceName }}
           {{- include "logfire.securityContext" $haproxySecurityContext | nindent 10 }}
-          image: {{ include "logfire.imageRef" (dict "image" $haproxyImage "defaultRepository" "haproxy" "defaultTag" "3.4") }}
+          image: {{ include "logfire.imageRef" (dict "image" $haproxyImage "defaultRepository" "haproxy" "defaultTag" "3.4.9") }}
           imagePullPolicy: {{ default .Values.image.pullPolicy (get $haproxyImage "pullPolicy") | quote }}
           volumeMounts:
             - name: logfire-haproxy-configmap
@@ -107,18 +111,18 @@ spec:
             {{- end}}
           livenessProbe:
             httpGet:
-              path: "/stats"
+              path: "/healthz"
               port: 8181
           startupProbe:
             httpGet:
-              path: "/stats"
+              path: "/healthz"
               port: 8181
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 12
           readinessProbe:
             httpGet:
-              path: "/stats"
+              path: "/healthz"
               port: 8181
       volumes:
         {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName "keyPath" "tls.crt.key") | nindent 8 }}

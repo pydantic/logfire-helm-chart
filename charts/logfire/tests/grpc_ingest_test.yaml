@@ -83,7 +83,7 @@ tests:
           pattern: "http-request set-header Host logfire-ff-ingest\\.default\\.svc\\.cluster\\.local"
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "server-template logfire-ff-ingest 1-\\d+ logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\.:4317 check resolvers kubernetes inter 250ms hash-key addr proto h2"
+          pattern: "server-template logfire-ff-ingest 1-\\d+ logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\.:4317 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr proto h2"
       # gRPC upstream serves no HTTP health route; must not inherit an HTTP check
       - notMatchRegex:
           path: data["haproxy.cfg"]
@@ -107,7 +107,7 @@ tests:
           pattern: "bind :8444 ssl crt /usr/local/etc/haproxy/tls/tls.crt alpn h2"
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\.:4317 check resolvers kubernetes inter 250ms hash-key addr ssl verify required ca-file /usr/local/etc/haproxy/ca/ca.crt sni str\\(logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\) verifyhost logfire-ff-ingest\\.default\\.svc\\.cluster\\.local alpn h2 check-ssl"
+          pattern: "logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\.:4317 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr ssl verify required ca-file /usr/local/etc/haproxy/ca/ca.crt sni str\\(logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\) verifyhost logfire-ff-ingest\\.default\\.svc\\.cluster\\.local alpn h2 check-ssl"
 
   - it: exposes the gRPC ports on logfire-service and the ingest pods with Istio-safe appProtocol
     set:
