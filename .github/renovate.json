@@ -1,0 +1,111 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "schedule": [
+    "monthly"
+  ],
+  "vulnerabilityAlerts": {
+    "labels": ["security", "dependencies"],
+    "enabled": true,
+    "automerge": false,
+    "prCreation": "immediate",
+    "rangeStrategy": "bump",
+    "commitMessageSuffix": "[SECURITY]",
+    "schedule": [
+      "at any time"
+    ]
+  },
+  "osvVulnerabilityAlerts": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
+  "prConcurrentLimit": 5,
+  "branchConcurrentLimit": 15,
+  "labels": ["dependencies"],
+  "enabledManagers": [
+    "github-actions",
+    "helmv3",
+    "helm-values",
+    "custom.regex"
+  ],
+  "helmv3": {
+    "managerFilePatterns": [
+      "/^charts/logfire/Chart\\.yaml$/"
+    ]
+  },
+  "helm-values": {
+    "managerFilePatterns": [
+      "/^charts/logfire/values\\.yaml$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "description": [
+        "Template fallback tags and `logfire.telemetry.collectorDefaults` in Helm templates that must stay in sync with `charts/logfire/values.yaml`.",
+        "Matches the same Docker `depName` as `helm-values` so Renovate updates `values.yaml` and template fallbacks in the same pull request."
+      ],
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^charts/logfire/templates/(?:_helpers-values\\.tpl|logfire-otel-collector\\.yaml|maildev\\.yaml|logfire-incluster-tls-wait-hook\\.yaml)$/"
+      ],
+      "matchStrings": [
+        "\"repository\" \"(?<depName>[^\"]+)\"\\s*\\n\\s*\"tag\" \"(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\"",
+        "\"defaultRepository\" \"(?<depName>[^\"]+)\" \"defaultTag\" \"(?<currentValue>[^\"@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\"",
+        "\"defaultRepository\" \"(?<depName>[^\"]+)\" \"defaultTag\" \"(?<currentValue>[^\"@\\s]+)\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions",
+      "pinDigests": true,
+      "minimumReleaseAge": "7 days",
+      "automerge": false
+    },
+    {
+      "description": [
+        "Third-party pinned images in `charts/logfire/values.yaml` (`curlimages/curl`, `opentelemetry-collector-contrib`, `maildev`, `rustfs`) and their matching template fallbacks. Updates are customer-facing, so non-security PRs wait for Dependency Dashboard approval and can be batched ahead of a chart release."
+      ],
+      "matchManagers": ["helm-values", "custom.regex"],
+      "dependencyDashboardApproval": true,
+      "schedule": ["* 0-3 * * 1"],
+      "minimumReleaseAge": "7 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "automerge": false,
+      "prBodyNotes": [
+        "Regenerate `charts/logfire/README.md` with `helm-docs` if the updated default appears in the chart README, and verify `helm unittest` plus Kind tests pass before merging."
+      ]
+    },
+    {
+      "description": [
+        "First-party Logfire images are synced by platform's `chart-release.yml` workflow via `Chart.yaml` `appVersion`. Floating major/minor engine defaults (`haproxy:3.4`, `redis:7.2`, `postgres:17`) are intentionally not auto-bumped across branches."
+      ],
+      "matchManagers": ["helm-values", "custom.regex"],
+      "matchPackageNames": [
+        "us-docker.pkg.dev/pydantic-public-registries/logfire/**",
+        "haproxy",
+        "redis",
+        "postgres"
+      ],
+      "enabled": false
+    },
+    {
+      "description": [
+        "Subchart dependencies in `charts/logfire/Chart.yaml` (currently `cert-manager` from `oci://quay.io/jetstack/charts` for dev installs). Gated on the Dependency Dashboard because `Chart.lock` and Kind tests must be verified together."
+      ],
+      "matchManagers": ["helmv3"],
+      "dependencyDashboardApproval": true,
+      "schedule": ["* 0-3 * * 1"],
+      "minimumReleaseAge": "7 days",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "automerge": false,
+      "prBodyNotes": [
+        "Run `helm dependency update charts/logfire` if `Chart.lock` needs refreshing, and verify both `stable-upgrade` and `istio` Kind suites pass."
+      ]
+    }
+  ]
+}

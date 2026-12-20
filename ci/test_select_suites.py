@@ -25,6 +25,7 @@ class SelectSuitesTests(unittest.TestCase):
             [('M', 'tests/integration/README.md'), ('M', 'tests/integration/test_haproxy_edge.py')],
             [('M', 'ci/check-release-notes.cjs'), ('M', 'ci/test_select_suites.py')],
             [('M', '.cursor/skills/verify-logfire-chart/scripts/prepare-kind.py'), ('A', 'ci/test_prepare_kind.py')],
+            [('A', '.github/renovate.json')],
         ]
         for changes in cases:
             with self.subTest(changes=changes):
