@@ -232,7 +232,7 @@ data:
       # Use a hash balance factor to control the distribution of requests and avoid overloading a single pod if a hot hash keeps hitting the same pod
       hash-balance-factor 150
       option http-keep-alive
-      http-reuse always
+      http-reuse safe
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-ingest") }}
       http-check expect status 200
@@ -299,7 +299,7 @@ data:
     backend logfire-ff-query-api
       balance roundrobin
       option http-keep-alive
-      http-reuse always
+      http-reuse safe
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-query-api") }}
       http-check expect status 200

@@ -184,13 +184,13 @@ tests:
           pattern: "option http-server-close"
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "backend logfire-ingest\\n(?:.*\\n)*?  http-reuse always\\n(?:.*\\n)*?  server-template logfire-ff-ingest 1-10 logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\.:8012 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr pool-low-conn 8 pool-max-conn 256\\n"
+          pattern: "backend logfire-ingest\\n(?:.*\\n)*?  http-reuse safe\\n(?:.*\\n)*?  server-template logfire-ff-ingest 1-10 logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\.:8012 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr pool-low-conn 8 pool-max-conn 256\\n"
       - notMatchRegex:
           path: data["haproxy.cfg"]
           pattern: "server-template logfire-ff-ingest 1-\\d+ [^\\n]*:8012[^\\n]*proto h2"
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "backend logfire-ff-query-api\\n(?:.*\\n)*?  http-reuse always\\n(?:.*\\n)*?  server-template logfire-ff-query-api 1-10 logfire-ff-query-api\\.default\\.svc\\.cluster\\.local\\.:8011 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s pool-low-conn 8 pool-max-conn 256\\n"
+          pattern: "backend logfire-ff-query-api\\n(?:.*\\n)*?  http-reuse safe\\n(?:.*\\n)*?  server-template logfire-ff-query-api 1-10 logfire-ff-query-api\\.default\\.svc\\.cluster\\.local\\.:8011 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s pool-low-conn 8 pool-max-conn 256\\n"
       - matchRegex:
           path: data["haproxy.cfg"]
           pattern: "backend logfire-dex\\n(?:.*\\n)*?  http-reuse safe\\n  retries 2\\n  retry-on conn-failure empty-response\\n  http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS\\n"
@@ -267,7 +267,7 @@ tests:
           path: data["haproxy.cfg"]
           pattern: "(?m)^  nbthread 0$"
 
-  - it: negotiates ALPN h2,http/1.1 only on headless server-template in-cluster TLS backends
+  - it: keeps HTTP/1.1 persistent TLS upstreams on HTTP backends (avoiding H2 single-upstream bottleneck and ClusterIP pinning)
     set:
       inClusterTls:
         enabled: true
@@ -287,10 +287,16 @@ tests:
     asserts:
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "server-template logfire-ff-ingest 1-10 [^\\n]*:8443 [^\\n]*alpn h2,http/1\\.1 check-ssl"
+          pattern: "server-template logfire-ff-ingest 1-10 [^\\n]*:8443 [^\\n]*verifyhost logfire-ff-ingest\\.default\\.svc\\.cluster\\.local check-ssl"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server-template logfire-ff-ingest 1-10 [^\\n]*:8443 [^\\n]*alpn "
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "server-template logfire-ff-query-api 1-10 [^\\n]*:8443 [^\\n]*alpn h2,http/1\\.1 check-ssl"
+          pattern: "server-template logfire-ff-query-api 1-10 [^\\n]*:8443 [^\\n]*verifyhost logfire-ff-query-api\\.default\\.svc\\.cluster\\.local check-ssl"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server-template logfire-ff-query-api 1-10 [^\\n]*:8443 [^\\n]*alpn "
       - matchRegex:
           path: data["haproxy.cfg"]
           pattern: "server logfire-backend [^\\n]*:8443 [^\\n]*verifyhost logfire-backend\\.default\\.svc\\.cluster\\.local check-ssl init-addr last,libc,none"

@@ -118,7 +118,7 @@ true
 {{- $certificateHost := include "logfire.serviceHost"
     (dict "ctx" $ctx "serviceName" (.certificateServiceName | default .serviceName)) -}}
 {{- $isTemplate := not (empty .replicas) -}}
-{{- $alpn := hasKey . "alpn" | ternary .alpn (ternary "h2,http/1.1" "" $isTemplate) -}}
+{{- $alpn := get . "alpn" | default "" -}}
 {{- if $isTemplate -}}
 server-template {{ .name }} 1-{{ .replicas }}
 {{- else -}}
