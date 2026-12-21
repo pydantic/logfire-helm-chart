@@ -2,6 +2,7 @@
 {{- $containerSecurityContext := include "logfire.containerSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson }}
 {{- $podSecurityContext := include "logfire.fusionfirePodSecurityContext" (dict "ctx" . "serviceName" $serviceName) | fromJson -}}
 {{- $effectiveServiceValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" $serviceName) | fromJson -}}
+{{- $grace := int (get $effectiveServiceValues "terminationGracePeriodSeconds" | default 30) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,6 +44,9 @@ spec:
         {{- include "logfire.podAnnotations" (dict "Values" .Values "serviceName" $serviceName) | nindent 8 }}
     spec:
       {{- include "logfire.standardPodSpecFields" (dict "ctx" . "serviceName" $serviceName "podSecurityContext" $podSecurityContext) | nindent 6 }}
+      {{- if ne $grace 30 }}
+      terminationGracePeriodSeconds: {{ $grace }}
+      {{- end }}
       containers:
         - name: {{ $serviceName }}
           image: '{{ .Values.image.repository | default "" }}{{ .Values.image.fusionfireImage }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
@@ -68,7 +72,6 @@ spec:
                 name: logfire-ff-maintenance-config
           env:
             {{- include "logfire.ffRedisEnv" . | nindent 12 }}
-            {{- include "logfire.ffShutdownEnv" dict | nindent 12 }}
             {{- include "logfire.ffBackgroundWorkerExecutionEnv" (dict "Values" .Values "serviceName" $serviceName) | nindent 12 }}
             {{- include "logfire.otelSamplerEnv" . | nindent 12 }}
             {{- include "logfire.otlpExporterEnv" (dict "root" . "serviceName" $serviceName "codeWorkDir" "/app") | nindent 12 }}

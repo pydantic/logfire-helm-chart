@@ -2716,6 +2716,69 @@ sizingPresets:
       scratchVolume:
         storage: "1Gi"
   tiny:
+    # Production presets react quickly to demand, retain capacity through short
+    # troughs, and remove at most one pod per minute. This avoids the sustained
+    # replica churn caused by Kubernetes' default HPA behavior.
+    hpaBehavior: &productionHpaBehavior
+      scaleUp: &productionHpaScaleUp
+        stabilizationWindowSeconds: 0
+        policies:
+          - type: Percent
+            value: 100
+            periodSeconds: 60
+          - type: Pods
+            value: 2
+            periodSeconds: 60
+        selectPolicy: Max
+      scaleDown: &productionHpaScaleDown
+        stabilizationWindowSeconds: 600
+        policies:
+          - type: Percent
+            value: 25
+            periodSeconds: 60
+          - type: Pods
+            value: 1
+            periodSeconds: 60
+        selectPolicy: Min
+    hpaBehaviors: &productionHpaBehaviors
+      # Filter brief per-batch CPU spikes without delaying sustained surge response.
+      logfire-ff-ingest-processor:
+        scaleUp:
+          stabilizationWindowSeconds: 60
+          policies:
+            - type: Percent
+              value: 50
+              periodSeconds: 60
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+          selectPolicy: Max
+        scaleDown: *productionHpaScaleDown
+      # Periodic cron bursts (e.g. SLO status evaluation) run on one pod and finish in <30s;
+      # wait 120s before scaling up so brief cron spikes do not flap replicas.
+      logfire-worker:
+        scaleUp:
+          stabilizationWindowSeconds: 120
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 60
+          selectPolicy: Min
+        scaleDown: *productionHpaScaleDown
+      # Byte-cache replicas are expensive and safe to drain gradually once
+      # a burst has passed, so do not retain peak capacity for 15 minutes.
+      logfire-ff-bcache:
+        scaleUp: *productionHpaScaleUp
+        scaleDown:
+          stabilizationWindowSeconds: 300
+          policies:
+            - type: Percent
+              value: 25
+              periodSeconds: 60
+            - type: Pods
+              value: 1
+              periodSeconds: 60
+          selectPolicy: Min
     logfire-dex:
       resources:
         requests:
@@ -2757,7 +2820,7 @@ sizingPresets:
         maxReplicas: 32
         hpa:
           enabled: true
-          cpuAverage: 45
+          cpuAverage: 50
       pdb:
         maxUnavailable: 1
     logfire-backend-auth:
@@ -2790,7 +2853,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "100m"
-          memory: "256Mi"
+          memory: "384Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 3
@@ -2812,11 +2875,11 @@ sizingPresets:
     logfire-fleet-control:
       resources:
         requests:
-          cpu: "100m"
+          cpu: "250m"
           memory: "512Mi"
       autoscaling:
         minReplicas: 1
-        maxReplicas: 2
+        maxReplicas: 4
         hpa:
           enabled: true
           cpuAverage: 60
@@ -2908,7 +2971,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
-          memory: "512Mi"
+          memory: "768Mi"
           ephemeral-storage: "1Gi"
         limits:
           ephemeral-storage: "1Gi"
@@ -2966,6 +3029,7 @@ sizingPresets:
           enabled: true
           cpuAverage: 50
     logfire-ff-maintenance-worker:
+      terminationGracePeriodSeconds: 600
       resources:
         requests:
           cpu: "1"
@@ -2997,6 +3061,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-ff-compaction-worker:
+      terminationGracePeriodSeconds: 300
       resources:
         requests:
           cpu: "1"
@@ -3033,30 +3098,8 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
   small:
-    # Production presets react quickly to demand, retain capacity through short
-    # troughs, and remove at most one pod per minute. This avoids the sustained
-    # replica churn caused by Kubernetes' default HPA behavior.
-    hpaBehavior: &productionHpaBehavior
-      scaleUp: &productionHpaScaleUp
-        stabilizationWindowSeconds: 0
-        policies:
-          - type: Percent
-            value: 100
-            periodSeconds: 60
-          - type: Pods
-            value: 2
-            periodSeconds: 60
-        selectPolicy: Max
-      scaleDown:
-        stabilizationWindowSeconds: 600
-        policies:
-          - type: Percent
-            value: 25
-            periodSeconds: 60
-          - type: Pods
-            value: 1
-            periodSeconds: 60
-        selectPolicy: Min
+    hpaBehavior: *productionHpaBehavior
+    hpaBehaviors: *productionHpaBehaviors
     logfire-dex:
       spreadAcrossZones: true
       resources:
@@ -3088,19 +3131,7 @@ sizingPresets:
           cpuAverage: 45
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest
+      spreadAcrossZones: true
     logfire-ff-ingest-processor:
       resources:
         requests:
@@ -3112,22 +3143,10 @@ sizingPresets:
         maxReplicas: 32
         hpa:
           enabled: true
-          cpuAverage: 45
+          cpuAverage: 50
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest-processor
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest-processor
+      spreadAcrossZones: true
     logfire-backend-auth:
       spreadAcrossZones: true
       resources:
@@ -3283,7 +3302,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
-          memory: "512Mi"
+          memory: "768Mi"
           ephemeral-storage: "1Gi"
         limits:
           ephemeral-storage: "1Gi"
@@ -3327,19 +3346,6 @@ sizingPresets:
           cpuAverage: 40
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-service
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-service
     logfire-ff-bcache:
       spreadAcrossZones: true
       resources:
@@ -3356,23 +3362,10 @@ sizingPresets:
         hpa:
           enabled: true
           cpuAverage: 50
-          # Byte-cache replicas are expensive and safe to drain gradually once
-          # a burst has passed, so do not retain peak capacity for 15 minutes.
-          behavior: &byteCacheHpaBehavior
-            scaleUp: *productionHpaScaleUp
-            scaleDown:
-              stabilizationWindowSeconds: 300
-              policies:
-                - type: Percent
-                  value: 25
-                  periodSeconds: 60
-                - type: Pods
-                  value: 1
-                  periodSeconds: 60
-              selectPolicy: Min
       pdb:
         minAvailable: 1
     logfire-ff-maintenance-worker:
+      terminationGracePeriodSeconds: 600
       resources:
         requests:
           cpu: "2"
@@ -3404,6 +3397,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-ff-compaction-worker:
+      terminationGracePeriodSeconds: 300
       resources:
         requests:
           cpu: "2"
@@ -3442,6 +3436,7 @@ sizingPresets:
         maxUnavailable: 1
   standard:
     hpaBehavior: *productionHpaBehavior
+    hpaBehaviors: *productionHpaBehaviors
     logfire-dex:
       resources:
         requests:
@@ -3456,19 +3451,7 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-dex
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-dex
+      spreadAcrossZones: true
     logfire-ff-ingest:
       volumeClaimTemplates:
         storage: 16Gi
@@ -3489,19 +3472,7 @@ sizingPresets:
           cpuAverage: 45
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest
+      spreadAcrossZones: true
     logfire-ff-ingest-processor:
       resources:
         requests:
@@ -3513,22 +3484,10 @@ sizingPresets:
         maxReplicas: 32
         hpa:
           enabled: true
-          cpuAverage: 45
+          cpuAverage: 50
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest-processor
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-ingest-processor
+      spreadAcrossZones: true
     logfire-backend-auth:
       resources:
         requests:
@@ -3542,19 +3501,7 @@ sizingPresets:
           cpuAverage: 50
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-backend-auth
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-backend-auth
+      spreadAcrossZones: true
     logfire-backend:
       resources:
         requests:
@@ -3568,19 +3515,7 @@ sizingPresets:
           cpuAverage: 50
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-backend
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-backend
+      spreadAcrossZones: true
     logfire-ai-gateway:
       resources:
         requests:
@@ -3598,19 +3533,7 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ai-gateway
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ai-gateway
+      spreadAcrossZones: true
     logfire-remote-mcp:
       resources:
         requests:
@@ -3624,19 +3547,7 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-remote-mcp
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-remote-mcp
+      spreadAcrossZones: true
     # Fleet (only when fleet.enabled). Each logfire-opamp pod holds its agents' WebSockets, and a
     # scale-down closes them, so it runs a fixed count rather than an autoscaler.
     logfire-opamp:
@@ -3647,19 +3558,7 @@ sizingPresets:
           memory: "256Mi"
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-opamp
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-opamp
+      spreadAcrossZones: true
     logfire-fleet-control:
       resources:
         requests:
@@ -3673,19 +3572,7 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-fleet-control
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-fleet-control
+      spreadAcrossZones: true
     logfire-ff-query-api:
       resources:
         requests:
@@ -3701,19 +3588,7 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-query-api
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-query-api
+      spreadAcrossZones: true
       scratchVolume:
         storage: "6Gi"
     logfire-ff-query-worker:
@@ -3738,19 +3613,7 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-crud-api
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-ff-crud-api
+      spreadAcrossZones: true
     logfire-frontend-service:
       resources:
         requests:
@@ -3765,19 +3628,7 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-frontend-service
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-frontend-service
+      spreadAcrossZones: true
     logfire-task-runner:
       resources:
         requests:
@@ -3810,7 +3661,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
-          memory: "512Mi"
+          memory: "768Mi"
           ephemeral-storage: "1Gi"
         limits:
           ephemeral-storage: "1Gi"
@@ -3835,19 +3686,7 @@ sizingPresets:
           cpuAverage: 40
       pdb:
         maxUnavailable: 1
-      topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-service
-        - maxSkew: 1
-          topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
-          labelSelector:
-            matchLabels:
-              app.kubernetes.io/component: logfire-service
+      spreadAcrossZones: true
     logfire-ff-bcache:
       resources:
         requests:
@@ -3861,12 +3700,12 @@ sizingPresets:
         hpa:
           enabled: true
           cpuAverage: 50
-          behavior: *byteCacheHpaBehavior
       disk:
         storage: 32Gi
       pdb:
         minAvailable: 2
     logfire-ff-maintenance-worker:
+      terminationGracePeriodSeconds: 600
       resources:
         requests:
           cpu: "3"
@@ -3898,6 +3737,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-ff-compaction-worker:
+      terminationGracePeriodSeconds: 300
       resources:
         requests:
           cpu: "3"

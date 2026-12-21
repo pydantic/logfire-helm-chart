@@ -62,8 +62,8 @@ such as maintenance, sets `noWarm` so its reads do not displace query data.
       fieldPath: metadata.namespace
 - name: FF_BCACHE_K8S_PORT_NAME
   value: {{ ternary "https" "http" ($root.Values.inClusterTls.enabled | default false) }}
-- name: FF_BCACHE_HTTP_VERSION
-  value: http1
+- name: FF_BCACHE_SHARD_SIZE
+  value: 16MiB
 {{- with $topology.zone }}
 - name: FF_ZONE
   value: {{ . | quote }}
@@ -173,15 +173,18 @@ without rendering Kubernetes resources.
 {{- end -}}
 
 {{/*
-The shutdown budget of a Fusionfire role. The pod has the default grace period of 30 seconds.
+The shutdown budget of a Fusionfire role. The pod has a default grace period of 30 seconds
+unless `graceSeconds` is passed to match a longer `terminationGracePeriodSeconds`.
 The preStop sleep uses the first part of it, so the process gets the rest. Fusionfire stops its
 tasks at SIGTERM, so it takes no lame duck.
 
-Pass (dict "preStopSeconds" N). Omit `preStopSeconds` for a role without a preStop hook.
+Pass (dict "preStopSeconds" N "graceSeconds" M). Both are optional.
 */}}
 {{- define "logfire.ffShutdownEnv" -}}
+{{- $grace := int (.graceSeconds | default 30) -}}
+{{- $preStop := int (.preStopSeconds | default 0) -}}
 - name: SHUTDOWN_GRACE_SECONDS
-  value: {{ sub 30 (.preStopSeconds | default 0) | quote }}
+  value: {{ sub $grace $preStop | quote }}
 - name: SHUTDOWN_LAME_DUCK_SECONDS
   value: "0"
 {{- end -}}
@@ -208,10 +211,8 @@ worker's effective CPU limit (or request when no limit is configured), rounded u
       | default false -}}
   {{- $executionServiceName := ternary "logfire-ff-query-worker" "logfire-ff-query-api"
       $queryWorkerEnabled -}}
-  {{- $cpuLimit := (include "logfire.effectiveResources"
-      (dict "Values" .Values "serviceName" $executionServiceName) | fromJson).cpuLimit -}}
-  {{- $maxCostPerWorker = max 1 (div (add (include "logfire.cpuMilli" $cpuLimit | int) 999)
-      1000) -}}
+  {{- $maxCostPerWorker = (include "logfire.effectiveResources"
+      (dict "Values" .Values "serviceName" $executionServiceName) | fromJson).cpuCoresCeil | int -}}
 {{- end -}}
 - name: FF_TEMP_DIR
   value: /scratch/fusionfire
@@ -225,12 +226,30 @@ worker's effective CPU limit (or request when no limit is configured), rounded u
   value: "4"
 {{- end }}
 {{- if ne $role "intake" }}
+{{- $datafusionMemory := get $effectiveServiceValues "datafusionMemory" | default "auto" -}}
+{{- $effectiveResources := include "logfire.effectiveResources" . | fromJson -}}
+{{- $memoryLimitMi := include "logfire.memoryToMi" $effectiveResources.memoryLimit | int -}}
+{{- $recordBatchMemoryLimit := get $effectiveServiceValues "recordBatchMemoryLimit" -}}
+{{- if not $recordBatchMemoryLimit -}}
+  {{- if ne (lower (trim (toString $datafusionMemory))) "auto" -}}
+    {{- $recordBatchMemoryLimit = $datafusionMemory -}}
+  {{- else -}}
+    {{- $recordBatchMemoryLimit = printf "%dMB" (max 128 (div $memoryLimitMi 2)) -}}
+  {{- end -}}
+{{- end }}
+{{- $spillToDiskQuota := include "logfire.ffSpillToDiskQuota" . }}
 - name: FF_IO_THREADS
   value: {{ get $effectiveServiceValues "ioThreads" | default "auto" | quote }}
 - name: FF_DATAFUSION_THREADS
   value: {{ get $effectiveServiceValues "datafusionThreads" | default "auto" | quote }}
 - name: FF_DATAFUSION_MEMORY_LIMIT
-  value: {{ get $effectiveServiceValues "datafusionMemory" | default "auto" | quote }}
+  value: {{ $datafusionMemory | quote }}
+- name: FF_QUERY_RECORD_BATCH_MEMORY_LIMIT
+  value: {{ $recordBatchMemoryLimit | quote }}
+{{- with $spillToDiskQuota }}
+- name: FF_SPILL_TO_DISK_QUOTA
+  value: {{ . | quote }}
+{{- end }}
 {{- if and (eq $role "combined") (hasKey $effectiveServiceValues "datafusionTargetPartitions") }}
 - name: FF_DATAFUSION_TARGET_PARTITIONS
   value: {{ get $effectiveServiceValues "datafusionTargetPartitions" | quote }}
@@ -257,9 +276,15 @@ Common execution env for background maintenance/compaction workers.
 */}}
 {{- define "logfire.ffBackgroundWorkerExecutionEnv" -}}
 {{- $values := include "logfire.effectiveServiceValues" . | fromJson -}}
+{{- $grace := int (get $values "terminationGracePeriodSeconds" | default 30) -}}
 {{- $datafusionMemory := get $values "datafusionMemory" | default "auto" -}}
 {{- $spillToDiskQuota := include "logfire.ffSpillToDiskQuota" . -}}
-{{- include "logfire.ffResourceEnv" . }}
+{{- include "logfire.ffShutdownEnv" (dict "graceSeconds" $grace) }}
+{{- if gt $grace 30 }}
+- name: FF_MAINTENANCE_SHUTDOWN_DRAIN
+  value: {{ printf "%ds" (sub $grace 30) | quote }}
+{{- end }}
+{{ include "logfire.ffResourceEnv" . }}
 - name: FF_IO_THREADS
   value: {{ get $values "ioThreads" | default "auto" | quote }}
 - name: FF_DATAFUSION_THREADS
@@ -293,22 +318,12 @@ spec has no duplicate entry. A map entry set to null removes the name from `env`
 default applies. Args: Values, serviceName, ladder (true for the workers).
 */}}
 {{- define "logfire.ffMaintenanceRetryEnv" -}}
-{{- $env := get (get .Values .serviceName | default dict) "env" | default list -}}
-{{- $names := list -}}
-{{- if kindIs "map" $env -}}
-  {{- range $name, $value := $env -}}
-    {{- if not (kindIs "invalid" $value) -}}
-      {{- $names = append $names $name -}}
-    {{- end -}}
-  {{- end -}}
-{{- else -}}
-  {{- range $env }}{{ $names = append $names .name }}{{ end -}}
-{{- end -}}
-{{- if and .ladder (not (has "FF_MAINTENANCE_RESOURCE_LADDER" $names)) }}
+{{- $names := include "logfire.serviceEnvNames" . | fromJson -}}
+{{- if and .ladder (not (hasKey $names "FF_MAINTENANCE_RESOURCE_LADDER")) }}
 - name: FF_MAINTENANCE_RESOURCE_LADDER
   value: "true"
 {{- end }}
-{{- if not (has "FF_MAINTENANCE_JOB_MAX_ATTEMPTS" $names) }}
+{{- if not (hasKey $names "FF_MAINTENANCE_JOB_MAX_ATTEMPTS") }}
 - name: FF_MAINTENANCE_JOB_MAX_ATTEMPTS
   value: "5"
 {{- end }}

@@ -41,7 +41,8 @@ Only sizing and portable availability keys are inherited from presets.
         (deepCopy $presetValues) -}}
   {{- end -}}
   {{- $presetServiceValues := get $presetValues $serviceName | default dict -}}
-  {{- $presetHpaBehavior := get $presetValues "hpaBehavior" | default dict -}}
+  {{- $presetHpaBehaviors := get $presetValues "hpaBehaviors" | default dict -}}
+  {{- $presetHpaBehavior := get $presetHpaBehaviors $serviceName | default (get $presetValues "hpaBehavior") | default dict -}}
   {{- if and $presetHpaBehavior (hasKey $presetServiceValues "autoscaling") -}}
     {{- $presetServiceValues = deepCopy $presetServiceValues -}}
     {{- $autoscaling := get $presetServiceValues "autoscaling" | default dict -}}
@@ -54,11 +55,12 @@ Only sizing and portable availability keys are inherited from presets.
   {{- end -}}
   {{- range $key := list "resources" "autoscaling" "pdb" "replicas" "maxQueryCostPerPod"
       "queryParallelism" "datafusionThreads" "datafusionTargetPartitions"
-      "datafusionBatchSize" "ioThreads" "datafusionMemory" "maintenanceRecordBatchMemory"
-      "spillToDiskQuota" "scratchVolume" "disk" "volumeClaimTemplates" "jobParallelism"
-      "cpuConcurrency" "parquetSpoolThresholdBytes" "maxCompactionJobSizeBytes"
-      "directFileBufferMaxBytes" "directFileSubmitConcurrency" "topologySpreadConstraints"
-      "spreadAcrossZones" "sendingQueueBytes" "maxColdCompactionJobs" -}}
+      "datafusionBatchSize" "ioThreads" "datafusionMemory" "recordBatchMemoryLimit"
+      "maintenanceRecordBatchMemory" "spillToDiskQuota" "scratchVolume" "disk"
+      "volumeClaimTemplates" "jobParallelism" "cpuConcurrency" "parquetSpoolThresholdBytes"
+      "maxCompactionJobSizeBytes" "directFileBufferMaxBytes" "directFileSubmitConcurrency"
+      "topologySpreadConstraints" "spreadAcrossZones" "sendingQueueBytes"
+      "maxColdCompactionJobs" "closeoutSpread" "terminationGracePeriodSeconds" -}}
     {{- if hasKey $presetServiceValues $key -}}
       {{- $_ := set $merged $key (deepCopy (get $presetServiceValues $key)) -}}
     {{- end -}}

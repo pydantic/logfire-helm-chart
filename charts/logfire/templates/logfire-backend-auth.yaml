@@ -70,6 +70,8 @@
               value: "30"
             - name: SHUTDOWN_LAME_DUCK_SECONDS
               value: "5"
+            - name: KEEP_ALIVE_TIMEOUT
+              value: "620"
             - name: LOGFIRE_SERVICE_NAME
               value: {{ $serviceName }}
             - name: LOGFIRE_SERVICE_VERSION

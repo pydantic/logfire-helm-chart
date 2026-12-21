@@ -131,3 +131,19 @@ tests:
           content:
             name: FF_MAINTENANCE_JOB_MAX_ATTEMPTS
             value: "5"
+
+  - it: replaces chart-managed tuning defaults without duplicates
+    template: templates/logfire-ff-ingest-processor.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      sizingPreset: standard
+      logfire-ff-ingest-processor.env:
+        - name: FF_PG_POOL_MAX_CONNECTIONS
+          value: "16"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "16"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "32"}

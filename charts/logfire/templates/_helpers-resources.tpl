@@ -42,11 +42,13 @@ internal FusionFire baseline. These defaults do not render Kubernetes resources.
     (get $requests "ephemeralStorage") (get $resources "ephemeralStorage")
     (get $limits "ephemeral-storage") (get $limits "ephemeralStorage") -}}
 {{- $cpuLimit := coalesce (get $limits "cpu") $cpuRequest -}}
+{{- $cpuCoresCeil := max 1 (div (add (include "logfire.cpuMilli" $cpuLimit | int) 999) 1000) -}}
 {{- $memoryLimit := coalesce (get $limits "memory") $memoryRequest -}}
 {{- $ephemeralStorageLimit := coalesce (get $limits "ephemeral-storage")
     (get $limits "ephemeralStorage") $ephemeralStorageRequest -}}
 {{- dict "cpuRequest" $cpuRequest "memoryRequest" $memoryRequest
     "ephemeralStorageRequest" $ephemeralStorageRequest "cpuLimit" $cpuLimit
+    "cpuCoresCeil" $cpuCoresCeil
     "memoryLimit" $memoryLimit "ephemeralStorageLimit" $ephemeralStorageLimit | toJson -}}
 {{- end -}}
 
