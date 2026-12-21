@@ -458,7 +458,7 @@ before any workload rolls out. With dev.deployMaildev the workloads get a placeh
 {{- end -}}
 
 {{- range $serviceName := list "logfire-ff-compaction-worker" "logfire-ff-maintenance-worker"
-    "logfire-ff-query-api" "logfire-ff-query-worker" -}}
+    "logfire-ff-query-api" "logfire-ff-query-worker" "logfire-ff-crud-api" -}}
   {{- $scratchVolume := include "logfire.effectiveServiceValues"
       (dict "Values" $values "serviceName" $serviceName) | fromJson | dig "scratchVolume" dict -}}
   {{- if and $scratchVolume (not (get $scratchVolume "storage")) -}}

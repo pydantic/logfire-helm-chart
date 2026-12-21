@@ -169,6 +169,8 @@ tests:
       logfire-ff-query-api:
         image: null
         service: null
+      logfire-ff-crud-api:
+        scratchVolume: null
       logfire-backend:
         securityContext: null
     asserts:
@@ -183,6 +185,15 @@ tests:
           path: metadata.annotations
         template: templates/logfire-ff-query-api.yaml
         documentIndex: 0
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: scratch-data
+            emptyDir: {}
+        template: templates/logfire-ff-crud-api.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
       - equal:
           path: spec.template.spec.containers[0].securityContext.runAsNonRoot
           value: true

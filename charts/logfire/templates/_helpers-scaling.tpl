@@ -271,6 +271,7 @@ storageClassName: {{ $storageClassName | quote }}
 {{- define "logfire.scratchVolume" -}}
 {{- $root := .root -}}
 - name: scratch-data
+{{- if and .scratchVolume (get .scratchVolume "storage") }}
 {{- with .scratchVolume }}
   ephemeral:
     volumeClaimTemplate:
@@ -285,6 +286,7 @@ storageClassName: {{ $storageClassName | quote }}
         resources:
           requests:
             storage: {{ .storage }}
+{{- end }}
 {{- else }}
   emptyDir: {}
 {{- end -}}

@@ -411,6 +411,17 @@ tests:
       - failedTemplate:
           errorPattern: 'scratchVolume.storage "512Ki" is below the 1Mi minimum'
 
+  - it: rejects crud-api scratch volume quantities below 1Mi
+    set:
+      logfire-ff-crud-api:
+        scratchVolume:
+          storage: 512Ki
+    templates:
+      - templates/logfire-ff-crud-api.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: 'scratchVolume.storage "512Ki" is below the 1Mi minimum'
+
   - it: requires a multi-region location for Gemini 3.5
     set:
       ai:
@@ -706,6 +717,25 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'scratchVolume\.storage is required'
+
+  - it: requires scratchVolume.storage when crud-api scratchVolume is configured
+    set:
+      logfire-ff-crud-api:
+        scratchVolume:
+          storageClassName: standard
+    asserts:
+      - failedTemplate:
+          errorPattern: 'logfire-ff-crud-api\.scratchVolume\.storage is required'
+
+  - it: rejects clearing crud-api scratchVolume.storage to null under a preset
+    set:
+      sizingPreset: standard
+      logfire-ff-crud-api:
+        scratchVolume:
+          storage: null
+    asserts:
+      - failedTemplate:
+          errorPattern: 'logfire-ff-crud-api\.scratchVolume\.storage is required'
 
   # --- removed values blocks ---
   - it: names the upgrade flag when a --reuse-values upgrade lacks the devPostgres block

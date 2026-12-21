@@ -125,7 +125,7 @@ rounding to zero.
 {{- end -}}
 
 {{/*
-Resolve DataFusion disk-spill quota for background workers.
+Resolve DataFusion disk-spill quota for FusionFire workloads.
 Explicit spillToDiskQuota wins. Otherwise derive half of the scratch PVC size,
 leaving headroom for local scratch files, index merge scratch, and filesystem
 overhead. No quota is derived for emptyDir scratch storage.
@@ -144,14 +144,28 @@ overhead. No quota is derived for emptyDir scratch storage.
 {{- end -}}
 
 {{/*
-Scratch env for a FusionFire workload that spills into its `/tmp` emptyDir: crud-api and the
-maintenance scheduler. The binary roots its DataFusion `DiskManager` at `FF_TEMP_DIR` and empties
-`{FF_TEMP_DIR}/fusionfire` at startup. Without a quota, DataFusion allows 100GiB of spill files,
-and the emptyDir has no size limit, so a large query could fill the node disk.
+Scratch env for a FusionFire workload that only needs a bounded `/tmp` emptyDir: the
+maintenance scheduler, which schedules jobs via Postgres/Redis and does not execute DataFusion
+queries or write Parquet files to `FF_TEMP_DIR`. Setting `FF_TEMP_DIR=/tmp` leaves
+`claim_scratch_root` as a no-op and `FF_SPILL_TO_DISK_QUOTA` keeps a 512MB safety cap.
 */}}
 {{- define "logfire.ffTmpSpillEnv" -}}
 - name: FF_TEMP_DIR
   value: /tmp
+- name: FF_SPILL_TO_DISK_QUOTA
+  value: {{ include "logfire.ffSpillToDiskQuota" . | default "512MB" | quote }}
+{{- end -}}
+
+{{/*
+Scratch env for FusionFire workloads that mount `scratch-data` at `/scratch` for bounded spill
+and Parquet spooling: crud-api. The binary roots its DataFusion `DiskManager` at `FF_TEMP_DIR`
+and empties `{FF_TEMP_DIR}/fusionfire` at startup. When a `scratchVolume` PVC is configured,
+`FF_SPILL_TO_DISK_QUOTA` defaults to half of its size; when falling back to an unbounded
+`emptyDir`, it defaults to 512MB so a large query or spool cannot fill the node disk.
+*/}}
+{{- define "logfire.ffScratchSpillEnv" -}}
+- name: FF_TEMP_DIR
+  value: /scratch/fusionfire
 - name: FF_SPILL_TO_DISK_QUOTA
   value: {{ include "logfire.ffSpillToDiskQuota" . | default "512MB" | quote }}
 {{- end -}}

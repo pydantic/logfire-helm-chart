@@ -874,10 +874,10 @@ checksum/rustfs-credentials: {{ printf "%s:%s" .Values.rustfs.auth.accessKey
 {{/*
 A feature's blob store inside the configured bucket, or "" when no object store is configured.
 
-The Python services keep session replay and visual-test blobs under their own prefixes of the
-bucket, so the two never share one path and the replay objects do not sit among the Fusionfire
-parquet objects. `value` names the optional `objectStore` key that overrides the derived URI for a
-deployment that keeps one feature in its own bucket or container. Call with
+The Python services keep session replay, visual-test, and source-map blobs under their own
+prefixes of the bucket, so features never share one path and these objects do not sit among the
+Fusionfire parquet objects. `value` names the optional `objectStore` key that overrides the
+derived URI for a deployment that keeps one feature in its own bucket or container. Call with
 `(dict "root" . "value" "sessionReplayUri" "suffix" "session-replays")`.
 */}}
 {{- define "logfire.featureObjectStoreUri" -}}
@@ -894,20 +894,24 @@ deployment that keeps one feature in its own bucket or container. Call with
 {{- end -}}
 
 {{/*
-The object-store environment for the Python services (backend, worker): the two feature URIs the
-platform reads plus the provider settings. Emitted only when a store is configured, because the
-platform falls back to its own local directory otherwise.
+The object-store environment for the Python services (backend, worker, remote-mcp): the three
+feature URIs the platform reads plus the provider settings. Emitted only when a store is
+configured, because the platform falls back to its own local directory otherwise.
 */}}
 {{- define "logfire.pythonObjectStoreEnv" -}}
 {{- $replay := include "logfire.featureObjectStoreUri" (dict "root" . "value" "sessionReplayUri"
     "suffix" "session-replays") -}}
 {{- $visual := include "logfire.featureObjectStoreUri" (dict "root" . "value" "visualTestsUri"
     "suffix" "visual-tests") -}}
-{{- if or $replay $visual }}
+{{- $sourceMaps := include "logfire.featureObjectStoreUri" (dict "root" . "value" "sourceMapsUri"
+    "suffix" "source-maps") -}}
+{{- if or $replay $visual $sourceMaps }}
 - name: SESSION_REPLAY_OBJECT_STORE_URI
   value: {{ $replay | quote }}
 - name: VISUAL_TESTS_OBJECT_STORE_URI
   value: {{ $visual | quote }}
+- name: SOURCE_MAPS_OBJECT_STORE_URI
+  value: {{ $sourceMaps | quote }}
 {{- include "logfire.objectStoreProviderEnv" . }}
 {{- end }}
 {{- end -}}
