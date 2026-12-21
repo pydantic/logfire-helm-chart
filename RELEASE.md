@@ -12,6 +12,7 @@ The workflow inspects `Chart.yaml`'s `version:` string to decide whether the rel
 2. Fill out the PR template (`## Summary`, `## Upgrade notes`, `### Deprecations`, `### Breaking changes`). The workflow scrapes these sections from the release PR into the GitHub Release body, prepends chart/app/platform metadata, strips empty subheadings, adds a `Full changelog` compare link, and automatically appends GitHub's generated `What's Changed` PR list since the previous stable tag below `---`.
    - **Curating operator notes:** while all unbumped PRs since the previous tag are automatically listed under `What's Changed`, still summarize major customer-facing changes, upgrade notes, deprecations, and breaking changes in the release PR body (`git log logfire-<prev-stable>..HEAD`).
    - Cover operator essentials where applicable: private image mirror changes, minimum Kubernetes/Postgres/Redis/Istio requirements, DB migrations and rollback/downgrade safety, and values or Secret changes.
+   - Update `charts/logfire/docs/upgrading.md` when the release adds a new compatibility row, required intermediate stop, rollback boundary, or external Secret key.
 3. Merge to `main`. The workflow creates tag `logfire-X.Y.Z`, a GitHub Release, publishes the chart to the Pages index, copies `charts/logfire/README.md` to `gh-pages`, and rewrites the release notes from the PR body.
 
 ## Pre-release (RC)

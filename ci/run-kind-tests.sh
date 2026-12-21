@@ -7,6 +7,11 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 namespace=${LOGFIRE_TEST_NAMESPACE:-logfire-restricted}
 release=lf
 
+dev_postgres_args=()
+if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
+  dev_postgres_args=(--set dev.postgres.enabled=false)
+fi
+
 for command in kubectl helm curl uv python3; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "Required command is missing: $command" >&2
@@ -38,6 +43,7 @@ tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/logfire-kind-tests.XXXXXX")
 state_file="$tmp_dir/upgrade-state.json"
 forward_pids=()
 restore_combined=false
+drop_test_intarray=false
 
 stop_forwards() {
   local pid
@@ -54,6 +60,7 @@ upgrade_current() {
   helm upgrade "$release" "$repo_root/charts/logfire" \
     --kube-context "$context" --namespace "$namespace" \
     "$values_mode" "${values[@]}" \
+    "${dev_postgres_args[@]+"${dev_postgres_args[@]}"}" \
     --set "logfire-ff-query-worker.enabled=$split" \
     --wait --wait-for-jobs --timeout 10m
 }
@@ -63,6 +70,10 @@ cleanup() {
   trap - EXIT INT TERM
   set +e
   stop_forwards
+  if [[ "$drop_test_intarray" == true && -n "${pg_pod:-}" ]]; then
+    kubectl --context "$context" --namespace "$namespace" exec "$pg_pod" -- \
+      psql -U postgres -d crud -c "DROP EXTENSION IF EXISTS intarray;" >/dev/null 2>&1 || true
+  fi
   if [[ "$restore_combined" == true ]]; then
     echo "Restoring combined query mode after the interrupted split-worker test"
     upgrade_current false
@@ -90,12 +101,12 @@ elif [[ -n "$baseline_chart" ]]; then
 else
   helm repo add pydantic https://charts.pydantic.dev/ --force-update
   helm repo update pydantic
-  helm pull pydantic/logfire --version 0.16.5 --destination "$tmp_dir"
-  baseline_chart="$tmp_dir/logfire-0.16.5.tgz"
+  helm pull pydantic/logfire --version 0.16.6 --destination "$tmp_dir"
+  baseline_chart="$tmp_dir/logfire-0.16.6.tgz"
 fi
 baseline_version=$(helm show chart "$baseline_chart" | awk '/^version:/ { gsub(/"/, "", $2); print $2; exit }')
-if [[ "$baseline_version" != 0.16.5 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
-  echo "The baseline archive must contain chart version 0.16.5" >&2
+if [[ "$baseline_version" != 0.16.5 && "$baseline_version" != 0.16.6 && "${LOGFIRE_TEST_FRESH_INSTALL:-}" != true ]]; then
+  echo "The baseline archive must contain chart version 0.16.5 or 0.16.6 (got $baseline_version)" >&2
   exit 1
 fi
 
@@ -179,13 +190,21 @@ if [[ "${LOGFIRE_TEST_FRESH_INSTALL:-}" == true ]]; then
   exit 0
 fi
 
+# Run the upgrade lane against standalone external Postgres (`dev.postgres.enabled=false`) so
+# `logfire-upgrade-check` (weight -5) and the pre-upgrade migration hooks (weight 0) execute.
+echo "Starting standalone Postgres for the upgrade lane"
+helm template "$release-pg" "$repo_root/charts/logfire" --namespace "$namespace" \
+  "${values[@]}" --show-only templates/dev-postgres.yaml \
+  | kubectl --context "$context" --namespace "$namespace" apply -f -
+kubectl --context "$context" --namespace "$namespace" rollout status deployment/logfire-postgres --timeout=5m
+
 echo "Installing the $baseline_version baseline in $context/$namespace"
-# 0.16.5 still uses top-level `existingSecret`, `dev.deploy*`, `devPostgres`/`rustfs`/`maildev`,
+# 0.16.x still uses top-level `existingSecret`, `dev.deploy*`, `rustfs`/`maildev`,
 # `admin.existingSecret`, and requires `enabled: true` on each existingSecret block.
 helm upgrade --install "$release" "$baseline_chart" \
   --kube-context "$context" --namespace "$namespace" \
   --reset-values "${values[@]}" --set logfire-ff-query-worker.enabled=false \
-  --set dev.deployPostgres=true --set devPostgres.persistence.size=1Gi \
+  --set dev.deployPostgres=false \
   --set dev.deployRustfs=true --set rustfs.persistence.enabled=true \
   --set rustfs.persistence.storageClassName=standard --set rustfs.persistence.size=2Gi \
   --set dev.deployMaildev=true --set maildev.hostname=maildev.example.com \
@@ -196,6 +215,35 @@ helm upgrade --install "$release" "$baseline_chart" \
   --wait --wait-for-jobs --timeout 10m
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py seed "$state_file"
+
+echo "Verifying pre-upgrade check blocks a DB-intrinsic violation (intarray on crud) without disrupting pods"
+pg_pod=$(kubectl --context "$context" --namespace "$namespace" \
+  get pods -l app.kubernetes.io/component=logfire-postgres -o jsonpath='{.items[0].metadata.name}')
+backend_uid_before=$(kubectl --context "$context" --namespace "$namespace" \
+  get pods -l app.kubernetes.io/component=logfire-backend -o jsonpath='{.items[0].metadata.uid}')
+kubectl --context "$context" --namespace "$namespace" exec "$pg_pod" -- \
+  psql -U postgres -d crud -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS intarray;"
+drop_test_intarray=true
+if upgrade_current false --reset-values; then
+  echo "Expected logfire-upgrade-check to block upgrade when intarray is installed on crud" >&2
+  exit 1
+fi
+check_logs=$(kubectl --context "$context" --namespace "$namespace" logs job/logfire-upgrade-check 2>&1 || true)
+if [[ "$check_logs" != *"DROP EXTENSION IF EXISTS intarray;"* ]]; then
+  echo "Expected logfire-upgrade-check logs to diagnose intarray on crud, got:" >&2
+  echo "$check_logs" >&2
+  exit 1
+fi
+backend_uid_after=$(kubectl --context "$context" --namespace "$namespace" \
+  get pods -l app.kubernetes.io/component=logfire-backend -o jsonpath='{.items[0].metadata.uid}')
+if [[ "$backend_uid_before" != "$backend_uid_after" ]]; then
+  echo "Blocked upgrade unexpectedly rolled logfire-backend ($backend_uid_before -> $backend_uid_after)" >&2
+  exit 1
+fi
+uv run --directory "$repo_root/tests/integration" python upgrade_probe.py check "$state_file"
+kubectl --context "$context" --namespace "$namespace" exec "$pg_pod" -- \
+  psql -U postgres -d crud -v ON_ERROR_STOP=1 -c "DROP EXTENSION IF EXISTS intarray;"
+drop_test_intarray=false
 
 echo "Upgrading to the current chart with 0.17 values in combined query mode"
 stop_forwards

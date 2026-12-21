@@ -14,11 +14,11 @@ The user in each DSN must own its database, so that the migrations can create sc
 You can use one user for all three databases, or a different user for each.
 The bundled development PostgreSQL (`dev.postgres.enabled: true`) creates the databases on first start, so this step applies only to external PostgreSQL.
 
-The migrations create the `btree_gist` extension in the `crud` database, and the `btree_gist` and `intarray` extensions in the `ff` database.
-Both are trusted extensions, so the database owner can create them without superuser.
+The migrations create the `btree_gist` and `uuid-ossp` extensions in the `crud` database, and the `btree_gist` and `intarray` extensions in the `ff` database (`intarray` must **not** be installed in `crud`).
+All three are trusted extensions in PostgreSQL 16+, so the database owner can create them without superuser.
 Some managed services allow only the extensions on a list.
-For example, Azure Database for PostgreSQL requires both extensions in the `azure.extensions` server parameter.
-On such a service, allow both extensions before you install.
+For example, Azure Database for PostgreSQL requires `btree_gist`, `uuid-ossp`, and `intarray` in the `azure.extensions` server parameter.
+On such a service, allow all three extensions before you install.
 
 [values.prod.yaml](../values.prod.yaml) shows the connection values: `postgres.dsn`, `postgres.ffDsn`, and `postgres.dex` (which populates `logfire-dex.config.storage` automatically; setting `postgres.dex.password.valueFrom` or `postgres.existingSecret.dexPassword: true` keeps Dex's password out of chart-managed Secrets).
 
@@ -72,8 +72,8 @@ postgres:
   ffSessionDsn: postgresql://USER:PASSWORD@postgres.example.com:5432/ff
 ```
 
-`logfire-backend-migrations`, `logfire-backend-post-deploy-migrations`, and `logfire-worker` (for concurrent index rebuilds) use `postgres.sessionDsn`.
-`logfire-ff-migrations` and the maintenance scheduler use `postgres.ffSessionDsn`.
+`logfire-upgrade-check`, `logfire-backend-migrations`, `logfire-backend-post-deploy-migrations`, and `logfire-worker` (for concurrent index rebuilds) use `postgres.sessionDsn`.
+`logfire-upgrade-check`, `logfire-ff-migrations`, and the maintenance scheduler use `postgres.ffSessionDsn`.
 Each one is optional and applies only to its own database.
 With `postgres.existingSecret`, add the `postgresSessionDsn` and `postgresFFSessionDsn` keys to the Secret, and set `postgres.existingSecret.sessionDsn: true` and `postgres.existingSecret.ffSessionDsn: true` for the keys that it has.
 Dex also needs a session-mode pool or a direct connection.

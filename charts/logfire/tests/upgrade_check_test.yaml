@@ -1,0 +1,325 @@
+suite: pre-upgrade database safety check
+release:
+  name: lf
+  namespace: default
+set:
+  objectStore:
+    uri: s3://test-bucket
+tests:
+  - it: renders as a weight -5 pre-install and pre-upgrade hook by default on external Postgres
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Job
+      - equal:
+          path: metadata.name
+          value: logfire-upgrade-check
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-install,pre-upgrade
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-5"
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "-5"
+      - equal:
+          path: spec.backoffLimit
+          value: 0
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 600
+      - equal:
+          path: spec.template.spec.restartPolicy
+          value: Never
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["python", "-m", "logfire_db.migrations.upgrade_check"]
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CRUD_PG_DSN
+            valueFrom:
+              secretKeyRef:
+                name: lf-logfire-pg
+                key: postgresDsn
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_PG_DSN
+            valueFrom:
+              secretKeyRef:
+                name: lf-logfire-pg
+                key: postgresFFDsn
+
+  - it: does not render when bundled development Postgres is enabled
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      dev:
+        postgres:
+          enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: does not render when migrations.upgradeCheck.enabled is false
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      migrations:
+        upgradeCheck:
+          enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: defaults safely when migrations or migrations.upgradeCheck is null
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      migrations: null
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 600
+
+  - it: defaults safely when migrations.upgradeCheck or its scalar fields are null
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      migrations:
+        upgradeCheck:
+          enabled: null
+          activeDeadlineSeconds: null
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 600
+
+  - it: defaults safely when migrations.upgradeCheck block itself is null
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      migrations:
+        upgradeCheck: null
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 600
+
+  - it: honors migrations.upgradeCheck.activeDeadlineSeconds and prefers session DSNs when configured
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      migrations:
+        upgradeCheck:
+          activeDeadlineSeconds: 240
+      postgres:
+        dsn: postgres://app@pgbouncer:6432/crud
+        sessionDsn: postgres://app@pg-direct:5432/crud
+        ffDsn: postgres://app@pgbouncer:6432/ff
+        ffSessionDsn: postgres://app@pg-direct:5432/ff
+    asserts:
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 240
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CRUD_PG_DSN
+            valueFrom:
+              secretKeyRef:
+                name: lf-logfire-pg
+                key: postgresSessionDsn
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FF_PG_DSN
+            valueFrom:
+              secretKeyRef:
+                name: lf-logfire-pg
+                key: postgresFFSessionDsn
+
+  - it: preserves Secret -10 -> upgrade-check -5 ordering under migrations.annotations and enforces annotation override precedence
+    templates:
+      - templates/logfire-upgrade-check.yaml
+      - templates/secrets.yaml
+    set:
+      migrations:
+        annotations:
+          argocd.argoproj.io/hook: PreSync
+          argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+          argocd.argoproj.io/sync-wave: "0"
+          helm.sh/hook-weight: "0"
+          tier.example.com/owner: migrations
+          tier.example.com/stage: shared
+        upgradeCheck:
+          annotations:
+            tier.example.com/owner: upgrade-check
+            tier.example.com/stage: upgrade-check
+      logfire-upgrade-check:
+        annotations:
+          tier.example.com/stage: workload
+    asserts:
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+          value: PreSync
+        template: templates/logfire-upgrade-check.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-5"
+        template: templates/logfire-upgrade-check.yaml
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "-5"
+        template: templates/logfire-upgrade-check.yaml
+      - equal:
+          path: metadata.annotations["tier.example.com/owner"]
+          value: upgrade-check
+        template: templates/logfire-upgrade-check.yaml
+      - equal:
+          path: metadata.annotations["tier.example.com/stage"]
+          value: workload
+        template: templates/logfire-upgrade-check.yaml
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/hook"]
+          value: PreSync
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: lf-logfire-pg
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: lf-logfire-pg
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "-10"
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: lf-logfire-pg
+      - notExists:
+          path: metadata.annotations["argocd.argoproj.io/hook-delete-policy"]
+        template: templates/secrets.yaml
+        documentSelector:
+          path: metadata.name
+          value: lf-logfire-pg
+
+  - it: inherits image tags in order logfire-upgrade-check > logfire-backend-migrations > logfire-backend
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+      logfire-backend-migrations:
+        image:
+          tag: pinned-migrations
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":pinned-migrations$"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: pinned-migrations
+
+  - it: honors explicit logfire-upgrade-check.image.tag and falls back when migration image blocks are null
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    set:
+      logfire-backend:
+        image:
+          tag: local-backend
+      logfire-backend-migrations:
+        image: null
+      logfire-upgrade-check:
+        image:
+          tag: pinned-check
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ":pinned-check$"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOGFIRE_SERVICE_VERSION
+            value: pinned-check
+
+  - it: respects imagePullSecrets, hookServiceAccountName, securityContext, podSecurityContext, and trustedCaBundle
+    templates:
+      - templates/logfire-upgrade-check.yaml
+    release:
+      name: lf
+      namespace: default
+      upgrade: true
+    set:
+      serviceAccount:
+        create: true
+      imagePullSecrets:
+        - regcred
+      priorityClassName: system-cluster-critical
+      podSecurityContext:
+        fsGroup: 2000
+      securityContext:
+        runAsUser: 2500
+      logfire-upgrade-check:
+        podSecurityContext:
+          fsGroup: 3000
+        securityContext:
+          runAsGroup: 3500
+      trustedCaBundle:
+        existingConfigMap:
+          name: private-ca
+          key: ca.pem
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: lf-logfire
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: system-cluster-critical
+      - equal:
+          path: spec.template.spec.imagePullSecrets
+          value:
+            - name: regcred
+      - equal:
+          path: spec.template.spec.securityContext.fsGroup
+          value: 3000
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsUser
+          value: 2500
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsGroup
+          value: 3500
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: trusted-ca-bundle
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SSL_CERT_FILE
+            value: /etc/logfire/trusted-ca/ca-bundle.crt
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: PGSSLROOTCERT
