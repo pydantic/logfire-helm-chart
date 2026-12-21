@@ -128,27 +128,13 @@ The instance APIs use `instance:admin` for organizations and group mappings, `in
 `https://<your-hostname>/api/docs` lists every scope and the scope each endpoint needs.
 Each key belongs to the `logfire-meta` project, so `project:*` scopes reach only that project.
 
-Because `admin.apiKeys` creates service keys rather than user-owned keys, they work for Terraform, automation, and instance-admin API calls or token exchange, **except** creating an `instance:admin` OIDC trust policy.
-Creating an `instance:admin` trust policy requires a **personal** admin API key on `logfire-meta`, because an `instance:admin` trust policy acts as its human author and automatically revokes if that admin loses access.
+Because `admin.apiKeys` creates service keys rather than user-owned keys, they work for Terraform, automation, and instance-admin token exchange, **except** creating an `instance:admin` OIDC trust policy.
+Creating an `instance:admin` trust policy requires a **personal** admin API key on `logfire-meta`, because the policy acts as its human author and revokes if that admin loses access.
+For OIDC token exchange, `logfire-backend` defaults the expected audience to `FRONTEND_HOST` (from `public.hostname`); override it with `logfire-backend.env.OIDC_AUDIENCE` if CI uses a different external URL.
 
 The backend reads tokens only at startup, so restart it after you change the Secret.
 It creates a key only when no key has that token, so a changed token or a removed entry leaves the old key valid until you revoke it in the UI.
 Change or remove the entry before you revoke its key.
-
-### Keyless CI with OIDC trust policies
-
-To run Terraform or other instance-admin automation from CI without storing a long-lived API key:
-
-1. Complete [First access](../README.md#4-first-access) and sign in as a human `logfire-meta` admin.
-2. Create a **personal** API key with `instance:admin`, `organization:read_trust_policy`, and `organization:write_trust_policy`, and use it via the Public API or Terraform to create an organization-wide `instance:admin` trust policy (`project_id` omitted, `token_ttl_seconds <= 900`; `instance:admin` is intentionally omitted from the UI scope picker). You can revoke the personal bootstrap key afterward; keep the authoring human admin's access active so the policy stays valid.
-3. Subsequent CI jobs use `logfire-auth` to exchange their CI OIDC JWT for a short-lived `instance:admin` token (no stored API key in CI).
-4. `logfire-backend` defaults the expected OIDC audience to `FRONTEND_HOST` (rendered from `public.hostname` / `public.tls`). If CI uses a different external URL as its audience, set `OIDC_AUDIENCE` via `logfire-backend.env`:
-
-   ```yaml
-   logfire-backend:
-     env:
-       OIDC_AUDIENCE: https://logfire.example.com
-   ```
 
 ## AI
 
