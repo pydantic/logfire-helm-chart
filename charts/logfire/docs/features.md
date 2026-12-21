@@ -103,7 +103,7 @@ The API then reports `api_mapping_status: overridden_by_environment` and rejects
 
 ## Admin API keys
 
-`admin.apiKeys` creates API keys in the `logfire-meta` organization at startup, for automation that runs before anyone signs in.
+`admin.apiKeys` creates **service** API keys (not tied to a human user) in the `logfire-meta` organization at startup, for automation that runs before anyone signs in.
 Each key reads its token from a Secret in the release namespace:
 
 ```bash
@@ -127,6 +127,10 @@ Give each key a new token, never a revoked key's.
 The instance APIs use `instance:admin` for organizations and group mappings, `instance:scim` for SCIM, and `instance:billing` for the usage report.
 `https://<your-hostname>/api/docs` lists every scope and the scope each endpoint needs.
 Each key belongs to the `logfire-meta` project, so `project:*` scopes reach only that project.
+
+Because `admin.apiKeys` creates service keys rather than user-owned keys, they work for Terraform, automation, and instance-admin token exchange, **except** creating an `instance:admin` OIDC trust policy.
+Creating an `instance:admin` trust policy requires a **personal** admin API key on `logfire-meta`, because the policy acts as its human author and revokes if that admin loses access.
+For OIDC token exchange, `logfire-backend` defaults the expected audience to `FRONTEND_HOST` (from `public.hostname`); override it with `logfire-backend.env.OIDC_AUDIENCE` if CI uses a different external URL.
 
 The backend reads tokens only at startup, so restart it after you change the Secret.
 It creates a key only when no key has that token, so a changed token or a removed entry leaves the old key valid until you revoke it in the UI.
