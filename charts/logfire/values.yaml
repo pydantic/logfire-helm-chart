@@ -40,9 +40,10 @@ admin:
     #    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.
     #    Per-workload `annotations` override duplicate keys.
     annotations: {}
-  # -- API keys that the backend creates in the `logfire-meta` organization at startup, for
-  # automation that runs before anyone signs in. Each key reads its token from a Secret in the
-  # release namespace. See [Admin API keys](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#admin-api-keys) for scopes, token rules, and rotation.
+  # -- Service API keys (not tied to a human user) that the backend creates in the `logfire-meta`
+  # organization at startup, for automation that runs before anyone signs in. Each key reads its
+  # token from a Secret in the release namespace. See [Admin API keys](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md#admin-api-keys)
+  # for scopes, OIDC trust policy limits, token rules, and rotation.
   apiKeys: []
   #  - name: automation
   #    scopes: ["instance:admin", "instance:scim"]
