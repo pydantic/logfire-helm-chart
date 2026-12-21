@@ -23,7 +23,7 @@ Deployment is created inside the main release rather than before pre-install hoo
 {{- $extraEnv := include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
 {{- $deadline := index $settings "activeDeadlineSeconds" }}
 {{- if kindIs "invalid" $deadline }}
-  {{- $deadline = 120 }}
+  {{- $deadline = 600 }}
 {{- end }}
 {{- $jobAnns := dict
     "helm.sh/hook" "pre-install,pre-upgrade"

@@ -89,7 +89,55 @@ tests:
       path: kind
       value: Job
       matchMany: true
-    asserts: *consumerAsserts
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SSL_CERT_FILE
+            value: /etc/logfire/trusted-ca/ca-bundle.crt
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: PGSSLROOTCERT
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: logfire-trusted-ca
+            mountPath: /etc/logfire/trusted-ca
+            readOnly: true
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: trusted-ca-bundle
+
+  - it: logfire-task-runner wait-for-absurd-schema initContainer mounts the joined CA bundle
+    templates:
+      - templates/logfire-task-runner.yaml
+    set:
+      dev:
+        postgres:
+          enabled: false
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: trusted-ca-bundle
+      - equal:
+          path: spec.template.spec.initContainers[1].name
+          value: wait-for-absurd-schema
+      - contains:
+          path: spec.template.spec.initContainers[1].env
+          content:
+            name: SSL_CERT_FILE
+            value: /etc/logfire/trusted-ca/ca-bundle.crt
+      - contains:
+          path: spec.template.spec.initContainers[1].volumeMounts
+          content:
+            name: logfire-trusted-ca
+            mountPath: /etc/logfire/trusted-ca
+            readOnly: true
 
   # Contract with the images: the init container runs Python, so it runs the backend image for
   # every workload. The service images need no shell or interpreter for it.

@@ -43,7 +43,7 @@ tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/logfire-kind-tests.XXXXXX")
 state_file="$tmp_dir/upgrade-state.json"
 forward_pids=()
 restore_combined=false
-restore_stashed_anchor=false
+drop_test_intarray=false
 
 stop_forwards() {
   local pid
@@ -70,10 +70,9 @@ cleanup() {
   trap - EXIT INT TERM
   set +e
   stop_forwards
-  if [[ "$restore_stashed_anchor" == true && -n "${pg_pod:-}" ]]; then
+  if [[ "$drop_test_intarray" == true && -n "${pg_pod:-}" ]]; then
     kubectl --context "$context" --namespace "$namespace" exec "$pg_pod" -- \
-      psql -U postgres -d crud -c \
-      "INSERT INTO migrations.migrations SELECT * FROM migrations._ci_stashed_anchor ON CONFLICT DO NOTHING; DROP TABLE IF EXISTS migrations._ci_stashed_anchor;" >/dev/null 2>&1 || true
+      psql -U postgres -d crud -c "DROP EXTENSION IF EXISTS intarray;" >/dev/null 2>&1 || true
   fi
   if [[ "$restore_combined" == true ]]; then
     echo "Restoring combined query mode after the interrupted split-worker test"
@@ -217,22 +216,21 @@ helm upgrade --install "$release" "$baseline_chart" \
 restart_forwards
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py seed "$state_file"
 
-echo "Verifying pre-upgrade check blocks an upgrade when a required stop anchor is missing without disrupting pods"
+echo "Verifying pre-upgrade check blocks a DB-intrinsic violation (intarray on crud) without disrupting pods"
 pg_pod=$(kubectl --context "$context" --namespace "$namespace" \
   get pods -l app.kubernetes.io/component=logfire-postgres -o jsonpath='{.items[0].metadata.name}')
 backend_uid_before=$(kubectl --context "$context" --namespace "$namespace" \
   get pods -l app.kubernetes.io/component=logfire-backend -o jsonpath='{.items[0].metadata.uid}')
 kubectl --context "$context" --namespace "$namespace" exec "$pg_pod" -- \
-  psql -U postgres -d crud -v ON_ERROR_STOP=1 -c \
-  "DROP TABLE IF EXISTS migrations._ci_stashed_anchor; CREATE TABLE migrations._ci_stashed_anchor AS SELECT * FROM migrations.migrations WHERE name = 'add_alert_routes'; DELETE FROM migrations.migrations WHERE name = 'add_alert_routes';"
-restore_stashed_anchor=true
+  psql -U postgres -d crud -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS intarray;"
+drop_test_intarray=true
 if upgrade_current false --reset-values; then
-  echo "Expected logfire-upgrade-check to block upgrade when 0.15.4 anchor is missing" >&2
+  echo "Expected logfire-upgrade-check to block upgrade when intarray is installed on crud" >&2
   exit 1
 fi
 check_logs=$(kubectl --context "$context" --namespace "$namespace" logs job/logfire-upgrade-check 2>&1 || true)
-if [[ "$check_logs" != *"0.15.4"* ]]; then
-  echo "Expected logfire-upgrade-check logs to name required stop 0.15.4, got:" >&2
+if [[ "$check_logs" != *"DROP EXTENSION IF EXISTS intarray;"* ]]; then
+  echo "Expected logfire-upgrade-check logs to diagnose intarray on crud, got:" >&2
   echo "$check_logs" >&2
   exit 1
 fi
@@ -244,9 +242,8 @@ if [[ "$backend_uid_before" != "$backend_uid_after" ]]; then
 fi
 uv run --directory "$repo_root/tests/integration" python upgrade_probe.py check "$state_file"
 kubectl --context "$context" --namespace "$namespace" exec "$pg_pod" -- \
-  psql -U postgres -d crud -v ON_ERROR_STOP=1 -c \
-  "INSERT INTO migrations.migrations SELECT * FROM migrations._ci_stashed_anchor; DROP TABLE migrations._ci_stashed_anchor;"
-restore_stashed_anchor=false
+  psql -U postgres -d crud -v ON_ERROR_STOP=1 -c "DROP EXTENSION IF EXISTS intarray;"
+drop_test_intarray=false
 
 echo "Upgrading to the current chart with 0.17 values in combined query mode"
 stop_forwards

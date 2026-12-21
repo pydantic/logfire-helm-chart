@@ -34,7 +34,7 @@ tests:
           value: 0
       - equal:
           path: spec.activeDeadlineSeconds
-          value: 120
+          value: 600
       - equal:
           path: spec.template.spec.restartPolicy
           value: Never
@@ -90,7 +90,7 @@ tests:
           count: 1
       - equal:
           path: spec.activeDeadlineSeconds
-          value: 120
+          value: 600
 
   - it: defaults safely when migrations.upgradeCheck or its scalar fields are null
     templates:
@@ -105,7 +105,7 @@ tests:
           count: 1
       - equal:
           path: spec.activeDeadlineSeconds
-          value: 120
+          value: 600
 
   - it: defaults safely when migrations.upgradeCheck block itself is null
     templates:
@@ -118,7 +118,7 @@ tests:
           count: 1
       - equal:
           path: spec.activeDeadlineSeconds
-          value: 120
+          value: 600
 
   - it: honors migrations.upgradeCheck.activeDeadlineSeconds and prefers session DSNs when configured
     templates:

@@ -680,9 +680,15 @@ initContainers:
           secretKeyRef:
             name: {{ include "logfire.postgresSecretName" $ctx }}
             key: postgresDsn
+      {{- with (include "logfire.trustedCa.env" (dict "ctx" $ctx "serviceName" $serviceName) | trim) }}
+      {{- . | nindent 6 }}
+      {{- end }}
     {{- include "logfire.securityContext" $containerSecurityContext | nindent 4 }}
     volumeMounts:
       {{- include "logfire.tmpVolumeMounts" $ctx | nindent 6 }}
+      {{- with (include "logfire.trustedCa.volumeMount" (dict "ctx" $ctx "serviceName" $serviceName) | trim) }}
+      {{- . | nindent 6 }}
+      {{- end }}
 {{- end }}
 {{- with $userInit }}
 {{ toYaml . | nindent 2 }}

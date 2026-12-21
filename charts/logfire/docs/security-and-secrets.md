@@ -144,7 +144,7 @@ trustedCaBundle:
 An init container in each Logfire workload that connects to Redis or sends email joins the system trust store and your certificates into one file.
 Python and FusionFire workloads read that file through `SSL_CERT_FILE`, and `logfire-ai-gateway` reads it through `NODE_EXTRA_CA_CERTS`.
 Public endpoints, such as object storage and model providers, stay trusted.
-The file can hold more than one CA, so one bundle can serve Redis and SMTP.
+The file can hold more than one CA, so one bundle can serve PostgreSQL, Redis, and SMTP (for private-CA PostgreSQL with `verify-ca` or `verify-full`, include `sslrootcert=/etc/logfire/trusted-ca/ca-bundle.crt` in `postgres.dsn` and `postgres.ffDsn`).
 A bundle that cert-manager's trust-manager builds with `useDefaultCAs: true` also works as it is. The duplicate public CAs do no harm.
 
 FusionFire and the AI gateway also check the host name, so the server certificate must name the host in the DSN.
