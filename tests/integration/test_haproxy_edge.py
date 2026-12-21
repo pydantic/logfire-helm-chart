@@ -6,6 +6,7 @@ The chart's HAProxy runs in front of a stub upstream, and the tests send chosen 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterator
 
 import pytest
@@ -89,6 +90,8 @@ INTAKE_HOSTS = {"public": {"hostname": APP, "intake": [INTAKE], "tls": True}}
 INTAKE_PATHS = {
     "/v1/traces": "logfire-ff-ingest",
     "/v1/firehose/logs": "logfire-ff-ingest",
+    "/v1/firehose/metrics": "logfire-ff-ingest",
+    "/v1/csp/logs": "logfire-ff-ingest",
     "/.well-known/oauth-protected-resource/v1": "logfire-backend",
     "/v1/info": "logfire-backend",
     "/health": "logfire-frontend-service",
@@ -195,3 +198,31 @@ def test_legacy_ingress_and_gateway_hostnames_still_work_with_strict_host() -> N
     values = {"ingress": {"hostnames": [APP]}, "gateway": {"hostnames": ["leftover.example.com"]}, "public": {"strictHost": True}}
     with running_proxy(values) as proxy:
         assert [proxy.send("/", host).status for host in (APP, "leftover.example.com", "other.example.com")] == [200, 200, 421]
+
+
+def test_short_link_paths_are_redacted_in_access_logs_including_mid_path_percent_encoding() -> None:
+    with running_proxy({**HOSTS, "haproxy": {"accessLogSampling": ""}}) as proxy:
+        tokens = {
+            "/l/shorttok01": "shorttok01",
+            "/%6c/shorttok02": "shorttok02",
+            "/l%2fshorttok03": "shorttok03",
+            "/ui-api/short-link/0123456789": "0123456789",
+            "/ui-api/%73hort-link/9876543210": "9876543210",
+        }
+        for path in tokens:
+            assert proxy.send(path, APP).status == 200, path
+        sentinel = "/ui-api/log-sentinel"
+        assert proxy.send(sentinel, APP).status == 200
+
+        deadline = time.monotonic() + 5
+        logs = ""
+        while time.monotonic() < deadline:
+            logs = proxy.logs()
+            if sentinel in logs:
+                break
+            time.sleep(0.1)
+        assert sentinel in logs, logs
+        for path, token in tokens.items():
+            assert token not in logs, (path, logs)
+        assert logs.count('"GET /l/[redacted] HTTP/1.0"') == 3, logs
+        assert logs.count('"GET /ui-api/short-link/[redacted] HTTP/1.0"') == 2, logs

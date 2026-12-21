@@ -96,12 +96,20 @@ data:
         uwsgi_temp_path /tmp/uwsgi_temp;
         scgi_temp_path /tmp/scgi_temp;
 
+        sendfile              on;
+        sendfile_max_chunk    512k;
         aio                   threads;
         aio_write             on;
         tcp_nopush            on;
         tcp_nodelay           on;
+        keepalive_requests    1000;
         client_max_body_size  0;
         server_tokens         off;
+
+        open_file_cache          max=2000 inactive=60s;
+        open_file_cache_valid    30s;
+        open_file_cache_min_uses 2;
+        open_file_cache_errors   on;
 
         include /etc/nginx/mime.types;
 
@@ -132,6 +140,7 @@ data:
 
         upstream logfire_backend {
             server {{ $backendHost }}:{{ include "logfire.port" (dict "root" . "port" 8000) }};
+            keepalive 16;
         }
 
         {{- if $inClusterTlsEnabled }}
@@ -141,6 +150,7 @@ data:
             access_log /dev/stdout logfire;
 
             location = /health {
+                access_log off;
                 add_header Content-Type text/plain;
                 return 200 "ok\n";
             }
@@ -165,17 +175,21 @@ data:
             ssl_certificate /etc/nginx/tls/tls.crt;
             ssl_certificate_key /etc/nginx/tls/tls.key;
             ssl_protocols TLSv1.2 TLSv1.3;
+            ssl_session_cache shared:SSL:2m;
+            ssl_session_timeout 10m;
             {{- end }}
 
             root /usr/share/nginx/html; # Root directory for the static files
 
             gzip on;
+            gzip_min_length 256;
             gzip_proxied any;
             gzip_vary on;
-            gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript;
+            gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript image/svg+xml application/wasm;
             gzip_static on;
 
             location = /health {
+                access_log off;
                 add_header Content-Type text/plain;
                 return 200 "ok\n";
             }
@@ -233,6 +247,8 @@ data:
             location ~ "^/(?<agent_setup_org>[a-z0-9-]+)/(?<agent_setup_project>[a-z0-9-]+)/agent-setup\.md\.?$" {
                 access_log off;
                 proxy_pass {{ include "logfire.scheme" . }}://logfire_backend/ui-api/agent-setup/$agent_setup_org/$agent_setup_project.md$is_args$args;
+                proxy_http_version 1.1;
+                proxy_set_header Connection "";
                 {{- if $inClusterTlsEnabled }}
                 proxy_ssl_verify on;
                 proxy_ssl_trusted_certificate /etc/nginx/ca/ca.crt;

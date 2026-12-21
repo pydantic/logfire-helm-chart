@@ -1,9 +1,21 @@
 {{- $ingestValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" "logfire-ff-ingest") | fromJson -}}
 {{- $ingestAutoscaling := get $ingestValues "autoscaling" | default dict -}}
-{{- $ingestMaxCount := coalesce (get $ingestAutoscaling "maxReplicas") (get $ingestValues "replicas") 1 -}}
+{{- $ingestMaxCount := max 10 (int (coalesce (get $ingestAutoscaling "maxReplicas") (get $ingestValues "replicas") 1)) -}}
 {{- $queryApiValues := include "logfire.effectiveServiceValues" (dict "Values" .Values "serviceName" "logfire-ff-query-api") | fromJson -}}
 {{- $queryApiAutoscaling := get $queryApiValues "autoscaling" | default dict -}}
-{{- $queryApiMaxCount := coalesce (get $queryApiAutoscaling "maxReplicas") (get $queryApiValues "replicas") 1 -}}
+{{- $queryApiMaxCount := max 10 (int (coalesce (get $queryApiAutoscaling "maxReplicas") (get $queryApiValues "replicas") 1)) -}}
+{{- $haproxy := .Values.haproxy | default dict -}}
+{{- $nbthread := int (get $haproxy "nbthread" | default 0) -}}
+{{- if le $nbthread 0 -}}
+  {{- $svcEffectiveResources := include "logfire.effectiveResources" (dict "Values" .Values "serviceName" "logfire-service") | fromJson -}}
+  {{- $svcCpuMilli := int (include "logfire.cpuMilli" (get $svcEffectiveResources "cpuLimit")) -}}
+  {{- $nbthread = max 2 (min 8 (div (add $svcCpuMilli 999) 1000)) -}}
+{{- end -}}
+{{- $maxconn := int (get $haproxy "maxconn" | default 10000) -}}
+{{- $accessLogSampling := "1:1000" -}}
+{{- if hasKey $haproxy "accessLogSampling" -}}
+  {{- $accessLogSampling = get $haproxy "accessLogSampling" | default "" | toString -}}
+{{- end -}}
 {{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" . -}}
 {{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" . -}}
 {{- $remoteMcpEnabled := include "logfire.mcp.enabled" . -}}
@@ -22,13 +34,28 @@ data:
   haproxy.cfg: |+
     global
       daemon
-      maxconn 10000
-      log stdout sample 1:1000 local0 info
+      nbthread {{ int $nbthread }}
+      maxconn {{ $maxconn }}
+      hard-stop-after 30s
+      tune.ssl.cachesize 100000
+      tune.ssl.lifetime 600
+      tune.h2.initial-window-size 262144
+      tune.h2.fe.max-concurrent-streams 256
+      tune.h2.be.max-concurrent-streams 128
+      ssl-default-bind-options ssl-min-ver TLSv1.2
+      ssl-default-server-options ssl-min-ver TLSv1.2
+      log stdout local0 notice
 
     defaults
       mode http
       option forwardfor
+      option dontlognull
+      option splice-auto
+      option tcp-smart-accept
+      option tcp-smart-connect
       timeout connect 5000ms
+      timeout http-request 10s
+      timeout client-hs 10s
       timeout client 3600s #30000ms
       timeout server 3600s #30000ms
 
@@ -38,20 +65,28 @@ data:
       stats enable
       stats uri /stats
       stats show-modules
+      monitor-uri /healthz
 
     resolvers kubernetes
       parse-resolv-conf
       accepted_payload_size 8192
       resolve_retries 10
       timeout retry 2s
-      hold valid 1s
+      hold valid 5s
+      hold obsolete 5s
 
     frontend http-in
-      bind :8080 alpn h2,http/1.1
+      bind :8080
       {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
       bind :{{ .Values.inClusterTls.httpsPort }} ssl crt /usr/local/etc/haproxy/tls/tls.crt alpn h2,http/1.1
       {{- end }}
+      {{- if $accessLogSampling }}
+      log stdout sample {{ $accessLogSampling }} local0 info warning
+      log stdout local0 err
+      option log-separate-errors
+      {{- else }}
       log stdout local0 info
+      {{- end }}
       log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs \"%HM %[var(txn.log_path)] %HV\""
       option http-keep-alive
       no option httpclose
@@ -61,9 +96,9 @@ data:
       # capability token is at least 36 characters, except for the 10-character short link code.
       # `%HPO` applies the HAProxy log escaping. A comma in the pattern splits the converter arguments.
       http-request set-var-fmt(txn.log_path) "%HPO"
-      http-request set-var(txn.log_path) var(txn.log_path),regsub('/[^/]{20}[^/]*','/[redacted]','g')
-      http-request set-var-fmt(txn.log_path) "/l/[redacted]" if { path,url_dec -m beg /l/ }
-      http-request set-var-fmt(txn.log_path) "/ui-api/short-link/[redacted]" if { path,url_dec -m beg /ui-api/short-link/ }
+      http-request set-var(txn.log_path) var(txn.log_path),regsub('/[^/]{20}[^/]*','/[redacted]','g') if { path_len ge 21 }
+      http-request set-var-fmt(txn.log_path) "/l/[redacted]" if { path_beg /l/ } or { path -m sub % } { path,url_dec -m beg /l/ }
+      http-request set-var-fmt(txn.log_path) "/ui-api/short-link/[redacted]" if { path_beg /ui-api/short-link/ } or { path -m sub % } { path,url_dec -m beg /ui-api/short-link/ }
       # Always derive X-Forwarded-Host from the request Host so clients cannot spoof it.
       http-request set-header X-Forwarded-Host %[req.hdr(Host)]
       http-request set-header X-Real-IP %[src]
@@ -81,10 +116,10 @@ data:
       {{- end }}
 
       # Backend paths. The path of each backend, for strict host checks and routing below.
-      acl path_ingest path_reg -i ^/(v1/(traces|metrics|logs|firehose/logs)|v1development/profiles)$
+      acl path_ingest path -i /v1/traces /v1/metrics /v1/logs /v1/firehose/logs /v1/firehose/metrics /v1/csp/logs /v1development/profiles
       acl path_query_v2 path /v2/query
       acl path_dex path_beg /auth-api
-      acl path_backend path_reg -i ^/(ui-api|v1|api)/
+      acl path_backend path_beg -i /ui-api/ /v1/ /api/
       acl path_backend path_beg /.well-known/oauth-authorization-server /.well-known/openid-configuration
       acl path_backend path -i /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/ /.well-known/oauth-protected-resource/v1
       acl path_backend path_beg /integrations/
@@ -145,25 +180,31 @@ data:
       # comma in the query of another host's URL would otherwise split it. A path that starts with `//`
       # or `/\`, or with a control character such as a tab, is left alone: a browser would read the
       # rewritten value as another host.
+      acl has_location res.hdr(Location) -m found
       acl location_in_cluster res.fhdr(Location) -i -m reg ^https?://({{ join "|" $upstreamServices }})\.{{ regexQuoteMeta .Release.Namespace }}\.svc(\.{{ regexQuoteMeta (.Values.clusterDomain | default "cluster.local") }})?(:[0-9]+)?(/([^/\\\\[:cntrl:]]|$)|\?|$)
-      http-response replace-header Location (?i)^https?://[^/?]*(/.*)$ \1 if location_in_cluster
-      http-response replace-header Location (?i)^https?://[^/?]*(\?.*)?$ /\1 if location_in_cluster
+      http-response replace-header Location (?i)^https?://[^/?]*(/.*)$ \1 if has_location location_in_cluster
+      http-response replace-header Location (?i)^https?://[^/?]*(\?.*)?$ /\1 if has_location location_in_cluster
 
       # CORS. Every public UI URL is an allowed origin (exact match only).
+      acl has_origin req.hdr(Origin) -m found
       acl is_options method OPTIONS
-      acl cors_path path_reg -i ^/(v1/(traces|metrics|logs)|v1development/profiles)$
-      acl cors_path path_reg -i ^/(ui-api|v1|api)/
-      http-request set-var(txn.origin) req.hdr(Origin)
+      acl cors_path path -i /v1/traces /v1/metrics /v1/logs /v1development/profiles
+      acl cors_path path_beg -i /ui-api/ /v1/ /api/
       acl is_allowed_origin req.hdr(Origin) -i -m str {{ include "logfire.all_urls" . }}
-      http-request set-var(txn.is_origin_allowed) bool(true) if is_allowed_origin
+      http-request set-var(txn.origin) req.hdr(Origin) if has_origin is_allowed_origin
+      http-request set-var(txn.is_origin_allowed) bool(true) if has_origin is_allowed_origin
 
       # A browser reads `*` literally when a request has credentials, so the preflight lists the
       # methods and request headers that clients send cross-origin and allows credentials. The
       # preflight comes after strict host checks, so it gets the same answer as the request.
-      http-request return status 204 hdr "Access-Control-Allow-Origin" "%[req.hdr(Origin)]" hdr "Access-Control-Allow-Credentials" "true" hdr "Vary" "Origin" hdr "Access-Control-Allow-Methods" "GET,HEAD,POST,PUT,PATCH,DELETE" hdr "Access-Control-Allow-Headers" "Authorization,Content-type,X-Logfire-Context,If-None-Match,Content-Encoding,X-PostHog-Session-Id" hdr "Access-Control-Max-Age" "1728000" if is_allowed_origin is_options cors_path
+      http-request return status 204 hdr "Access-Control-Allow-Origin" "%[req.hdr(Origin)]" hdr "Access-Control-Allow-Credentials" "true" hdr "Vary" "Origin" hdr "Access-Control-Allow-Methods" "GET,HEAD,POST,PUT,PATCH,DELETE" hdr "Access-Control-Allow-Headers" "Authorization,Content-type,X-Logfire-Context,If-None-Match,Content-Encoding,X-PostHog-Session-Id" hdr "Access-Control-Max-Age" "1728000" if has_origin is_options is_allowed_origin cors_path
 
       http-response set-header Access-Control-Allow-Origin "%[var(txn.origin)]" if { var(txn.is_origin_allowed) -m bool }
       http-response add-header Vary Origin unless { res.hdr(Vary) -i -m str Origin }
+      {{- if $accessLogSampling }}
+      # Elevate 4xx responses (including HAProxy-generated 404/421) to err so they bypass info sampling.
+      http-after-response set-log-level err if { status 400:499 }
+      {{- end }}
 
       use_backend logfire-ingest if path_ingest
       use_backend logfire-ff-query-api if path_query_v2
@@ -183,16 +224,15 @@ data:
 
     backend logfire-ingest
       # Create hash from authorization header, path, and query params
-      http-request set-var-fmt(txn.auth_hash) "%[req.hdr(authorization)]"
-      http-request set-var-fmt(txn.path_hash) "%[path]"
-      http-request set-var-fmt(txn.query_hash) "%[query]"
-      http-request set-var-fmt(txn.hash) "%[var(txn.auth_hash)] %[var(txn.path_hash)] %[var(txn.query_hash)]"
+      http-request set-var-fmt(txn.hash) "%[req.hdr(authorization)] %[path] %[query]"
 
       # Use consistent hashing with the combined hash
       balance hash var(txn.hash)
       hash-type consistent
       # Use a hash balance factor to control the distribution of requests and avoid overloading a single pod if a hot hash keeps hitting the same pod
       hash-balance-factor 150
+      option http-keep-alive
+      http-reuse safe
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-ingest") }}
       http-check expect status 200
@@ -200,10 +240,11 @@ data:
       timeout server 50s
       # Retry a total of 4 times, move to a different server every 2 retries
       retries 4
+      retry-on conn-failure empty-response
       option redispatch 2
       
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-ingest") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ff-ingest" "serviceName" "logfire-ff-ingest" "cleartextPort" 8012 "replicas" $ingestMaxCount "options" "check resolvers kubernetes inter 250ms hash-key addr") | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ff-ingest" "serviceName" "logfire-ff-ingest" "cleartextPort" 8012 "replicas" $ingestMaxCount "options" "check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr pool-low-conn 8 pool-max-conn 256") | nindent 6 }}
     {{- if (include "logfire.grpcIngest.enabled" . | eq "true") }}
     {{- $ingestSni := include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-ingest") }}
 
@@ -218,19 +259,25 @@ data:
       {{- else }}
       bind :{{ include "logfire.grpcIngest.haproxyPort" . }} proto h2
       {{- end }}
+      {{- if $accessLogSampling }}
+      log stdout sample {{ $accessLogSampling }} local0 info warning
+      log stdout local0 err
+      option log-separate-errors
+      {{- else }}
       log stdout local0 info
+      {{- end }}
       # Omit query strings from access logs to match frontend http-in.
       log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs \"%HM %HPO %HV\""
       timeout client 120s
+      {{- if $accessLogSampling }}
+      http-after-response set-log-level err if { status 400:499 }
+      {{- end }}
       default_backend logfire-ingest-grpc
 
     backend logfire-ingest-grpc
       # Same affinity as the HTTP ingest backend: consistent hash over the
       # authorization header, path, and query.
-      http-request set-var-fmt(txn.auth_hash) "%[req.hdr(authorization)]"
-      http-request set-var-fmt(txn.path_hash) "%[path]"
-      http-request set-var-fmt(txn.query_hash) "%[query]"
-      http-request set-var-fmt(txn.hash) "%[var(txn.auth_hash)] %[var(txn.path_hash)] %[var(txn.query_hash)]"
+      http-request set-var-fmt(txn.hash) "%[req.hdr(authorization)] %[path] %[query]"
       balance hash var(txn.hash)
       hash-type consistent
       hash-balance-factor 150
@@ -243,35 +290,43 @@ data:
       option redispatch 2
       http-request set-header Host {{ $ingestSni }}
       {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
-      server-template logfire-ff-ingest 1-{{ $ingestMaxCount }} {{ $ingestSni }}.:{{ include "logfire.grpcIngest.backendPort" . }} check resolvers kubernetes inter 250ms hash-key addr ssl verify required ca-file /usr/local/etc/haproxy/ca/ca.crt sni str({{ $ingestSni }}) verifyhost {{ $ingestSni }} alpn h2 check-ssl
+      server-template logfire-ff-ingest 1-{{ $ingestMaxCount }} {{ $ingestSni }}.:{{ include "logfire.grpcIngest.backendPort" . }} check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr ssl verify required ca-file /usr/local/etc/haproxy/ca/ca.crt sni str({{ $ingestSni }}) verifyhost {{ $ingestSni }} alpn h2 check-ssl
       {{- else }}
-      server-template logfire-ff-ingest 1-{{ $ingestMaxCount }} {{ $ingestSni }}.:{{ include "logfire.grpcIngest.backendPort" . }} check resolvers kubernetes inter 250ms hash-key addr proto h2
+      server-template logfire-ff-ingest 1-{{ $ingestMaxCount }} {{ $ingestSni }}.:{{ include "logfire.grpcIngest.backendPort" . }} check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr proto h2
       {{- end }}
     {{- end }}
 
     backend logfire-ff-query-api
       balance roundrobin
+      option http-keep-alive
+      http-reuse safe
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-query-api") }}
       http-check expect status 200
       timeout connect 3s
       timeout server 120s
+      retries 2
+      retry-on conn-failure empty-response
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ff-query-api") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ff-query-api" "serviceName" "logfire-ff-query-api" "cleartextPort" 8011 "replicas" $queryApiMaxCount "options" "check resolvers kubernetes inter 250ms") | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ff-query-api" "serviceName" "logfire-ff-query-api" "cleartextPort" 8011 "replicas" $queryApiMaxCount "options" "check resolvers kubernetes inter 1s fastinter 500ms downinter 1s pool-low-conn 8 pool-max-conn 256") | nindent 6 }}
 
     backend logfire-dex
       balance roundrobin
       # Health checks
       option httpchk
       http-check send meth GET uri /healthz ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-dex") }}
-      option http-server-close
+      option http-keep-alive
+      http-reuse safe
+      retries 2
+      retry-on conn-failure empty-response
+      http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS
       timeout connect 3s
       timeout server 50s
       http-check expect status 200
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-dex") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-dex" "serviceName" "logfire-dex" "cleartextPort" 5556 "options" "check port 5558 resolvers kubernetes" "checkSsl" false) | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-dex" "serviceName" "logfire-dex" "cleartextPort" 5556 "options" "check port 5558 resolvers kubernetes pool-purge-delay 3s" "checkSsl" false) | nindent 6 }}
 
     {{- if $aiGatewayEnabled }}
     backend logfire-ai-gateway
@@ -279,13 +334,17 @@ data:
       # Health checks
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ai-gateway") }}
-      option http-server-close
+      option http-keep-alive
+      http-reuse safe
+      retries 2
+      retry-on conn-failure empty-response
+      http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS
       timeout connect 3s
       timeout server {{ $aiGatewayProxyTimeout }}
       http-check expect status 200
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-ai-gateway") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ai-gateway" "serviceName" "logfire-ai-gateway" "cleartextPort" 8788 "options" "check resolvers kubernetes") | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-ai-gateway" "serviceName" "logfire-ai-gateway" "cleartextPort" 8788 "options" "check resolvers kubernetes pool-purge-delay 3s") | nindent 6 }}
     {{- end }}
 
     {{- if $remoteMcpEnabled }}
@@ -294,13 +353,17 @@ data:
       # Health checks
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-remote-mcp") }}
-      option http-server-close
+      option http-keep-alive
+      http-reuse safe
+      retries 2
+      retry-on conn-failure empty-response
+      http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS
       timeout connect 3s
       timeout server 120s
       http-check expect status 200
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-remote-mcp") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-remote-mcp" "serviceName" "logfire-remote-mcp" "cleartextPort" 8005 "options" "check resolvers kubernetes") | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-remote-mcp" "serviceName" "logfire-remote-mcp" "cleartextPort" 8005 "options" "check resolvers kubernetes pool-purge-delay 3s") | nindent 6 }}
     {{- end }}
 
     {{- if $fleetEnabled }}
@@ -318,7 +381,7 @@ data:
       timeout tunnel 3600s
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-opamp") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-opamp" "serviceName" "logfire-opamp" "cleartextPort" 4320 "options" "check port 4321 resolvers kubernetes" "checkSsl" false) | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-opamp" "serviceName" "logfire-opamp" "cleartextPort" 4320 "options" "check port 4321 resolvers kubernetes" "checkSsl" false "alpn" "") | nindent 6 }}
     {{- end }}
 
     backend logfire-backend
@@ -326,22 +389,31 @@ data:
       # Health checks
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-backend") }}
-      option http-server-close
+      option http-keep-alive
+      http-reuse safe
+      retries 2
+      retry-on conn-failure empty-response
+      http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS
       timeout connect 3s
       timeout server 120s
+      # Keep Live View WebSocket connections open across idle intervals.
+      timeout tunnel 3600s
       http-check expect status 200
 
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-backend") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-backend" "serviceName" "logfire-backend" "cleartextPort" 8000 "options" "check resolvers kubernetes") | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-backend" "serviceName" "logfire-backend" "cleartextPort" 8000 "options" "check resolvers kubernetes pool-purge-delay 3s") | nindent 6 }}
 
     backend logfire-frontend
       balance roundrobin
       # Health checks
       option httpchk
       http-check send meth GET uri /health ver HTTP/1.1 hdr Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-frontend-service") }}
-      option http-server-close
+      option http-keep-alive
+      http-reuse safe
+      retries 2
+      retry-on conn-failure empty-response
       timeout connect 3s
       timeout server 50s
       http-check expect status 200
       http-request set-header Host {{ include "logfire.serviceHost" (dict "ctx" . "serviceName" "logfire-frontend-service") }}
-      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-frontend" "serviceName" "logfire-frontend-service" "cleartextPort" 8080 "options" "check resolvers kubernetes") | nindent 6 }}
+      {{- include "logfire.inClusterTls.haproxyUpstream" (dict "ctx" . "name" "logfire-frontend" "serviceName" "logfire-frontend-service" "cleartextPort" 8080 "options" "check resolvers kubernetes pool-purge-delay 3s") | nindent 6 }}

@@ -449,6 +449,13 @@ inClusterTls:
         kind: Issuer
         name: ""
         group: cert-manager.io
+      # -- Private key configuration for cert-manager Certificates. Defaults to RSA 2048 for
+      # backwards compatibility with existing installs (`rotationPolicy: Never`), including
+      # Argo CD / `helm template` upgrades where Helm `lookup` is disabled. Fresh installs can
+      # opt into `algorithm: ECDSA, size: 256` for faster TLS handshakes.
+      privateKey:
+        algorithm: RSA
+        size: 2048
 
 # -- Outbound HTTP(S) egress proxy for SSRF-guarded external requests (webhooks, integrations, MCP events, AI tools).
 # Wires `EGRESS_PROXY_URL` into `logfire-backend`, `logfire-worker`, `logfire-task-runner`, and `logfire-remote-mcp`.
@@ -1526,6 +1533,8 @@ logfire-remote-mcp:
 #   service:
 #     # -- Service annotations
 #     annotations: {}
+#     # -- Optional Kubernetes Service `spec.trafficDistribution` (K8s >= 1.31, e.g. `PreferClose` or `PreferSameZone`).
+#     trafficDistribution: ""
 #   replicas: 1
 #   resources:
 #     cpu: "1"
@@ -2137,12 +2146,26 @@ image:
   # @ignored
   gatewayImage: gateway
 
-# -- HAProxy image configuration (used by the service and feature-flag proxies)
+# -- HAProxy image and tuning configuration (used by `logfire-service`)
 haproxy:
   image:
     repository: haproxy
-    tag: "3.4"
+    tag: "3.4.9"
     pullPolicy: IfNotPresent
+  # -- Number of HAProxy worker threads (`global.nbthread`). Leave empty to auto-derive from the
+  # effective `logfire-service` CPU limit/request (rounded up, clamped to `2..8`, default `2`) so
+  # HAProxy never spawns one thread per host core on large nodes.
+  nbthread: ""
+  # -- Maximum concurrent connections (`global.maxconn`).
+  maxconn: 10000
+  # -- Sampling ratio for successful (2xx/3xx) HAProxy access logs, e.g. `"1:1000"`.
+  # HTTP 4xx and 5xx responses are always logged unsampled; gRPC application errors returning
+  # HTTP 200 with a `grpc-status` trailer remain sampled at `info`. Set to `""` to log every
+  # request unsampled.
+  accessLogSampling: "1:1000"
+  # -- Seconds Kubernetes waits before forcefully killing a terminating `logfire-service` pod.
+  # Covers the 5s preStop sleep plus HAProxy's 30s `hard-stop-after` drain window.
+  terminationGracePeriodSeconds: 65
   # -- Container SecurityContext for the HAProxy proxies. The chart default pins the numeric
   # identity the image already uses, so the kubelet can verify `runAsNonRoot`, applies the
   # portable controls (no privilege escalation, all capabilities dropped, `RuntimeDefault`

@@ -181,7 +181,7 @@ Input: dict "ctx" <root> "hosts" <the hostnames of the route>.
 {{/* The paths that an ingest-only hostname serves: the ones that `logfire-service` sends to the ingest
 backend, the intake OAuth metadata, the SDK's token check and the health check. Space separated. */}}
 {{- define "logfire.intake_paths" -}}
-/v1/traces /v1/metrics /v1/logs /v1/firehose/logs /v1development/profiles /.well-known/oauth-protected-resource/v1 /v1/info /health
+/v1/traces /v1/metrics /v1/logs /v1/firehose/logs /v1/firehose/metrics /v1/csp/logs /v1development/profiles /.well-known/oauth-protected-resource/v1 /v1/info /health
 {{- end -}}
 
 {{/* The ingest-only hostnames, as {"hosts": [...]}, empty when `public` or `public.intake` is null. */}}

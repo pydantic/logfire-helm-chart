@@ -37,6 +37,14 @@ class Reply:
 class Proxy:
     address: str
     upstream_requests: list[dict[str, str]]
+    container_name: str = ""
+
+    def logs(self) -> str:
+        """Combined stdout and stderr from the running HAProxy container."""
+        result = subprocess.run(
+            ["docker", "logs", self.container_name], check=True, capture_output=True, text=True, timeout=30
+        )
+        return result.stdout + result.stderr
 
     def send(
         self, path: str = "/", host: str | None = None, headers: Sequence[tuple[str, str]] = (), method: str = "GET"
@@ -80,7 +88,7 @@ def render_config(values: dict | None) -> str:
 def _against_stub(config: str, proxy_port: int, upstream_port: int) -> str:
     """Bind the frontend to `proxy_port` and point every backend at the stub, keeping its Host rule."""
     config = re.sub(r"(?ms)^(listen stats|resolvers kubernetes)\n.*?(?=^\S)", "", config)
-    config = re.sub(r"(?m)^(\s*)bind :8080 .*$", rf"\1bind 127.0.0.1:{proxy_port}", config)
+    config = re.sub(r"(?m)^(\s*)bind :8080(?: .*)?$", rf"\1bind 127.0.0.1:{proxy_port}", config)
     head, *backends = re.split(r"(?m)^(?=backend )", config)
     stubbed = []
     for backend in backends:
@@ -139,7 +147,7 @@ def running_proxy(values: dict | None = None) -> Iterator[Proxy]:
                     output = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
                     assert time.monotonic() < deadline, output.stdout + output.stderr
                     time.sleep(0.2)
-            yield Proxy(f"127.0.0.1:{port}", requests)
+            yield Proxy(f"127.0.0.1:{port}", requests, name)
         finally:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)
             stub.shutdown()

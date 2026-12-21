@@ -1,0 +1,494 @@
+suite: proxy and networking performance defaults
+release:
+  name: lf
+  namespace: default
+set:
+  adminEmail: test@example.com
+  objectStore:
+    uri: s3://test-bucket
+  dev:
+    deployPostgres: true
+tests:
+  - it: pins HAProxy image tag, uses lightweight /healthz probes, and sets terminationGracePeriodSeconds
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: haproxy:3.4.9
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 65
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /healthz
+            port: 8181
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /healthz
+            port: 8181
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value:
+            path: /healthz
+            port: 8181
+        documentSelector:
+          path: kind
+          value: Deployment
+      - notExists:
+          path: spec.trafficDistribution
+        documentSelector:
+          path: kind
+          value: Service
+
+  - it: supports optional logfire-service.service.trafficDistribution and custom terminationGracePeriodSeconds
+    set:
+      haproxy:
+        terminationGracePeriodSeconds: 90
+      logfire-service:
+        service:
+          trafficDistribution: PreferClose
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - equal:
+          path: spec.trafficDistribution
+          value: PreferClose
+        documentSelector:
+          path: kind
+          value: Service
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 90
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: emits HAProxy global/defaults/resolver/stats tuning, error-preserving log sampling, and O(1) ACLs
+    set:
+      grpcIngest:
+        enabled: true
+      aiGateway:
+        enabled: true
+      mcp:
+        enabled: true
+      fleet:
+        enabled: true
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  nbthread 2$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  maxconn 10000$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  hard-stop-after 30s$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  tune\\.ssl\\.cachesize 100000$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  tune\\.ssl\\.lifetime 600$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  tune\\.h2\\.initial-window-size 262144$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  tune\\.h2\\.fe\\.max-concurrent-streams 256$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  tune\\.h2\\.be\\.max-concurrent-streams 128$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  ssl-default-bind-options ssl-min-ver TLSv1\\.2$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  ssl-default-server-options ssl-min-ver TLSv1\\.2$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  option dontlognull$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  option splice-auto$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  option tcp-smart-accept$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  option tcp-smart-connect$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  timeout http-request 10s$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  timeout client-hs 10s$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  monitor-uri /healthz$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  hold valid 5s$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  hold obsolete 5s$"
+      # Cleartext bind :8080 must not carry TLS-only alpn
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  bind :8080$"
+      # Error-preserving sampled access logging on http-in and grpc-in (disjoint severity ranges)
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-in\\n(?:.*\\n)*?  log stdout sample 1:1000 local0 info warning\\n  log stdout local0 err\\n  option log-separate-errors\\n(?:.*\\n)*?  http-after-response set-log-level err if \\{ status 400:499 \\}\\n"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend grpc-in\\n(?:.*\\n)*?  log stdout sample 1:1000 local0 info warning\\n  log stdout local0 err\\n  option log-separate-errors\\n(?:.*\\n)*?  http-after-response set-log-level err if \\{ status 400:499 \\}\\n"
+      # O(1) hot-path ACLs, guarded redaction (including mid-path percent-encoding), and ingest route parity
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "acl path_ingest path -i /v1/traces /v1/metrics /v1/logs /v1/firehose/logs /v1/firehose/metrics /v1/csp/logs /v1development/profiles"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "acl path_backend path_beg -i /ui-api/ /v1/ /api/"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-request set-var\\(txn\\.log_path\\) var\\(txn\\.log_path\\),regsub\\([^\\n]+\\) if \\{ path_len ge 21 \\}"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-request set-var-fmt\\(txn\\.log_path\\) \"/l/\\[redacted\\]\" if \\{ path_beg /l/ \\} or \\{ path -m sub % \\} \\{ path,url_dec -m beg /l/ \\}"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-request set-var-fmt\\(txn\\.log_path\\) \"/ui-api/short-link/\\[redacted\\]\" if \\{ path_beg /ui-api/short-link/ \\} or \\{ path -m sub % \\} \\{ path,url_dec -m beg /ui-api/short-link/ \\}"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-request set-var-fmt\\(txn\\.hash\\) \"%\\[req\\.hdr\\(authorization\\)\\] %\\[path\\] %\\[query\\]\""
+      # Connection pooling & reuse (no option http-server-close, no proto h2 on HTTP ingest)
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "option http-server-close"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "backend logfire-ingest\\n(?:.*\\n)*?  http-reuse safe\\n(?:.*\\n)*?  server-template logfire-ff-ingest 1-10 logfire-ff-ingest\\.default\\.svc\\.cluster\\.local\\.:8012 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s hash-key addr pool-low-conn 8 pool-max-conn 256\\n"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server-template logfire-ff-ingest 1-\\d+ [^\\n]*:8012[^\\n]*proto h2"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "backend logfire-ff-query-api\\n(?:.*\\n)*?  http-reuse safe\\n(?:.*\\n)*?  server-template logfire-ff-query-api 1-10 logfire-ff-query-api\\.default\\.svc\\.cluster\\.local\\.:8011 check resolvers kubernetes inter 1s fastinter 500ms downinter 1s pool-low-conn 8 pool-max-conn 256\\n"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "backend logfire-dex\\n(?:.*\\n)*?  http-reuse safe\\n  retries 2\\n  retry-on conn-failure empty-response\\n  http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS\\n"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "backend logfire-ai-gateway\\n(?:.*\\n)*?  http-reuse safe\\n  retries 2\\n  retry-on conn-failure empty-response\\n  http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS\\n"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "backend logfire-remote-mcp\\n(?:.*\\n)*?  http-reuse safe\\n  retries 2\\n  retry-on conn-failure empty-response\\n  http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS\\n"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "backend logfire-backend\\n(?:.*\\n)*?  http-reuse safe\\n  retries 2\\n  retry-on conn-failure empty-response\\n  http-request disable-l7-retry if !METH_GET !METH_HEAD !METH_OPTIONS\\n(?:.*\\n)*?  timeout tunnel 3600s\\n(?:.*\\n)*?  server logfire-backend [^\\n]*pool-purge-delay 3s init-addr last,libc,none\\n"
+
+  - it: auto-derives nbthread from logfire-service CPU limit/request clamped to 2..8 and honours overrides
+    set:
+      logfire-service:
+        resources:
+          limits:
+            cpu: "4"
+      haproxy:
+        maxconn: 25000
+        accessLogSampling: ""
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  nbthread 4$"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  maxconn 25000$"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "log stdout sample"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-after-response set-log-level"
+
+  - it: clamps auto-derived nbthread to 8 on large CPU limits and lets haproxy.nbthread override
+    set:
+      logfire-service:
+        resources:
+          limits:
+            cpu: "16"
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  nbthread 8$"
+
+  - it: honours explicit haproxy.nbthread override
+    set:
+      haproxy:
+        nbthread: 6
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  nbthread 6$"
+
+  - it: falls back to auto-derived nbthread when haproxy.nbthread is "0"
+    set:
+      haproxy:
+        nbthread: "0"
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  nbthread 2$"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  nbthread 0$"
+
+  - it: keeps HTTP/1.1 persistent TLS upstreams on HTTP backends (avoiding H2 single-upstream bottleneck and ClusterIP pinning)
+    set:
+      inClusterTls:
+        enabled: true
+        caBundle:
+          existingConfigMap:
+            name: logfire-incluster-ca
+      aiGateway:
+        enabled: true
+      mcp:
+        enabled: true
+      fleet:
+        enabled: true
+      grpcIngest:
+        enabled: true
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server-template logfire-ff-ingest 1-10 [^\\n]*:8443 [^\\n]*verifyhost logfire-ff-ingest\\.default\\.svc\\.cluster\\.local check-ssl"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server-template logfire-ff-ingest 1-10 [^\\n]*:8443 [^\\n]*alpn "
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server-template logfire-ff-query-api 1-10 [^\\n]*:8443 [^\\n]*verifyhost logfire-ff-query-api\\.default\\.svc\\.cluster\\.local check-ssl"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server-template logfire-ff-query-api 1-10 [^\\n]*:8443 [^\\n]*alpn "
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-backend [^\\n]*:8443 [^\\n]*verifyhost logfire-backend\\.default\\.svc\\.cluster\\.local check-ssl init-addr last,libc,none"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-backend [^\\n]*alpn "
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-frontend [^\\n]*alpn "
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-dex [^\\n]*alpn "
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-ai-gateway [^\\n]*alpn "
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-remote-mcp [^\\n]*alpn "
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-opamp [^\\n]*:8443 [^\\n]*verifyhost logfire-opamp\\.default\\.svc\\.cluster\\.local init-addr last,libc,none"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "server logfire-opamp [^\\n]*alpn "
+
+  - it: keeps RSA 2048 default for cert-manager in-cluster TLS for Argo CD upgrade safety
+    set:
+      inClusterTls:
+        enabled: true
+        certs:
+          mode: certManager
+      dev:
+        deployCertManager: true
+    templates:
+      - templates/logfire-incluster-tls-certmanager.yaml
+    asserts:
+      - equal:
+          path: spec.privateKey.algorithm
+          value: RSA
+        documentSelector:
+          path: spec.secretName
+          value: lf-incluster-ca
+      - equal:
+          path: spec.privateKey.size
+          value: 2048
+        documentSelector:
+          path: spec.secretName
+          value: lf-incluster-ca
+      - equal:
+          path: spec.privateKey.algorithm
+          value: RSA
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-incluster-tls
+      - equal:
+          path: spec.privateKey.size
+          value: 2048
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-incluster-tls
+
+  - it: supports ECDSA P-256 via inClusterTls.certs.certManager.privateKey overrides
+    set:
+      inClusterTls:
+        enabled: true
+        certs:
+          mode: certManager
+          certManager:
+            privateKey:
+              algorithm: ECDSA
+              size: 256
+      dev:
+        deployCertManager: true
+    templates:
+      - templates/logfire-incluster-tls-certmanager.yaml
+    asserts:
+      - equal:
+          path: spec.privateKey.algorithm
+          value: ECDSA
+        documentSelector:
+          path: spec.secretName
+          value: lf-incluster-ca
+      - equal:
+          path: spec.privateKey.size
+          value: 256
+        documentSelector:
+          path: spec.secretName
+          value: lf-incluster-ca
+      - equal:
+          path: spec.privateKey.algorithm
+          value: ECDSA
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-incluster-tls
+      - equal:
+          path: spec.privateKey.size
+          value: 256
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-incluster-tls
+
+  - it: configures frontend nginx sendfile, open_file_cache, keepalive, gzip, and TLS session cache
+    set:
+      inClusterTls:
+        enabled: true
+        caBundle:
+          existingConfigMap:
+            name: logfire-incluster-ca
+    templates:
+      - templates/logfire-frontend-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "sendfile\\s+on;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "sendfile_max_chunk\\s+512k;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "open_file_cache\\s+max=2000 inactive=60s;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "open_file_cache_valid\\s+30s;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "open_file_cache_min_uses\\s+2;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "open_file_cache_errors\\s+on;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "keepalive_requests\\s+1000;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "ssl_session_cache shared:SSL:2m;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "ssl_session_timeout 10m;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "upstream logfire_backend \\{\\n\\s+server [^\\n]+;\\n\\s+keepalive 16;\\n\\s+\\}"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "proxy_http_version 1\\.1;\\n\\s+proxy_set_header Connection \"\";"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "location = /health \\{\\n\\s+access_log off;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "gzip_min_length 256;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
+      - matchRegex:
+          path: data["nginx.conf"]
+          pattern: "gzip_types [^\\n]*image/svg\\+xml application/wasm;"
+        documentSelector:
+          path: metadata.name
+          value: logfire-frontend-nginx-config
