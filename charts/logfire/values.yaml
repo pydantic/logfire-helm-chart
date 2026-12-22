@@ -3076,8 +3076,8 @@ sizingPresets:
         maxReplicas: 32
         hpa:
           enabled: true
-          memAverage: 50
-          cpuAverage: 50
+          memAverage: 70
+          cpuAverage: 70
       pdb:
         maxUnavailable: 1
       scratchVolume:
@@ -3412,8 +3412,8 @@ sizingPresets:
         maxReplicas: 32
         hpa:
           enabled: true
-          memAverage: 50
-          cpuAverage: 50
+          memAverage: 70
+          cpuAverage: 70
       pdb:
         maxUnavailable: 1
       scratchVolume:
@@ -3752,8 +3752,8 @@ sizingPresets:
         maxReplicas: 32
         hpa:
           enabled: true
-          memAverage: 50
-          cpuAverage: 50
+          memAverage: 70
+          cpuAverage: 70
       pdb:
         maxUnavailable: 1
       scratchVolume:
