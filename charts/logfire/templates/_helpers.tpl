@@ -382,7 +382,7 @@ container mounts in spec order and a later `/tmp` mount shadows the nested path.
 {{- end -}}
 
 {{/*
-Self-hosted deployments default the session-replay and visual-test stores to
+Self-hosted deployments default the session-replay, visual-test, and source-map stores to
 `file:///var/lib/logfire`, so the backend and the worker need the directory writable under a
 read-only image root.
 */}}

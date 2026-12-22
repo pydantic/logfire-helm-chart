@@ -1891,6 +1891,8 @@ logfire-otel-collector:
 #     # -- Service annotations
 #     annotations: {}
 #   replicas: 2
+#   # -- DataFusion disk-spill quota. Defaults to half of scratchVolume.storage when scratchVolume is set, or 512MB with emptyDir.
+#   # spillToDiskQuota: "512MB"
 #   resources:
 #     cpu: "500m"
 #     memory: "1Gi"
@@ -1914,6 +1916,12 @@ logfire-otel-collector:
 #   pdb:
 #     maxUnavailable: 1
 #     minAvailable: 1
+#   # -- Ephemeral scratch volume. storage accepts Kubernetes quantities (e.g. 1Gi, 1.5Gi, 10G) of at least 1Mi.
+#   scratchVolume:
+#     storageClassName: my-storage-class
+#     storage: 1Gi
+#     labels:
+#       type: my-volume
 
 
 ## Optional query worker deployment
@@ -1965,10 +1973,10 @@ objectStore:
   # When `dev.deployRustfs` is enabled and
   # this is empty, it defaults to `s3://<rustfs.bucket>`.
   #
-  # The backend and the worker keep session replay and visual-test blobs under the
-  # `session-replays/` and `visual-tests/` prefixes of the same bucket, and receive the
-  # `env` entries and `volumeMounts` below, so one object store serves FusionFire and
-  # both Python services.
+  # The backend and the worker keep session replay, visual-test, and source-map blobs
+  # under the `session-replays/`, `visual-tests/`, and `source-maps/` prefixes of the
+  # same bucket, and receive the `env` entries and `volumeMounts` below, so one object
+  # store serves FusionFire and the Python services.
   uri:
   # -- Optional override for the session-replay blob store, e.g. `s3://logfire-replays`.
   # Defaults to `<uri>/session-replays`. The bucket or container must exist, and it must
@@ -1979,10 +1987,13 @@ objectStore:
   # -- Optional override for the visual-test blob store, e.g. `az://logfirefiles/visual-tests`.
   # Defaults to `<uri>/visual-tests`, with the same requirements as `sessionReplayUri`.
   visualTestsUri:
+  # -- Optional override for the source-maps blob store, e.g. `s3://logfire-source-maps`.
+  # Defaults to `<uri>/source-maps`, with the same requirements as `sessionReplayUri`.
+  sourceMapsUri:
   # -- Opt-in S3 Server-Side Encryption with Customer-provided Keys (SSE-C).
   # Base64-encoded 256-bit key applied to all S3 PUT/GET/HEAD/multipart/copy
   # requests. Only used when the object store is S3, and only for FusionFire: the
-  # session-replay and visual-test objects do not use SSE-C.
+  # session-replay, visual-test, and source-map objects do not use SSE-C.
   #
   # IMPORTANT: this MUST be set from day one on an empty bucket. Enabling it on
   # a bucket that already contains FusionFire data will break all reads of the
@@ -2949,6 +2960,8 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
+      scratchVolume:
+        storage: "1Gi"
     logfire-frontend-service:
       resources:
         requests:
@@ -3279,6 +3292,8 @@ sizingPresets:
           cpuAverage: 60
       pdb:
         maxUnavailable: 1
+      scratchVolume:
+        storage: "1Gi"
     logfire-frontend-service:
       spreadAcrossZones: true
       resources:
@@ -3638,6 +3653,8 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
       spreadAcrossZones: true
+      scratchVolume:
+        storage: "1Gi"
     logfire-frontend-service:
       resources:
         requests:
