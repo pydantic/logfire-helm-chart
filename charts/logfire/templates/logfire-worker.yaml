@@ -56,17 +56,22 @@
             httpGet:
               path: /health/live
               port: 8003
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
           readinessProbe:
             httpGet:
               path: /health
               port: 8003
+            periodSeconds: 10
+            timeoutSeconds: 3
           startupProbe:
             httpGet:
               path: /health/live
               port: 8003
             periodSeconds: 10
             timeoutSeconds: 3
-            failureThreshold: 11
+            failureThreshold: 24
           env:
             {{- $ownEnvNames := include "logfire.serviceEnvNames" (dict "Values" .Values "serviceName" $serviceName) | fromJson }}
             {{- if not (hasKey $ownEnvNames "WORKER_JOB_LEASE_RENEW_INTERVAL_SECONDS") }}

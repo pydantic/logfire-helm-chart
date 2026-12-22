@@ -59,7 +59,7 @@ Only sizing and portable availability keys are inherited from presets.
       "maintenanceRecordBatchMemory" "spillToDiskQuota" "scratchVolume" "disk"
       "volumeClaimTemplates" "jobParallelism" "cpuConcurrency" "parquetSpoolThresholdBytes"
       "maxCompactionJobSizeBytes" "directFileBufferMaxBytes" "directFileSubmitConcurrency"
-      "topologySpreadConstraints" "spreadAcrossZones" "sendingQueueBytes"
+      "topologySpreadConstraints" "spreadAcrossZones" "spreadAcrossHosts" "sendingQueueBytes"
       "maxColdCompactionJobs" "closeoutSpread" "terminationGracePeriodSeconds" -}}
     {{- if hasKey $presetServiceValues $key -}}
       {{- $_ := set $merged $key (deepCopy (get $presetServiceValues $key)) -}}
@@ -313,6 +313,11 @@ user/preset list does not already contain the same topologyKey.
     {{- $extra = append $extra (dict "maxSkew" 1 "topologyKey" . "whenUnsatisfiable"
         "ScheduleAnyway" "labelSelector" $selector) -}}
   {{- end -}}
+{{- end -}}
+{{- if get $serviceValues "spreadAcrossHosts" -}}
+  {{- $selector := dict "matchLabels" (dict "app.kubernetes.io/component" .serviceName) -}}
+  {{- $extra = append $extra (dict "maxSkew" 1 "topologyKey" "kubernetes.io/hostname"
+      "whenUnsatisfiable" "ScheduleAnyway" "labelSelector" $selector) -}}
 {{- end -}}
 {{- range concat $extra (.defaultTopologySpreadConstraints | default list) -}}
   {{- $topologyKey := get . "topologyKey" -}}

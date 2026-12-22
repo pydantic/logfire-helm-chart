@@ -2815,6 +2815,7 @@ sizingPresets:
               periodSeconds: 60
           selectPolicy: Min
     logfire-dex:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "50m"
@@ -2829,6 +2830,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-ff-ingest:
+      spreadAcrossHosts: true
       # Requests only, so a hash-pinned pod can burst instead of being
       # CFS-throttled at a hard limit.
       resources:
@@ -2845,6 +2847,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-ff-ingest-processor:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "500m"
@@ -2859,10 +2862,11 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-backend-auth:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "100m"
-          memory: "384Mi"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 4
@@ -2872,6 +2876,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-backend:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "250m"
@@ -2885,10 +2890,11 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-remote-mcp:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "100m"
-          memory: "384Mi"
+          memory: "512Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 3
@@ -2908,6 +2914,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-fleet-control:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "250m"
@@ -2921,6 +2928,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-ff-query-api:
+      spreadAcrossHosts: true
       datafusionBatchSize: 4096
       resources:
         requests:
@@ -2947,6 +2955,7 @@ sizingPresets:
       scratchVolume:
         storage: "1Gi"
     logfire-ff-crud-api:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "100m"
@@ -2963,6 +2972,7 @@ sizingPresets:
       scratchVolume:
         storage: "1Gi"
     logfire-frontend-service:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "50m"
@@ -2996,7 +3006,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "100m"
-          memory: "512Mi"
+          memory: "384Mi"
           ephemeral-storage: "512Mi"
       autoscaling:
         minReplicas: 1
@@ -3021,6 +3031,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-ai-gateway:
+      spreadAcrossHosts: true
       resources:
         requests:
           cpu: "100m"
@@ -3038,10 +3049,11 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
     logfire-service:
+      spreadAcrossHosts: true
       resources:
         requests:
-          cpu: "250m"
-          memory: "256Mi"
+          cpu: "150m"
+          memory: "192Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 4
@@ -3070,15 +3082,15 @@ sizingPresets:
       resources:
         requests:
           cpu: "1"
-          memory: "6Gi"
+          memory: "4Gi"
           ephemeral-storage: "1Gi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 32
         hpa:
           enabled: true
-          memAverage: 50
-          cpuAverage: 50
+          memAverage: 70
+          cpuAverage: 70
       pdb:
         maxUnavailable: 1
       scratchVolume:
@@ -3189,7 +3201,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "100m"
-          memory: "384Mi"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 4
@@ -3217,7 +3229,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "150m"
-          memory: "384Mi"
+          memory: "512Mi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 3
@@ -3298,8 +3310,8 @@ sizingPresets:
       spreadAcrossZones: true
       resources:
         requests:
-          cpu: "100m"
-          memory: "128Mi"
+          cpu: "50m"
+          memory: "96Mi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 3
@@ -3329,7 +3341,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
-          memory: "768Mi"
+          memory: "512Mi"
           ephemeral-storage: "512Mi"
       autoscaling:
         minReplicas: 1
@@ -3357,7 +3369,7 @@ sizingPresets:
       spreadAcrossZones: true
       resources:
         requests:
-          cpu: "150m"
+          cpu: "100m"
           memory: "384Mi"
           ephemeral-storage: "1Gi"
         limits:
@@ -3407,16 +3419,16 @@ sizingPresets:
       terminationGracePeriodSeconds: 600
       resources:
         requests:
-          cpu: "2"
-          memory: "8Gi"
+          cpu: "1"
+          memory: "4Gi"
           ephemeral-storage: "1Gi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 32
         hpa:
           enabled: true
-          memAverage: 50
-          cpuAverage: 50
+          memAverage: 70
+          cpuAverage: 70
       pdb:
         maxUnavailable: 1
       scratchVolume:
@@ -3516,7 +3528,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "2"
-          memory: "4Gi"
+          memory: "3Gi"
           ephemeral-storage: "4Gi"
       autoscaling:
         minReplicas: 3
@@ -3531,7 +3543,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "200m"
-          memory: "512Mi"
+          memory: "384Mi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 6
@@ -3558,8 +3570,8 @@ sizingPresets:
     logfire-ai-gateway:
       resources:
         requests:
-          cpu: "250m"
-          memory: "512Mi"
+          cpu: "150m"
+          memory: "384Mi"
           ephemeral-storage: "1Gi"
         limits:
           ephemeral-storage: "1Gi"
@@ -3658,8 +3670,8 @@ sizingPresets:
     logfire-frontend-service:
       resources:
         requests:
-          cpu: "100m"
-          memory: "128Mi"
+          cpu: "50m"
+          memory: "96Mi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 5
@@ -3690,7 +3702,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "500m"
-          memory: "1Gi"
+          memory: "512Mi"
           ephemeral-storage: "512Mi"
       autoscaling:
         minReplicas: 1
@@ -3718,7 +3730,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
-          memory: "1Gi"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 6
@@ -3749,16 +3761,16 @@ sizingPresets:
       terminationGracePeriodSeconds: 600
       resources:
         requests:
-          cpu: "3"
-          memory: "15Gi"
+          cpu: "2"
+          memory: "8Gi"
           ephemeral-storage: "1Gi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 32
         hpa:
           enabled: true
-          memAverage: 50
-          cpuAverage: 50
+          memAverage: 70
+          cpuAverage: 70
       pdb:
         maxUnavailable: 1
       scratchVolume:
@@ -3767,8 +3779,8 @@ sizingPresets:
       maxColdCompactionJobs: 48
       resources:
         requests:
-          cpu: "500m"
-          memory: "512Mi"
+          cpu: "250m"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 3
@@ -3782,7 +3794,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "3"
-          memory: "8Gi"
+          memory: "6Gi"
           ephemeral-storage: "1Gi"
       autoscaling:
         minReplicas: 1
@@ -3817,10 +3829,28 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
   large:
+    logfire-backend-auth:
+      resources:
+        requests:
+          memory: "512Mi"
     logfire-backend:
       resources:
         requests:
           cpu: "750m"
+    logfire-ai-gateway:
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "512Mi"
+    logfire-frontend-service:
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+    logfire-alert-runner:
+      resources:
+        requests:
+          memory: "1Gi"
     logfire-ff-ingest-processor:
       resources:
         requests:
@@ -3836,6 +3866,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "1"
+          memory: "1Gi"
       autoscaling:
         maxReplicas: 12
     logfire-ff-bcache:
@@ -3853,6 +3884,10 @@ sizingPresets:
         storage: "128Gi"
     logfire-ff-maintenance-scheduler:
       maxColdCompactionJobs: 96
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "512Mi"
     logfire-ff-compaction-worker:
       resources:
         requests:
