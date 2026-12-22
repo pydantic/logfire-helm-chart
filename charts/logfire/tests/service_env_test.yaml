@@ -147,3 +147,25 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "32"}
+
+  - it: defaults maintenance-scheduler Postgres pool to 8
+    template: templates/logfire-ff-maintenance-scheduler.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "8"}
+
+  - it: allows overriding maintenance-scheduler Postgres pool without duplicates
+    template: templates/logfire-ff-maintenance-scheduler.yaml
+    documentSelector: {path: kind, value: Deployment}
+    set:
+      logfire-ff-maintenance-scheduler.env:
+        FF_PG_POOL_MAX_CONNECTIONS: "16"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "16"}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: FF_PG_POOL_MAX_CONNECTIONS, value: "8"}
