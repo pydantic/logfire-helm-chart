@@ -273,7 +273,7 @@ data:
               # and still passes through the DSN/email/token regex safety net below.
               - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent)|enduser\\.id|idp\\.client_name|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
               {{- if $egressScrubEntityNames }}
-              - 'delete_matching_keys(attributes, "^(mcp\\.(organization|project)|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|logfire\\.dashboard\\.slug)$")'
+              - 'delete_matching_keys(attributes, "^(mcp\\.(organization|project)|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|mapping_group_ids|matched_group_ids|mapped_group|provider_group|evidence_groups|logfire\\.dashboard\\.slug)$")'
               {{- end }}
               # Default-deny all `http.*.header.*` attributes except a narrow allowlist of operational headers (restored before flatten + regex scrubbing).
               - 'set(cache["h_pool"], attributes["http.response.header.x-ff-worker-pool"]) where attributes["http.response.header.x-ff-worker-pool"] != nil'
@@ -346,9 +346,11 @@ data:
               - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "org is mapped to group (?s:.+) which is not in the user provider groups", "org is mapped to group {mapped_group} which is not in the user provider groups") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(name, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}")'
               - 'replace_pattern(name, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}")'
               - 'replace_pattern(name, "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}")'
+              - 'replace_pattern(name, "org is mapped to group (?s:.+) which is not in the user provider groups", "org is mapped to group {mapped_group} which is not in the user provider groups")'
               - 'replace_pattern(status.message, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}")'
               - 'replace_pattern(status.message, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}")'
               - 'replace_pattern(status.message, "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}")'
@@ -418,7 +420,7 @@ data:
             statements:
               - 'delete_matching_keys(attributes, "^(fastapi\\.arguments\\.(values|errors)|gen_ai\\.(input|output)\\.messages|gen_ai\\.system_instructions|gen_ai\\.tool\\.definitions|pydantic_ai\\.all_messages|final_result|model_request_parameters|sql|query|query_ast|predicate|table_filters|filters|where|logical_plan|plan|unoptimized|results|statement|statement_name|query_name|candidate_mvs|valid_mvs|mv_name|column_name|columns|projection|mcp\\.(user_name|intent)|enduser\\.id|idp\\.client_name|targeting_key|token_prefix_hint|http\\.(request|response)\\.headers|url\\.query|client\\.address|client_ip|http\\.client_ip|net\\.peer\\.ip|net\\.sock\\.peer\\.addr|network\\.peer\\.address|network\\.client\\.address)$")'
               {{- if $egressScrubEntityNames }}
-              - 'delete_matching_keys(attributes, "^(mcp\\.(organization|project)|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|logfire\\.dashboard\\.slug)$")'
+              - 'delete_matching_keys(attributes, "^(mcp\\.(organization|project)|logfire\\.organization\\.name|organization_name|project_name|organization|project|projects|user_provider_groups|mapping_group_ids|matched_group_ids|mapped_group|provider_group|evidence_groups|logfire\\.dashboard\\.slug)$")'
               {{- end }}
               - 'delete_matching_keys(attributes, "(?i)^http\\.(request|response)\\.header\\..+$")'
               - 'replace_pattern(attributes["url.full"], "(?s)\\?.*$", "") where IsString(attributes["url.full"])'
@@ -450,6 +452,7 @@ data:
               - 'replace_pattern(attributes["logfire.msg"], "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(attributes["logfire.msg"])'
               - 'replace_pattern(attributes["logfire.msg"], "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(attributes["logfire.msg"])'
+              - 'replace_pattern(attributes["logfire.msg"], "org is mapped to group (?s:.+) which is not in the user provider groups", "org is mapped to group {mapped_group} which is not in the user provider groups") where IsString(attributes["logfire.msg"])'
               {{- end }}
               - 'set(cache["tags"], attributes["logfire.tags"]) where IsList(attributes["logfire.tags"]) and IsMatch(Concat(attributes["logfire.tags"], ","), "^[A-Za-z0-9_.:/-]+(,[A-Za-z0-9_.:/-]+)*$") and not IsMatch(Concat(attributes["logfire.tags"], ","), "pylf_")'
               - 'delete_key(attributes, "logfire.tags") where cache["tags"] != nil'
@@ -465,6 +468,7 @@ data:
               - 'replace_pattern(body, "/organizations/[^/?#\\s\"''(),;]+", "/organizations/{organization}") where IsString(body)'
               - 'replace_pattern(body, "/projects/[^/?#\\s\"''(),;]+", "/projects/{project}") where IsString(body)'
               - 'replace_pattern(body, "/tab_name_generator/[^/?#\\s\"''(),;]+/[^/?#\\s\"''(),;]+", "/tab_name_generator/{organization}/{project}") where IsString(body)'
+              - 'replace_pattern(body, "org is mapped to group (?s:.+) which is not in the user provider groups", "org is mapped to group {mapped_group} which is not in the user provider groups") where IsString(body)'
               {{- end }}
               - 'replace_pattern(body, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+", "[REDACTED_SQL]") where IsString(body) and IsMatch(body, "(?is)\\b(?:SELECT|INSERT|UPDATE|DELETE)\\b.+\\b(?:FROM|INTO|SET|VALUES)\\b")'
               - 'replace_pattern(body, "(?is)\\bSELECT\\s+(?:[''\"`0-9(*]|DISTINCT\\b|ALL\\b).+", "[REDACTED_SQL]") where IsString(body)'
