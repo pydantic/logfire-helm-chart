@@ -73,6 +73,11 @@ ENTITY_NAME_CANARIES = [
     "CANARY_SECRET_ORG_SLUG",
     "CANARY_SECRET_PROJECT_SLUG",
     "CANARY_IDP_GROUP_EXECS",
+    "CANARY_MAPPING_GROUP_ADMIN",
+    "CANARY_MATCHED_GROUP_DEV",
+    "CANARY_MAPPED_GROUP_FINANCE",
+    "CANARY_PROVIDER_GROUP_UNMAPPED",
+    "CANARY_EVIDENCE_GROUP_LEGACY",
     "CANARY_DASHBOARD_SLUG",
     "CANARY_X_LOGFIRE_CONTEXT_ORG",
 ]
@@ -267,6 +272,13 @@ def _kv(key: str, value: Any) -> dict[str, Any]:
     return {"key": key, "value": {"stringValue": str(value)}}
 
 
+def _str_array(key: str, values: list[str]) -> dict[str, Any]:
+    return {
+        "key": key,
+        "value": {"arrayValue": {"values": [{"stringValue": v} for v in values]}},
+    }
+
+
 def _attrs_to_dict(attrs: list[dict[str, Any]]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for item in attrs:
@@ -375,6 +387,11 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
                                     _kv("logfire.fusionfire_query", True),
                                     _kv("logfire.dashboard.slug", "CANARY_DASHBOARD_SLUG"),
                                     _kv("user_provider_groups", "CANARY_IDP_GROUP_EXECS"),
+                                    _str_array("mapping_group_ids", ["CANARY_MAPPING_GROUP_ADMIN", "CANARY_MATCHED_GROUP_DEV"]),
+                                    _str_array("matched_group_ids", ["CANARY_MATCHED_GROUP_DEV"]),
+                                    _kv("mapped_group", "CANARY_MAPPED_GROUP_FINANCE"),
+                                    _kv("provider_group", "CANARY_PROVIDER_GROUP_UNMAPPED"),
+                                    _str_array("evidence_groups", ["CANARY_EVIDENCE_GROUP_LEGACY"]),
                                     _kv("http.request.headers", '{"cookie": "CANARY_COOKIE_SESSION_666"}'),
                                     _kv("http.response.headers", '{"set-cookie": "CANARY_COOKIE_SESSION_666"}'),
                                     _kv("http.request.header.Authorization", "Bearer CANARY_MIXED_CASE_AUTH_HEADER"),
@@ -561,6 +578,11 @@ def test_traces_scrub_all_canaries_and_preserve_query_window_and_debugging_field
     assert fa_attrs["organization_name"] == "CANARY_SECRET_ORG_SLUG"
     assert fa_attrs["project_name"] == "CANARY_SECRET_PROJECT_SLUG"
     assert fa_attrs["user_provider_groups"] == "CANARY_IDP_GROUP_EXECS"
+    assert fa_attrs["mapping_group_ids.0"] == "CANARY_MAPPING_GROUP_ADMIN"
+    assert fa_attrs["matched_group_ids.0"] == "CANARY_MATCHED_GROUP_DEV"
+    assert fa_attrs["mapped_group"] == "CANARY_MAPPED_GROUP_FINANCE"
+    assert fa_attrs["provider_group"] == "CANARY_PROVIDER_GROUP_UNMAPPED"
+    assert fa_attrs["evidence_groups.0"] == "CANARY_EVIDENCE_GROUP_LEGACY"
     assert fa_attrs["logfire.fusionfire_query"] is True
     assert fa_attrs["logfire.tags"] == {
         "arrayValue": {"values": [{"stringValue": "alerts"}, {"stringValue": "alert-runner"}]}
@@ -718,6 +740,24 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
                             {
                                 "timeUnixNano": now_ns,
                                 "body": {
+                                    "stringValue": (
+                                        "Removing user from organization during sign-in sync: org is mapped to group "
+                                        "CANARY_MAPPED_GROUP_FINANCE (EMEA Team) which is not in the user provider groups"
+                                    )
+                                },
+                                "attributes": [
+                                    _kv("organization_id", "11111111-2222-3333-4444-555555555555"),
+                                    _str_array("user_provider_groups", ["CANARY_IDP_GROUP_EXECS"]),
+                                    _str_array("mapping_group_ids", ["CANARY_MAPPING_GROUP_ADMIN"]),
+                                    _str_array("matched_group_ids", ["CANARY_MATCHED_GROUP_DEV"]),
+                                    _kv("mapped_group", "CANARY_MAPPED_GROUP_FINANCE (EMEA Team)"),
+                                    _kv("provider_group", "CANARY_PROVIDER_GROUP_UNMAPPED"),
+                                    _str_array("evidence_groups", ["CANARY_EVIDENCE_GROUP_LEGACY"]),
+                                ],
+                            },
+                            {
+                                "timeUnixNano": now_ns,
+                                "body": {
                                     "kvlistValue": {
                                         "values": [
                                             {"key": "type", "value": {"stringValue": "ADDED"}},
@@ -801,7 +841,7 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
         for sl in rl.get("scopeLogs", [])
         for lr in sl.get("logRecords", [])
     ]
-    assert len(records) == 3
+    assert len(records) == 4
     app_log = records[0]
     app_attrs = _attrs_to_dict(app_log["attributes"])
     assert app_attrs["organization_id"] == "11111111-2222-3333-4444-555555555555"
@@ -814,7 +854,17 @@ def test_logs_scrub_app_logs_and_k8s_events_while_preserving_warning_metadata(
     english_log = records[1]
     assert english_log["body"]["stringValue"] == "Request failed with timeout from upstream worker; please select a project (retrying in {dur:?})"
 
-    k8s_log = records[2]
+    sso_log = records[2]
+    sso_log_attrs = _attrs_to_dict(sso_log["attributes"])
+    assert "CANARY_MAPPED_GROUP_FINANCE (EMEA Team)" in sso_log["body"]["stringValue"]
+    assert sso_log_attrs["user_provider_groups.0"] == "CANARY_IDP_GROUP_EXECS"
+    assert sso_log_attrs["mapping_group_ids.0"] == "CANARY_MAPPING_GROUP_ADMIN"
+    assert sso_log_attrs["matched_group_ids.0"] == "CANARY_MATCHED_GROUP_DEV"
+    assert sso_log_attrs["mapped_group"] == "CANARY_MAPPED_GROUP_FINANCE (EMEA Team)"
+    assert sso_log_attrs["provider_group"] == "CANARY_PROVIDER_GROUP_UNMAPPED"
+    assert sso_log_attrs["evidence_groups.0"] == "CANARY_EVIDENCE_GROUP_LEGACY"
+
+    k8s_log = records[3]
     k8s_obj = _attrs_to_dict(
         _attrs_to_dict(k8s_log["body"]["kvlistValue"]["values"])["object"]["kvlistValue"]["values"]
     )
@@ -855,7 +905,12 @@ def test_strict_scrub_entity_names_redacts_org_project_slugs_and_context_header(
                                     _kv("mcp.organization", "CANARY_SECRET_ORG_SLUG"),
                                     _kv("mcp.project", "CANARY_SECRET_PROJECT_SLUG"),
                                     _kv("logfire.dashboard.slug", "CANARY_DASHBOARD_SLUG"),
-                                    _kv("user_provider_groups", "CANARY_IDP_GROUP_EXECS"),
+                                    _str_array("user_provider_groups", ["CANARY_IDP_GROUP_EXECS"]),
+                                    _str_array("mapping_group_ids", ["CANARY_MAPPING_GROUP_ADMIN", "CANARY_MATCHED_GROUP_DEV"]),
+                                    _str_array("matched_group_ids", ["CANARY_MATCHED_GROUP_DEV"]),
+                                    _kv("mapped_group", "CANARY_MAPPED_GROUP_FINANCE"),
+                                    _kv("provider_group", "CANARY_PROVIDER_GROUP_UNMAPPED"),
+                                    _str_array("evidence_groups", ["CANARY_EVIDENCE_GROUP_LEGACY"]),
                                     _kv("http.response.header.x-logfire-context", "CANARY_X_LOGFIRE_CONTEXT_ORG/CANARY_SECRET_PROJECT_SLUG"),
                                     _kv("http.response.header.x-ff-worker-pool", "interactive-pool-1"),
                                     _kv("logfire.msg", "GET /ui-api/ai/tab_name_generator/CANARY_SECRET_ORG_SLUG/CANARY_SECRET_PROJECT_SLUG/ ? query='CANARY_FASTAPI_MSG_SQL'"),
@@ -871,7 +926,35 @@ def test_strict_scrub_entity_names_redacts_org_project_slugs_and_context_header(
                                         ],
                                     }
                                 ],
-                            }
+                            },
+                            {
+                                "traceId": "2102030405060708090a0b0c0d0e0f10",
+                                "spanId": "3102030405060708",
+                                "name": (
+                                    "Removing user from organization during sign-in sync: org is mapped to group "
+                                    "CANARY_MAPPED_GROUP_FINANCE (EMEA Team) which is not in the user provider groups"
+                                ),
+                                "kind": 1,
+                                "startTimeUnixNano": now_ns,
+                                "endTimeUnixNano": now_ns,
+                                "attributes": [
+                                    _kv("job_name", "sign-in sync"),
+                                    _kv("user_id", "22222222-3333-4444-5555-666666666666"),
+                                    _kv("organization_id", "11111111-2222-3333-4444-555555555555"),
+                                    _str_array("valid_org_ids", ["11111111-2222-3333-4444-555555555555"]),
+                                    _str_array("user_provider_groups", ["CANARY_IDP_GROUP_EXECS"]),
+                                    _str_array("mapping_group_ids", ["CANARY_MAPPING_GROUP_ADMIN", "CANARY_MATCHED_GROUP_DEV"]),
+                                    _str_array("matched_group_ids", ["CANARY_MATCHED_GROUP_DEV"]),
+                                    _kv("mapped_group", "CANARY_MAPPED_GROUP_FINANCE (EMEA Team)"),
+                                    _kv("provider_group", "CANARY_PROVIDER_GROUP_UNMAPPED"),
+                                    _str_array("evidence_groups", ["CANARY_EVIDENCE_GROUP_LEGACY"]),
+                                    _kv(
+                                        "logfire.msg",
+                                        "Removing user from organization during sign-in sync: org is mapped to group "
+                                        "CANARY_MAPPED_GROUP_FINANCE (EMEA Team) which is not in the user provider groups",
+                                    ),
+                                ],
+                            },
                         ],
                     }
                 ],
@@ -882,7 +965,16 @@ def test_strict_scrub_entity_names_redacts_org_project_slugs_and_context_header(
     batches = strict_collector.wait_for("traces", min_count=1)
     _assert_zero_canaries(batches, "strict traces", include_entity_names=True)
 
-    span = batches[0]["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+    spans = [
+        s
+        for b in batches
+        for rs in b.get("resourceSpans", [])
+        for ss in rs.get("scopeSpans", [])
+        for s in ss.get("spans", [])
+    ]
+    assert len(spans) == 2
+
+    span = next(s for s in spans if s["spanId"] == "2102030405060708")
     attrs = _attrs_to_dict(span["attributes"])
     assert span["name"] == "GET /ui-api/ai/tab_name_generator/{organization}/{project}/"
     assert attrs["url.path"] == "/ui-api/organizations/{organization}/projects/{project}/query/"
@@ -891,5 +983,92 @@ def test_strict_scrub_entity_names_redacts_org_project_slugs_and_context_header(
     assert attrs["http.response.header.x-ff-worker-pool"] == "interactive-pool-1"
     assert "http.response.header.x-logfire-context" not in attrs
     assert "logfire.organization.name" not in attrs
-    assert "user_provider_groups" not in attrs
+    for group_key in (
+        "user_provider_groups",
+        "mapping_group_ids",
+        "matched_group_ids",
+        "mapped_group",
+        "provider_group",
+        "evidence_groups",
+    ):
+        assert not any(k == group_key or k.startswith(f"{group_key}.") for k in attrs)
     assert attrs["logfire.organization.id"] == "11111111-2222-3333-4444-555555555555"
+
+    sso_span = next(s for s in spans if s["spanId"] == "3102030405060708")
+    sso_attrs = _attrs_to_dict(sso_span["attributes"])
+    expected_msg = (
+        "Removing user from organization during sign-in sync: org is mapped to group "
+        "{mapped_group} which is not in the user provider groups"
+    )
+    assert sso_span["name"] == expected_msg
+    assert sso_attrs["logfire.msg"] == expected_msg
+    assert sso_attrs["user_id"] == "22222222-3333-4444-5555-666666666666"
+    assert sso_attrs["organization_id"] == "11111111-2222-3333-4444-555555555555"
+    assert sso_attrs["valid_org_ids.0"] == "11111111-2222-3333-4444-555555555555"
+    for group_key in (
+        "user_provider_groups",
+        "mapping_group_ids",
+        "matched_group_ids",
+        "mapped_group",
+        "provider_group",
+        "evidence_groups",
+    ):
+        assert not any(k == group_key or k.startswith(f"{group_key}.") for k in sso_attrs)
+
+    log_payload = {
+        "resourceLogs": [
+            {
+                "resource": {"attributes": [_kv("service.name", "logfire-backend")]},
+                "scopeLogs": [
+                    {
+                        "scope": {"name": "logfire"},
+                        "logRecords": [
+                            {
+                                "timeUnixNano": now_ns,
+                                "body": {
+                                    "stringValue": (
+                                        "Removing user from organization during sign-in sync: org is mapped to group "
+                                        "CANARY_MAPPED_GROUP_FINANCE (EMEA Team) which is not in the user provider groups"
+                                    )
+                                },
+                                "attributes": [
+                                    _kv("user_id", "22222222-3333-4444-5555-666666666666"),
+                                    _kv("organization_id", "11111111-2222-3333-4444-555555555555"),
+                                    _str_array("user_provider_groups", ["CANARY_IDP_GROUP_EXECS"]),
+                                    _str_array("mapping_group_ids", ["CANARY_MAPPING_GROUP_ADMIN", "CANARY_MATCHED_GROUP_DEV"]),
+                                    _str_array("matched_group_ids", ["CANARY_MATCHED_GROUP_DEV"]),
+                                    _kv("mapped_group", "CANARY_MAPPED_GROUP_FINANCE (EMEA Team)"),
+                                    _kv("provider_group", "CANARY_PROVIDER_GROUP_UNMAPPED"),
+                                    _str_array("evidence_groups", ["CANARY_EVIDENCE_GROUP_LEGACY"]),
+                                    _kv(
+                                        "logfire.msg",
+                                        "Removing user from organization during sign-in sync: org is mapped to group "
+                                        "CANARY_MAPPED_GROUP_FINANCE (EMEA Team) which is not in the user provider groups",
+                                    ),
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    strict_collector.post_otlp("logs", log_payload)
+    log_batches = strict_collector.wait_for("logs", min_count=1)
+    _assert_zero_canaries(log_batches, "strict logs", include_entity_names=True)
+
+    log_record = log_batches[0]["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
+    log_attrs = _attrs_to_dict(log_record["attributes"])
+    assert log_record["body"]["stringValue"] == expected_msg
+    assert log_attrs["logfire.msg"] == expected_msg
+    assert log_attrs["user_id"] == "22222222-3333-4444-5555-666666666666"
+    assert log_attrs["organization_id"] == "11111111-2222-3333-4444-555555555555"
+    for group_key in (
+        "user_provider_groups",
+        "mapping_group_ids",
+        "matched_group_ids",
+        "mapped_group",
+        "provider_group",
+        "evidence_groups",
+    ):
+        assert not any(k == group_key or k.startswith(f"{group_key}.") for k in log_attrs)

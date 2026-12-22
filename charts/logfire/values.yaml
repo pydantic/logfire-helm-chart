@@ -2397,13 +2397,16 @@ telemetry:
     # query strings, and client IP addresses, plus regex redaction for emails, bearer/Logfire tokens,
     # and DSN credentials. Internal parameterized DB SQL, exception stack frames, and org/project
     # names/slugs are preserved by default for debugging; set `scrubEntityNames: true` to also redact
-    # organization/project/dashboard names, URL slugs, `x-logfire-context`, and `user_provider_groups`.
-    # Disabled by default when telemetry stays in-cluster.
+    # organization/project/dashboard names, URL slugs, `x-logfire-context`, and SSO group-mapping
+    # attributes (`user_provider_groups`, `mapping_group_ids`, `matched_group_ids`, `mapped_group`,
+    # `provider_group`, `evidence_groups`). Disabled by default when telemetry stays in-cluster.
     egressScrubbing:
       enabled: false
       # -- Also redact organization/project/dashboard names and URL slugs (and drop
-      # `x-logfire-context` and `user_provider_groups`). Enable for strict BYOC environments
-      # where internal org/project names must not leave the cluster.
+      # `x-logfire-context` and SSO group-mapping attributes such as `user_provider_groups`,
+      # `mapping_group_ids`, `matched_group_ids`, `mapped_group`, `provider_group`, and
+      # `evidence_groups`). Enable for strict BYOC environments where internal org/project names
+      # must not leave the cluster.
       scrubEntityNames: false
     # -- Disk-backed OTLP queues on a per-pod emptyDir. Survives container restarts,
     # but not pod replacement, rollouts, or eviction. Disable to use memory queues.
