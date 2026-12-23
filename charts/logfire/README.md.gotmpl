@@ -24,7 +24,7 @@ Shipped inside the chart under `docs/` and version-locked to each chart tag:
 | Guide | Topics covered |
 | --- | --- |
 | [Networking & Istio](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/networking.md) | `public.hostname`, `public.aliases`, `public.intake`, `public.strictHost`, `haproxy.listeners` (3-port listener isolation & verified client IP), Gateway API listeners & `sectionName`, Ingress, WebSockets, Istio service mesh (mTLS, native sidecars, CNI, `ServiceEntry`) |
-| [Databases, Storage & Sizing](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md) | PostgreSQL 16+ (extensions, owner, post-deploy migrations), Connection poolers (PgBouncer & connection counts), Object storage & bucket settings, Redis / Memorystore for Valkey, Sizing presets & resizing bcache PVCs |
+| [Databases, Storage & Sizing](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md) | PostgreSQL 16+ (extensions, owner, TLS/`postgres.caBundle`, post-deploy migrations), Connection poolers (PgBouncer & connection counts), Object storage & bucket settings, Redis / Memorystore for Valkey, Sizing presets & resizing bcache PVCs |
 | [Security, TLS & External Secrets](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/security-and-secrets.md) | Argo CD / ExternalSecrets / Stakater Reloader, `valueFrom` credentials, In-cluster HTTPS (`inClusterTls`), Private CA certificates (`trustedCaBundle`), Restricted Pod Security |
 | [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md) | Dex SSO & sign-in settings, Organization creation & group mappings, Admin bootstrap API keys, AI models, Alert runner (Slack/PagerDuty), Fleet (OpAMP), AI Gateway, Remote MCP |
 | [Upgrading & Compatibility Matrix](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/upgrading.md) | Recommended upgrade ladder (`0.12.x` → `0.16.6`), required intermediate stops, rollback boundaries, per-hop checklists, and `existingSecret` key matrix |
@@ -117,7 +117,7 @@ See [Networking & Istio](https://github.com/pydantic/logfire-helm-chart/blob/mai
 
 ### PostgreSQL
 
-Requires PostgreSQL 16+ with three pre-created databases (`crud`, `ff`, `dex`) owned by their DSN user(s) and extensions `btree_gist` (`crud`, `ff`) and `intarray` (`ff`). Configure `postgres.dsn`, `postgres.ffDsn`, and `logfire-dex.config.storage` (or `postgres.existingSecret`).
+Requires PostgreSQL 16+ with three pre-created databases (`crud`, `ff`, `dex`) owned by their DSN user(s) and extensions `btree_gist` (`crud`, `ff`) and `intarray` (`ff`). Configure `postgres.dsn`, `postgres.ffDsn`, and `logfire-dex.config.storage` (or `postgres.existingSecret`), plus optional `postgres.caBundle` for private PostgreSQL CAs (`PGSSLROOTCERT` and Dex `ssl.caFile`).
 
 See [PostgreSQL](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#postgresql) and [Connection poolers](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md#connection-poolers) for post-deploy migrations, PgBouncer transaction/session DSNs, and per-workload connection counts.
 

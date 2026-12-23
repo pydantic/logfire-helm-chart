@@ -142,6 +142,9 @@
         {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
+        {{- with (include "logfire.postgres.caBundle.checksumAnnotation" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -394,6 +397,9 @@
               value: '[{"admin_user_email": "{{ include "logfire.admin.email" . }}", "admin_user_password": "$(ADMIN_PASSWORD)", "admin_user_totp_secret": "$(ADMIN_TOTP_SECRET)", "admin_user_totp_recovery_codes": $(ADMIN_TOTP_RECOVERY_CODES), "organization_name": "logfire-meta", "projects": [{"project_name": "logfire-meta", "write_token": "$(META_WRITE_TOKEN)", "permanent_frontend_token": "$(META_FRONTEND_TOKEN)", "frontend_application_token": "$(META_FRONTEND_APPLICATION_TOKEN)"{{- if $adminApiKeys }}, "api_keys": {{ $adminApiKeys | toJson }}{{- end }}}]{{- if $oauthClients }}, "oauth_clients": {{ $oauthClients | toJson }}{{- end }}}]'
             {{- include "logfire.pythonObjectStoreEnv" . | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with (include "logfire.egressProxyEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
             {{- . | nindent 12 }}
             {{- end }}
@@ -410,6 +416,9 @@
             {{- include "logfire.objectStoreVolumeMounts" . | nindent 12 }}
             {{- include "logfire.inClusterTls.caBundle.volumeMount" (dict "ctx" . "mountPath" "/etc/logfire/incluster-ca") | nindent 12 }}
             {{- include "logfire.trustedCa.volumeMount" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with (include "logfire.postgres.caBundle.volumeMount" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "mountPath" "/etc/tls") | nindent 12 }}
       volumes:
         {{- include "logfire.tmpVolume" . | nindent 8 }}
@@ -417,5 +426,8 @@
         {{- include "logfire.objectStoreVolumes" . | nindent 8 }}
         {{- include "logfire.inClusterTls.caBundle.volume" (dict "ctx" .) | nindent 8 }}
         {{- include "logfire.trustedCa.volumes" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
+        {{- with (include "logfire.postgres.caBundle.volume" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
 {{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}

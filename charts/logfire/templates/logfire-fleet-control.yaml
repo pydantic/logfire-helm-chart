@@ -18,6 +18,9 @@ transport token. It reads and writes the crud database, whose Fleet tables
         {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
+        {{- with (include "logfire.postgres.caBundle.checksumAnnotation" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-encryption-key" "logfire-fleet-transport-token")) | nindent 8 }}
         {{- end }}
@@ -107,13 +110,16 @@ transport token. It reads and writes the crud database, whose Fleet tables
                   optional: true
             {{- include "logfire.inClusterTls.serverEnv" (dict "ctx" .) | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with include "logfire.serviceEnv" (dict "Values" .Values "serviceName" $serviceName) }}
               {{- . | nindent 12 }}
             {{- end }}
           volumeMounts:
-            {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 12 }}
+            {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true "postgresCa" true) | nindent 12 }}
       volumes:
-        {{- include "logfire.standardVolumes" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 8 }}
+        {{- include "logfire.standardVolumes" (dict "ctx" . "serviceName" $serviceName "serverTls" true "postgresCa" true) | nindent 8 }}
       terminationGracePeriodSeconds: 30
 {{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}
 {{- end }}
