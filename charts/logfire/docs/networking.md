@@ -93,6 +93,32 @@ Set `public.strictHost: true` to make `logfire-service` answer `421 Misdirected 
 
 Non-UI backends (OTLP, `/v2/query`, `/mcp`, `/proxy`, `/integrations`, `/health`, and backend `/.well-known` documents) continue to answer on any host. Wildcard UI hostnames cannot match a literal `Host` header, so render fails if `public.strictHost: true` is combined with a wildcard hostname.
 
+### 3-port HAProxy listener isolation (`haproxy.listeners`)
+
+By default, `logfire-service` exposes a single HTTP listener on port `8080`. When fronting Logfire with both a public Layer-7 load balancer (such as an AWS ALB or GCP Regional External LB) and a private Layer-4 load balancer or PrivateLink NLB alongside in-cluster callers, enable `haproxy.listeners.enabled: true` to separate trust boundaries by port and normalize client IPs into a single header (`X-Logfire-Verified-Client-Ip`):
+
+```yaml
+haproxy:
+  listeners:
+    enabled: true
+    public:
+      port: 8081
+      clientIpMode: xff   # xff | header | src
+      xffHopIndex: -1     # -1 for single L7 LB (e.g. AWS ALB), -2 for two-hop L7 chain
+    private:
+      port: 8082
+      clientIpMode: strip # strip (PrivateLink NLB) | src (TCP/PROXYv2 peer IP)
+      acceptProxy: false
+    internal:
+      clientIpMode: strip # strip | header (e.g. CF-Connecting-IP during cutovers)
+```
+
+* **Public L7 listener (`:8081`, `frontend http-public`):** Exposed via a dedicated `Service/logfire-service-public` by default (so cloud LB/WAF backend policies stay isolated from internal and private traffic on `logfire-service`; chart-managed `Ingress` and `HTTPRoute` resources automatically target it when enabled). Extracts the verified client IP from `X-Forwarded-For` at `xffHopIndex`, a single-IP proxy-overwritten header (`clientIpMode: header`), or `%[src]` (`clientIpMode: src`), strips spoofable edge/client-IP headers (`CF-Connecting-IP`, `CF-IPCountry`, `True-Client-IP`, `X-Client-IP`, `X-Logfire-Edge-Token`, and any client-supplied `X-Logfire-Verified-Client-Ip`), and restamps `X-Logfire-Verified-Client-Ip` only when a valid IP address is parsed (omitting it otherwise). Optionally enforces a shared edge token by SHA-256 hex digest (`public.edgeToken.sha256Digests`) before stripping the token header.
+* **Private L4 listener (`:8082`, `frontend http-private`):** Exposed on `Service/logfire-service` as `http-private`. With `clientIpMode: strip` (default), `option forwardfor` is disabled on this listener and `X-Forwarded-For`, `X-Real-IP`, `X-Logfire-Verified-Client-Ip`, and edge headers are deleted so L4/PrivateLink callers cannot spoof client IPs or collapse onto load balancer ENI addresses. With `clientIpMode: src` (optionally with `acceptProxy: true` for PROXY protocol v1/v2), incoming `X-Forwarded-For` is stripped and `X-Logfire-Verified-Client-Ip` is stamped from `%[src]`.
+* **Internal listener (`:8080`, `frontend http-in`):** Unconditionally strips `X-Logfire-Verified-Client-Ip` and external edge headers by default so in-cluster callers and `kubectl port-forward` cannot forge a verified client IP. Set `internal.clientIpMode: header` with `internal.headerName` (for example `CF-Connecting-IP`) during a zero-downtime migration between an existing tunnel/proxy on `:8080` and a new cloud L7 load balancer on `:8081`.
+* **NetworkPolicy requirement:** Pair `haproxy.listeners.enabled: true` with pod `NetworkPolicy` rules restricting `:8081` strictly to your L7 load balancer or managed proxy subnets and `:8082` strictly to your L4/PrivateLink load balancer subnets so in-cluster workloads cannot reach `:8081` with forged forwarding headers.
+* **In-cluster TLS & gRPC:** When `inClusterTls.enabled: true`, `:8081` and `:8082` bind TLS using `logfire-service`'s certificate (with `logfire-service-public` added automatically to cert-manager SANs) and set `appProtocol: HTTPS`. When `grpcIngest.enabled: true`, `frontend grpc-in` also strips `X-Logfire-Verified-Client-Ip` and global `stripHeaders`.
+
 ### WebSockets
 
 Logfire Live View (and Fleet `/v1/opamp` when enabled) needs WebSockets, so every proxy in front of `logfire-service` must keep the WebSocket upgrade and the `Sec-WebSocket-Protocol` header.

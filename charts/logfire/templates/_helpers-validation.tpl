@@ -532,6 +532,155 @@ fails. */ -}}
   {{- end -}}
 {{- end -}}
 
+{{- /* Opt-in 3-port HAProxy listener isolation validation (ports, modes, headers, digests). */ -}}
+{{- if include "logfire.haproxy.listeners.enabled" . | eq "true" -}}
+  {{- $hListeners := dig "listeners" (dict) ($values.haproxy | default dict) -}}
+  {{- $hdrRegex := "^[A-Za-z0-9][A-Za-z0-9-]*$" -}}
+  {{- $verifiedHdr := get $hListeners "verifiedClientIpHeader" | default "" | toString -}}
+  {{- if not (regexMatch $hdrRegex $verifiedHdr) -}}
+    {{- fail (printf "haproxy.listeners.verifiedClientIpHeader must be a valid HTTP header name matching %s, got %q." $hdrRegex $verifiedHdr) -}}
+  {{- end -}}
+  {{- range $idx, $hdr := get $hListeners "stripHeaders" | default list -}}
+    {{- if not (regexMatch $hdrRegex (toString $hdr)) -}}
+      {{- fail (printf "haproxy.listeners.stripHeaders[%d] must be a valid HTTP header name, got %q." $idx $hdr) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $globalEdgeTokHdr := dig "public" "edgeToken" "headerName" "" $hListeners | toString -}}
+  {{- if and $globalEdgeTokHdr (not (regexMatch $hdrRegex $globalEdgeTokHdr)) -}}
+    {{- fail (printf "haproxy.listeners.public.edgeToken.headerName must be a valid HTTP header name, got %q." $globalEdgeTokHdr) -}}
+  {{- end -}}
+  {{- $reservedPorts := list 8080 8181 -}}
+  {{- if include "logfire.inClusterTls.enabled" . | eq "true" -}}
+    {{- $reservedPorts = append $reservedPorts (int $values.inClusterTls.httpsPort) -}}
+  {{- end -}}
+  {{- if include "logfire.grpcIngest.enabled" . | eq "true" -}}
+    {{- $reservedPorts = append $reservedPorts (int (include "logfire.grpcIngest.haproxyPort" .)) -}}
+  {{- end -}}
+  {{- $pubEnabled := include "logfire.haproxy.listeners.publicEnabled" . | eq "true" -}}
+  {{- $privEnabled := include "logfire.haproxy.listeners.privateEnabled" . | eq "true" -}}
+  {{- $pubPort := int (include "logfire.haproxy.listeners.publicPort" .) -}}
+  {{- $privPort := int (include "logfire.haproxy.listeners.privatePort" .) -}}
+  {{- if $pubEnabled -}}
+    {{- $pubCfg := get $hListeners "public" | default dict -}}
+    {{- $rawPubPort := 8081 -}}
+    {{- if hasKey $pubCfg "port" -}}
+      {{- $rawPubPort = index $pubCfg "port" -}}
+    {{- end -}}
+    {{- if or (kindIs "invalid" $rawPubPort) (kindIs "bool" $rawPubPort) (kindIs "string" $rawPubPort) (kindIs "map" $rawPubPort) (kindIs "slice" $rawPubPort) -}}
+      {{- fail (printf "haproxy.listeners.public.port must be an integer between 1 and 65535, got %v." $rawPubPort) -}}
+    {{- end -}}
+    {{- if or (ne (float64 $pubPort) (float64 $rawPubPort)) (lt $pubPort 1) (gt $pubPort 65535) -}}
+      {{- fail (printf "haproxy.listeners.public.port must be an integer between 1 and 65535, got %v." $rawPubPort) -}}
+    {{- end -}}
+    {{- if has $pubPort $reservedPorts -}}
+      {{- fail (printf "haproxy.listeners.public.port %d collides with an existing logfire-service listener port (%v). Choose a distinct port." $pubPort $reservedPorts) -}}
+    {{- end -}}
+    {{- $pubMode := get $pubCfg "clientIpMode" | default "xff" | toString -}}
+    {{- if not (has $pubMode (list "xff" "header" "src")) -}}
+      {{- fail (printf "haproxy.listeners.public.clientIpMode must be one of xff, header, or src, got %q." $pubMode) -}}
+    {{- end -}}
+    {{- if eq $pubMode "xff" -}}
+      {{- $rawHop := -1 -}}
+      {{- if hasKey $pubCfg "xffHopIndex" -}}
+        {{- $rawHop = index $pubCfg "xffHopIndex" -}}
+      {{- end -}}
+      {{- if or (kindIs "invalid" $rawHop) (kindIs "bool" $rawHop) (kindIs "string" $rawHop) (kindIs "map" $rawHop) (kindIs "slice" $rawHop) -}}
+        {{- fail (printf "haproxy.listeners.public.xffHopIndex must be a non-zero integer, got %v." $rawHop) -}}
+      {{- end -}}
+      {{- $hopInt := int $rawHop -}}
+      {{- if or (ne (float64 $hopInt) (float64 $rawHop)) (eq $hopInt 0) -}}
+        {{- fail (printf "haproxy.listeners.public.xffHopIndex must be a non-zero integer, got %v." $rawHop) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if eq $pubMode "header" -}}
+      {{- $pubHdr := get $pubCfg "headerName" | default "" | toString -}}
+      {{- if not (regexMatch $hdrRegex $pubHdr) -}}
+        {{- fail (printf "haproxy.listeners.public.headerName must be a valid HTTP header name when clientIpMode is header, got %q." $pubHdr) -}}
+      {{- end -}}
+      {{- if eq (lower $pubHdr) (lower $verifiedHdr) -}}
+        {{- fail (printf "haproxy.listeners.public.headerName %q must not equal haproxy.listeners.verifiedClientIpHeader %q." $pubHdr $verifiedHdr) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- range $idx, $hdr := get $pubCfg "stripHeaders" | default list -}}
+      {{- if not (regexMatch $hdrRegex (toString $hdr)) -}}
+        {{- fail (printf "haproxy.listeners.public.stripHeaders[%d] must be a valid HTTP header name, got %q." $idx $hdr) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $edgeTok := get $pubCfg "edgeToken" | default dict -}}
+    {{- $edgeTokHdr := get $edgeTok "headerName" | default "" | toString -}}
+    {{- $edgeTokDigests := get $edgeTok "sha256Digests" | default list -}}
+    {{- if and $edgeTokHdr (not (regexMatch $hdrRegex $edgeTokHdr)) -}}
+      {{- fail (printf "haproxy.listeners.public.edgeToken.headerName must be a valid HTTP header name, got %q." $edgeTokHdr) -}}
+    {{- end -}}
+    {{- if and $edgeTokDigests (not $edgeTokHdr) -}}
+      {{- fail "haproxy.listeners.public.edgeToken.headerName is required when sha256Digests is non-empty." -}}
+    {{- end -}}
+    {{- range $idx, $digest := $edgeTokDigests -}}
+      {{- if not (regexMatch "^[a-fA-F0-9]{64}$" (toString $digest)) -}}
+        {{- fail (printf "haproxy.listeners.public.edgeToken.sha256Digests[%d] must be a 64-character hex SHA-256 digest, got %q." $idx $digest) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- range $idx, $epath := get $edgeTok "exemptPaths" | default list -}}
+      {{- if not (regexMatch "^/[A-Za-z0-9._/~-]+$" (toString $epath)) -}}
+        {{- fail (printf "haproxy.listeners.public.edgeToken.exemptPaths[%d] must be a valid path starting with '/', got %q." $idx $epath) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if include "logfire.haproxy.listeners.publicServiceEnabled" . | eq "true" -}}
+      {{- $pubSvcName := include "logfire.haproxy.listeners.publicServiceName" . -}}
+      {{- if or (not (regexMatch "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$" $pubSvcName)) (eq $pubSvcName "logfire-service") -}}
+        {{- fail (printf "haproxy.listeners.public.service.name must be a valid Kubernetes Service name distinct from 'logfire-service', got %q." $pubSvcName) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $privEnabled -}}
+    {{- $privCfg := get $hListeners "private" | default dict -}}
+    {{- $rawPrivPort := 8082 -}}
+    {{- if hasKey $privCfg "port" -}}
+      {{- $rawPrivPort = index $privCfg "port" -}}
+    {{- end -}}
+    {{- if or (kindIs "invalid" $rawPrivPort) (kindIs "bool" $rawPrivPort) (kindIs "string" $rawPrivPort) (kindIs "map" $rawPrivPort) (kindIs "slice" $rawPrivPort) -}}
+      {{- fail (printf "haproxy.listeners.private.port must be an integer between 1 and 65535, got %v." $rawPrivPort) -}}
+    {{- end -}}
+    {{- if or (ne (float64 $privPort) (float64 $rawPrivPort)) (lt $privPort 1) (gt $privPort 65535) -}}
+      {{- fail (printf "haproxy.listeners.private.port must be an integer between 1 and 65535, got %v." $rawPrivPort) -}}
+    {{- end -}}
+    {{- if has $privPort $reservedPorts -}}
+      {{- fail (printf "haproxy.listeners.private.port %d collides with an existing logfire-service listener port (%v). Choose a distinct port." $privPort $reservedPorts) -}}
+    {{- end -}}
+    {{- if and $pubEnabled (eq $privPort $pubPort) -}}
+      {{- fail (printf "haproxy.listeners.private.port %d must not equal haproxy.listeners.public.port %d." $privPort $pubPort) -}}
+    {{- end -}}
+    {{- $privMode := get $privCfg "clientIpMode" | default "strip" | toString -}}
+    {{- if not (has $privMode (list "strip" "src")) -}}
+      {{- fail (printf "haproxy.listeners.private.clientIpMode must be one of strip or src, got %q." $privMode) -}}
+    {{- end -}}
+    {{- range $idx, $hdr := get $privCfg "stripHeaders" | default list -}}
+      {{- if not (regexMatch $hdrRegex (toString $hdr)) -}}
+        {{- fail (printf "haproxy.listeners.private.stripHeaders[%d] must be a valid HTTP header name, got %q." $idx $hdr) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $intCfg := get $hListeners "internal" | default dict -}}
+  {{- $intMode := get $intCfg "clientIpMode" | default "strip" | toString -}}
+  {{- if not (has $intMode (list "strip" "header")) -}}
+    {{- fail (printf "haproxy.listeners.internal.clientIpMode must be one of strip or header, got %q." $intMode) -}}
+  {{- end -}}
+  {{- if eq $intMode "header" -}}
+    {{- $intHdr := get $intCfg "headerName" | default "" | toString -}}
+    {{- if not (regexMatch $hdrRegex $intHdr) -}}
+      {{- fail (printf "haproxy.listeners.internal.headerName must be a valid HTTP header name when clientIpMode is header, got %q." $intHdr) -}}
+    {{- end -}}
+    {{- if eq (lower $intHdr) (lower $verifiedHdr) -}}
+      {{- fail (printf "haproxy.listeners.internal.headerName %q must not equal haproxy.listeners.verifiedClientIpHeader %q." $intHdr $verifiedHdr) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $idx, $hdr := get $intCfg "stripHeaders" | default list -}}
+    {{- if not (regexMatch $hdrRegex (toString $hdr)) -}}
+      {{- fail (printf "haproxy.listeners.internal.stripHeaders[%d] must be a valid HTTP header name, got %q." $idx $hdr) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- /* logfire-dex renders its config as a ConfigMap and expands storage/connector credentials via
        Dex's built-in `$VAR` expansion, so disabling DEX_EXPAND_ENV breaks extracted secrets or
        would leave `$...` literal credentials exposed in the ConfigMap. */ -}}

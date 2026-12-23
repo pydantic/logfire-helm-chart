@@ -1,0 +1,540 @@
+suite: HAProxy 3-port listener isolation and verified client IP normalization
+# Tests the opt-in 3-port listener isolation contract (`haproxy.listeners.*`):
+#   1. Default-off behavior (zero extra Services, ports, or frontends).
+#   2. Cross-template coupling across logfire-service-config, logfire-service,
+#      Ingress, Gateway HTTPRoutes, and inClusterTls cert-manager SANs.
+#   3. Security gating: per-listener header stripping, X-Logfire-Verified-Client-Ip
+#      derivation, option forwardfor omission on private strip mode, edge-token
+#      SHA-256 verification, and gRPC header sanitization.
+#   4. Values validation contract: invalid ports, port collisions, header injection,
+#      self-referential headerName, invalid modes, and malformed SHA-256 digests.
+release:
+  name: lf
+  namespace: default
+set:
+  adminEmail: test@example.com
+  objectStore:
+    uri: s3://test-bucket
+  dev:
+    deployPostgres: true
+tests:
+  - it: keeps single-listener defaults unchanged when haproxy.listeners.enabled is false
+    templates:
+      - templates/logfire-service.yaml
+      - templates/logfire-service-config.yaml
+      - templates/logfire-api-ingress.yaml
+    set:
+      ingress:
+        enabled: true
+      gateway:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: templates/logfire-service.yaml
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: 8080
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "defaults\\n  mode http\\n  option forwardfor\\n"
+        template: templates/logfire-service-config.yaml
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-public|frontend http-private|X-Logfire-Verified-Client-Ip"
+        template: templates/logfire-service-config.yaml
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: logfire-service
+        template: templates/logfire-api-ingress.yaml
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.port.number
+          value: 8080
+        template: templates/logfire-api-ingress.yaml
+
+  - it: renders 3 isolated frontends, dedicated logfire-service-public Service, and couples Ingress/HTTPRoute to :8081
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            service:
+              annotations:
+                example.com/public-lb: "true"
+              trafficDistribution: PreferClose
+      grpcIngest:
+        enabled: true
+      public:
+        hostname: app.example.com
+        intake:
+          - ingest.example.com
+        tls: true
+      ingress:
+        enabled: true
+      gateway:
+        enabled: false
+    templates:
+      - templates/logfire-service.yaml
+      - templates/logfire-service-config.yaml
+      - templates/logfire-api-ingress.yaml
+    asserts:
+      # logfire-service.yaml emits logfire-service, logfire-service-public, and Deployment
+      - hasDocuments:
+          count: 3
+        template: templates/logfire-service.yaml
+      - equal:
+          path: kind
+          value: Service
+        template: templates/logfire-service.yaml
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: logfire-service
+        template: templates/logfire-service.yaml
+        documentIndex: 0
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: 8080
+            - name: http-private
+              port: 8082
+              targetPort: 8082
+              protocol: TCP
+            - name: grpc
+              port: 8444
+              targetPort: 8444
+              protocol: TCP
+              appProtocol: kubernetes.io/h2c
+        template: templates/logfire-service.yaml
+        documentIndex: 0
+      - equal:
+          path: spec.ports
+          value:
+            - name: http-public
+              port: 8081
+              targetPort: 8081
+              protocol: TCP
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-public
+      - equal:
+          path: metadata.annotations["example.com/public-lb"]
+          value: "true"
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-public
+      - equal:
+          path: spec.trafficDistribution
+          value: PreferClose
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-public
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: http-public
+            containerPort: 8081
+            protocol: TCP
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: http-private
+            containerPort: 8082
+            protocol: TCP
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      # Ingress routes both UI and intake hosts to logfire-service-public:8081 while keeping gRPC on logfire-service:8444
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: logfire-service-public
+        template: templates/logfire-api-ingress.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.port.number
+          value: 8081
+        template: templates/logfire-api-ingress.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress
+      - equal:
+          path: spec.rules[1].http.paths[0].backend.service.name
+          value: logfire-service-public
+        template: templates/logfire-api-ingress.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: logfire-service
+        template: templates/logfire-api-ingress.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-ingress-grpc
+      # defaults omits option forwardfor so private strip mode never re-injects X-Forwarded-For
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "defaults\\n(?:  [^\\n]*\\n)*?  option forwardfor\\n"
+        template: templates/logfire-service-config.yaml
+      # http-in (:8080): option forwardfor + strips verified IP and edge headers
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-in\\n  bind :8080\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  http-request del-header X-Logfire-Verified-Client-Ip\\n  http-request del-header X-Logfire-Edge-Token\\n  http-request del-header CF-Connecting-IP\\n"
+        template: templates/logfire-service-config.yaml
+      # http-public (:8081): extracts req.hdr_ip(X-Forwarded-For,-1), strips headers, stamps X-Logfire-Verified-Client-Ip conditionally
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-public\\n  bind :8081\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Forwarded-For,-1\\)\\n  http-request del-header X-Logfire-Verified-Client-Ip\\n  http-request del-header X-Logfire-Edge-Token\\n  http-request del-header CF-Connecting-IP\\n  http-request del-header CF-IPCountry\\n  http-request del-header True-Client-IP\\n  http-request del-header X-Client-IP\\n  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n"
+        template: templates/logfire-service-config.yaml
+      # http-private (:8082): NO option forwardfor, NO X-Real-IP %[src], deletes X-Forwarded-For, X-Real-IP, verified IP, edge headers
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-private\\n  bind :8082\\n  log stdout"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-private\\n(?:  [^\\n]*\\n)*?  http-request del-header X-Forwarded-For\\n  http-request del-header X-Real-IP\\n  http-request del-header X-Logfire-Verified-Client-Ip\\n  http-request del-header X-Logfire-Edge-Token\\n"
+        template: templates/logfire-service-config.yaml
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-private\\n(?:  [^\\n]*\\n)*?  http-request set-header X-Real-IP %\\[src\\]"
+        template: templates/logfire-service-config.yaml
+      # grpc-in (:8444): keeps option forwardfor and strips verified IP + edge token
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend grpc-in\\n  #[^\\n]*\\n  #[^\\n]*\\n  bind :8444 proto h2\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  http-request del-header X-Logfire-Verified-Client-Ip\\n  http-request del-header X-Logfire-Edge-Token\\n"
+        template: templates/logfire-service-config.yaml
+
+  - it: couples Gateway HTTPRoute and intake HTTPRoute to logfire-service-public:8081 and falls back to logfire-service:8081 when public.service.enabled is false
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            port: 8091
+            service:
+              enabled: false
+      public:
+        hostname: app.example.com
+        intake:
+          - ingest.example.com
+        tls: true
+      ingress:
+        enabled: false
+      gateway:
+        enabled: true
+        gatewayClassName: nginx
+    templates:
+      - templates/logfire-service.yaml
+      - templates/logfire-gateway-httproute.yaml
+      - templates/logfire-gateway-intake-httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+        template: templates/logfire-service.yaml
+      - contains:
+          path: spec.ports
+          content:
+            name: http-public
+            port: 8091
+            targetPort: 8091
+            protocol: TCP
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - equal:
+          path: spec.rules[0].backendRefs[0]
+          value:
+            name: logfire-service
+            port: 8091
+        template: templates/logfire-gateway-httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0]
+          value:
+            name: logfire-service
+            port: 8091
+        template: templates/logfire-gateway-intake-httproute.yaml
+
+  - it: couples inClusterTls binds, appProtocol HTTPS, and cert-manager SANs for logfire-service-public
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+      inClusterTls:
+        enabled: true
+        certs:
+          mode: certManager
+      dev:
+        deployCertManager: true
+    templates:
+      - templates/logfire-service.yaml
+      - templates/logfire-service-config.yaml
+      - templates/logfire-incluster-tls-certmanager.yaml
+    asserts:
+      - equal:
+          path: spec.ports[0].appProtocol
+          value: HTTPS
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-public
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-public\\n  bind :8081 ssl crt /usr/local/etc/haproxy/tls/tls\\.crt alpn h2,http/1\\.1\\n"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-private\\n  bind :8082 ssl crt /usr/local/etc/haproxy/tls/tls\\.crt alpn h2,http/1\\.1\\n"
+        template: templates/logfire-service-config.yaml
+      - contains:
+          path: spec.dnsNames
+          content: logfire-service-public.default.svc.cluster.local
+        template: templates/logfire-incluster-tls-certmanager.yaml
+        documentSelector:
+          path: metadata.name
+          value: logfire-service-incluster-tls
+
+  - it: supports public edge-token SHA-256 verification, two-hop XFF, private PROXYv2 src mode, and internal header bridge
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            clientIpMode: xff
+            xffHopIndex: -2
+            edgeToken:
+              headerName: X-Logfire-Edge-Token
+              sha256Digests:
+                - "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
+              exemptPaths:
+                - /health
+          private:
+            clientIpMode: src
+            acceptProxy: true
+          internal:
+            clientIpMode: header
+            headerName: CF-Connecting-IP
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "acl edge_token_exempt path -m str /health\\n  acl edge_token_single req\\.hdr_cnt\\(X-Logfire-Edge-Token\\) eq 1\\n  acl edge_token_valid req\\.fhdr\\(X-Logfire-Edge-Token\\),sha2\\(256\\),hex,lower -m str abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\\n  http-request set-var\\(txn\\.edge_token_ok\\) bool\\(true\\) if edge_token_single edge_token_valid\\n  http-request return status 403 content-type text/plain hdr Cache-Control no-store string \"Forbidden\\\\n\" if !edge_token_exempt !\\{ var\\(txn\\.edge_token_ok\\) -m bool \\}"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Forwarded-For,-2\\)"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-private\\n  bind :8082 accept-proxy\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  http-request set-header X-Real-IP %\\[src\\]\\n  # Private L4 listener: derive verified client IP from TCP/PROXY peer address and strip spoofable headers\\.\\n  http-request set-var\\(txn\\.verified_client_ip\\) src\\n  http-request del-header X-Forwarded-For\\n"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-in\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(CF-Connecting-IP\\) if \\{ req\\.hdr_cnt\\(CF-Connecting-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(CF-Connecting-IP\\) -m sub , \\}\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n"
+        template: templates/logfire-service-config.yaml
+
+  - it: supports public header mode and src mode with acceptProxy and empty exemptPaths
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            clientIpMode: header
+            headerName: X-Client-IP
+            acceptProxy: true
+            edgeToken:
+              sha256Digests:
+                - "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+              exemptPaths: []
+          private:
+            enabled: false
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-public\\n  bind :8081 accept-proxy\\n"
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Client-IP\\) if \\{ req\\.hdr_cnt\\(X-Client-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(X-Client-IP\\) -m sub , \\}"
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "edge_token_exempt|frontend http-private"
+
+  - it: rejects colliding public and private listener ports
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            port: 8082
+          private:
+            port: 8082
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must not equal haproxy\.listeners\.public\.port'
+
+  - it: rejects listener port colliding with default HTTP 8080, stats 8181, inClusterTls, or gRPC port
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            port: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: 'collides with an existing logfire-service listener port'
+
+  - it: rejects private port colliding with grpcIngest port 8444
+    set:
+      grpcIngest:
+        enabled: true
+      haproxy:
+        listeners:
+          enabled: true
+          private:
+            port: 8444
+    asserts:
+      - failedTemplate:
+          errorPattern: 'collides with an existing logfire-service listener port'
+
+  - it: rejects non-integer or out-of-range listener port
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            port: "8081"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'haproxy\.listeners\.public\.port must be an integer between 1 and 65535'
+
+  - it: rejects header injection characters in verifiedClientIpHeader and stripHeaders
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          verifiedClientIpHeader: "X-Bad Header\nhttp-request allow"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'haproxy\.listeners\.verifiedClientIpHeader must be a valid HTTP header name'
+
+  - it: rejects public.headerName matching verifiedClientIpHeader (prevents self-spoofing)
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            clientIpMode: header
+            headerName: x-logfire-verified-client-ip
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must not equal haproxy\.listeners\.verifiedClientIpHeader'
+
+  - it: rejects internal.headerName matching verifiedClientIpHeader
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          internal:
+            clientIpMode: header
+            headerName: X-Logfire-Verified-Client-Ip
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must not equal haproxy\.listeners\.verifiedClientIpHeader'
+
+  - it: rejects zero xffHopIndex when public.clientIpMode is xff
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            clientIpMode: xff
+            xffHopIndex: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: 'haproxy\.listeners\.public\.xffHopIndex must be a non-zero integer'
+
+  - it: rejects malformed edgeToken SHA-256 digest
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            edgeToken:
+              sha256Digests:
+                - "not-a-sha256-digest"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must be a 64-character hex SHA-256 digest'
+
+  - it: rejects edgeToken sha256Digests with empty headerName
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            edgeToken:
+              headerName: ""
+              sha256Digests:
+                - "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edgeToken\.headerName is required when sha256Digests is non-empty'
+
+  - it: rejects invalid exemptPaths containing whitespace or missing leading slash
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            edgeToken:
+              exemptPaths:
+                - "/health /admin"
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must be a valid path starting with'
+
+  - it: rejects public.service.name colliding with logfire-service
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            service:
+              name: logfire-service
+    asserts:
+      - failedTemplate:
+          errorPattern: 'must be a valid Kubernetes Service name distinct from'
+
+  - it: rejects unknown clientIpMode values
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          private:
+            clientIpMode: xff
+    asserts:
+      - failedTemplate:
+          errorPattern: 'haproxy\.listeners\.private\.clientIpMode must be one of strip or src'

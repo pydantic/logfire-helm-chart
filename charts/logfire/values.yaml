@@ -2187,6 +2187,113 @@ haproxy:
   securityContext: {}
   # -- Pod SecurityContext for the HAProxy pod. Defaults to the chart-wide `podSecurityContext`.
   podSecurityContext: {}
+  # -- Opt-in 3-port HAProxy listener isolation (`:8080` internal, `:8081` public L7 load balancer,
+  # `:8082` private L4/NLB/PrivateLink) with per-listener header stripping and
+  # `X-Logfire-Verified-Client-Ip` normalization. Disabled by default (zero diff on existing installs).
+  listeners:
+    # -- Enable 3-port listener isolation and `X-Logfire-Verified-Client-Ip` normalization.
+    # Lock access to the public (`:8081`) and private (`:8082`) ports with a `NetworkPolicy` so
+    # in-cluster pods cannot send forged forwarding headers to external load balancer listeners.
+    enabled: false
+    # -- Single-IP header stamped by HAProxy for downstream services (always stripped first so
+    # clients cannot forge it).
+    verifiedClientIpHeader: "X-Logfire-Verified-Client-Ip"
+    # -- Request headers stripped unconditionally on every HAProxy listener (HTTP and gRPC) before
+    # forwarding upstream, such as shared-secret edge/WAF bypass tokens.
+    stripHeaders:
+      - "X-Logfire-Edge-Token"
+    # -- Public L7 load balancer listener (`:8081`).
+    public:
+      # -- Enable the dedicated public L7 listener.
+      enabled: true
+      # -- Container and Service port for the public L7 listener.
+      port: 8081
+      # -- Client IP extraction mode on the public listener:
+      # - `xff`: extract from `X-Forwarded-For` at `xffHopIndex` (`-1` for a single L7 LB such as
+      #   AWS ALB; `-2` for a two-hop L7 proxy chain).
+      # - `header`: extract a single IP from a proxy-overwritten header named by `headerName`
+      #   (rejecting comma-separated or duplicate header values).
+      # - `src`: derive from the TCP peer (or PROXY protocol) address `%[src]` and strip incoming
+      #   `X-Forwarded-For`.
+      clientIpMode: "xff"
+      # -- 1-based positive or negative occurrence index in `X-Forwarded-For` when
+      # `clientIpMode: xff` (`-1` = rightmost entry, `-2` = second from right).
+      xffHopIndex: -1
+      # -- Request header name to read when `public.clientIpMode: header`.
+      headerName: ""
+      # -- Enable HAProxy `accept-proxy` (PROXY protocol v1/v2) on the public listener bind.
+      acceptProxy: false
+      # -- Spoofable client/geo/edge headers stripped on the public listener before stamping
+      # `verifiedClientIpHeader`.
+      stripHeaders:
+        - "CF-Connecting-IP"
+        - "CF-IPCountry"
+        - "True-Client-IP"
+        - "X-Client-IP"
+      # -- Optional shared-secret edge token gate on the public listener. When `sha256Digests` is
+      # non-empty, requests whose `headerName` header does not match one of the SHA-256 hex digests
+      # receive `403` (except on `exemptPaths`). The header is always stripped before forwarding.
+      edgeToken:
+        # -- Header carrying the edge token (stripped unconditionally on all listeners when set).
+        headerName: "X-Logfire-Edge-Token"
+        # -- List of 64-character hex SHA-256 digests of accepted edge tokens. Leave empty to
+        # disable HAProxy-level enforcement while still stripping `headerName`.
+        sha256Digests: []
+        # -- Exact request paths exempt from edge-token enforcement (e.g. LB target health checks).
+        exemptPaths:
+          - "/health"
+      # -- Optional dedicated Kubernetes Service (`logfire-service-public`) targeting only the
+      # public listener port so external LB/WAF backend policies stay isolated from internal and
+      # private traffic on `logfire-service`. When `false`, the public port is added to
+      # `logfire-service` instead.
+      service:
+        # -- Render the dedicated public Kubernetes Service.
+        enabled: true
+        # -- Name of the dedicated public Kubernetes Service (must differ from `logfire-service`).
+        name: "logfire-service-public"
+        # -- Extra annotations applied to the dedicated public Service.
+        annotations: {}
+        # -- Optional `spec.trafficDistribution` override for the dedicated public Service
+        # (defaults to `logfire-service.service.trafficDistribution` when unset).
+        trafficDistribution: ""
+    # -- Private L4 load balancer / PrivateLink listener (`:8082`).
+    private:
+      # -- Enable the dedicated private L4 listener (exposed on `logfire-service` as `http-private`).
+      enabled: true
+      # -- Container and Service port for the private L4 listener.
+      port: 8082
+      # -- Client IP handling mode on the private L4 listener:
+      # - `strip`: disable `option forwardfor` on this listener and unconditionally delete
+      #   `X-Forwarded-For`, `X-Real-IP`, and `verifiedClientIpHeader` (for L4 LBs such as
+      #   PrivateLink NLBs without client IP preservation).
+      # - `src`: strip incoming `X-Forwarded-For`, stamp `verifiedClientIpHeader` from `%[src]`
+      #   (the TCP peer or PROXY protocol v2 source address when `acceptProxy: true`), and let
+      #   `option forwardfor` append `%[src]`.
+      clientIpMode: "strip"
+      # -- Enable HAProxy `accept-proxy` (PROXY protocol v1/v2) on the private listener bind.
+      acceptProxy: false
+      # -- Additional client/geo/edge headers stripped on the private listener.
+      stripHeaders:
+        - "CF-Connecting-IP"
+        - "CF-IPCountry"
+        - "True-Client-IP"
+        - "X-Client-IP"
+    # -- Internal / in-cluster HTTP listener (`:8080`, default `logfire-service` port).
+    internal:
+      # -- Client IP handling mode on the `:8080` internal listener:
+      # - `strip`: unconditionally delete `verifiedClientIpHeader` and external edge headers so
+      #   in-cluster callers and port-forwards cannot spoof a verified client IP.
+      # - `header`: copy a single IP from `internal.headerName` (e.g. `CF-Connecting-IP` during
+      #   a zero-downtime migration from an upstream tunnel on `:8080` to a cloud LB on `:8081`).
+      clientIpMode: "strip"
+      # -- Request header name to read when `internal.clientIpMode: header`.
+      headerName: ""
+      # -- External/spoofable headers stripped on the internal listener.
+      stripHeaders:
+        - "CF-Connecting-IP"
+        - "CF-IPCountry"
+        - "True-Client-IP"
+        - "X-Client-IP"
 
 
 # ==============================================================================

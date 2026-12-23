@@ -2,10 +2,9 @@
 {{- $hosts := (include "logfire.ingress_hostnames" . | fromJson).hosts -}}
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- $ingressTls := include "logfire.ingress_tls" . | eq "true" -}}
-{{- $backendPort := 8080 -}}
-{{- if (include "logfire.inClusterTls.enabled" . | eq "true") -}}
-  {{- $backendPort = .Values.inClusterTls.httpsPort -}}
-{{- end -}}
+{{- $httpBackend := include "logfire.haproxy.httpBackend" . | fromJson -}}
+{{- $backendService := $httpBackend.serviceName -}}
+{{- $backendPort := int $httpBackend.port -}}
 {{- $annotations := deepCopy (.Values.ingress.annotations | default dict) -}}
 {{- $ingressClassName := .Values.ingress.ingressClassName | default "" -}}
 {{- if and (include "logfire.inClusterTls.enabled" . | eq "true") (or (eq $ingressClassName "") (contains "nginx" $ingressClassName)) (not (hasKey $annotations "nginx.ingress.kubernetes.io/backend-protocol")) -}}
@@ -34,7 +33,7 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: logfire-service
+                name: {{ $backendService }}
                 port:
                   number: {{ $backendPort }}
     {{- end }}
@@ -51,7 +50,7 @@ spec:
             pathType: {{ ternary "ImplementationSpecific" "Exact" (contains "." .) }}
             backend:
               service:
-                name: logfire-service
+                name: {{ $backendService }}
                 port:
                   number: {{ $backendPort }}
           {{- end }}

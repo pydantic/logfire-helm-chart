@@ -1,9 +1,8 @@
 {{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
 {{- if and .Values.gateway.enabled $intakeHosts -}}
-{{- $backendPort := 8080 -}}
-{{- if (include "logfire.inClusterTls.enabled" . | eq "true") -}}
-{{- $backendPort = .Values.inClusterTls.httpsPort -}}
-{{- end -}}
+{{- $httpBackend := include "logfire.haproxy.httpBackend" . | fromJson -}}
+{{- $backendService := $httpBackend.serviceName -}}
+{{- $backendPort := int $httpBackend.port -}}
 {{- /* The route of the ingest-only hostnames matches only the intake paths. gateway.filters and
 gateway.matches are for the UI route: a URLRewrite with ReplacePrefixMatch is invalid next to an Exact match. */ -}}
 apiVersion: gateway.networking.k8s.io/v1
@@ -51,7 +50,7 @@ spec:
             value: {{ . }}
         {{- end }}
       backendRefs:
-        - name: logfire-service
+        - name: {{ $backendService }}
           port: {{ $backendPort }}
       {{- with .Values.gateway.timeouts }}
       timeouts:
