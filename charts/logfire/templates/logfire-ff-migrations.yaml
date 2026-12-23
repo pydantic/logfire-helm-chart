@@ -67,7 +67,7 @@ spec:
               value: "full"
             - name: RUST_LOG
               value: "info"
-            {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" . "serviceName" $serviceName "skipOverrideCheck" true) | trim) }}
             {{- . | nindent 12 }}
             {{- end }}
           volumeMounts:

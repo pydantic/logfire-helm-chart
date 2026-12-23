@@ -50,9 +50,9 @@ true
 
 {{/*
 `PGSSLROOTCERT` env entry for PostgreSQL-connecting containers.
-Pass `(dict "ctx" . "serviceName" $serviceName)` (plus optional `"skipOverrideCheck" true` for
-init containers that do not render `<service>.env`). Skips rendering if `<service>.env` already
-defines `PGSSLROOTCERT`.
+Pass `(dict "ctx" . "serviceName" $serviceName)` (plus `"skipOverrideCheck" true` for containers
+that do not render `<service>.env`, such as init containers and migration jobs). Skips rendering
+when `<service>.env` already defines `PGSSLROOTCERT`.
 */}}
 {{- define "logfire.postgres.caBundle.env" -}}
 {{- $ctx := .ctx -}}

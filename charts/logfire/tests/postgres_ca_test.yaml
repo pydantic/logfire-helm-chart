@@ -491,6 +491,83 @@ tests:
             name: PGSSLROOTCERT
             value: /etc/logfire/postgres-ca/ca.crt
 
+  # Migration jobs and wait-for-absurd-schema do not render <service>.env, so setting PGSSLROOTCERT
+  # under their values block must never suppress the chart-managed PGSSLROOTCERT entry.
+  - it: keeps PGSSLROOTCERT on migration Jobs, retry CronJob, and task-runner initContainer even if service.env sets PGSSLROOTCERT
+    set:
+      logfire-backend-migrations:
+        env:
+          PGSSLROOTCERT: /etc/ignored/override.crt
+      logfire-backend-post-deploy-migrations:
+        env:
+          PGSSLROOTCERT: /etc/ignored/override.crt
+      logfire-ff-migrations:
+        env:
+          PGSSLROOTCERT: /etc/ignored/override.crt
+      logfire-task-runner:
+        env:
+          PGSSLROOTCERT: /etc/custom/runner-override.crt
+    templates:
+      - templates/logfire-backend-migrations.yaml
+      - templates/logfire-backend-post-deploy-migrations.yaml
+      - templates/logfire-ff-migrations.yaml
+      - templates/logfire-task-runner.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/logfire/postgres-ca/ca.crt
+        template: templates/logfire-backend-migrations.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/logfire/postgres-ca/ca.crt
+        template: templates/logfire-backend-post-deploy-migrations.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/logfire/postgres-ca/ca.crt
+        template: templates/logfire-backend-post-deploy-migrations.yaml
+        documentSelector:
+          path: kind
+          value: CronJob
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/logfire/postgres-ca/ca.crt
+        template: templates/logfire-ff-migrations.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/logfire/postgres-ca/ca.crt
+        template: templates/logfire-task-runner.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/custom/runner-override.crt
+        template: templates/logfire-task-runner.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
   - it: does not mount the PostgreSQL CA bundle or set PGSSLROOTCERT on non-PostgreSQL workloads
     templates:
       - templates/logfire-service.yaml
