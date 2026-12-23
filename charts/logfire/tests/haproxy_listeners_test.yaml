@@ -347,7 +347,7 @@ tests:
         template: templates/logfire-service-config.yaml
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "frontend http-private\\n  bind :8082 accept-proxy\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  http-request set-header X-Real-IP %\\[src\\]\\n  # Private L4 listener: derive verified client IP from TCP/PROXY peer address and strip spoofable headers\\.\\n  http-request set-var\\(txn\\.verified_client_ip\\) src\\n  http-request del-header X-Forwarded-For\\n"
+          pattern: "frontend http-private\\n  bind :8082 accept-proxy\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  # Private L4 listener: derive verified client IP from TCP/PROXY peer address and strip spoofable headers\\.\\n  http-request set-var\\(txn\\.verified_client_ip\\) src\\n  http-request del-header X-Forwarded-For\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n  http-request set-header X-Real-IP %\\[src\\]\\n"
         template: templates/logfire-service-config.yaml
       - matchRegex:
           path: data["haproxy.cfg"]
@@ -381,6 +381,34 @@ tests:
       - notMatchRegex:
           path: data["haproxy.cfg"]
           pattern: "edge_token_exempt|frontend http-private"
+
+  - it: extracts clientIpMode header X-Real-IP before overwriting X-Real-IP with peer src and accepts root path "/" in edgeToken.exemptPaths
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            clientIpMode: header
+            headerName: X-Real-IP
+            edgeToken:
+              sha256Digests:
+                - "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+              exemptPaths:
+                - "/"
+          internal:
+            clientIpMode: header
+            headerName: X-Real-IP
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-public\\n(?:  [^\\n]*\\n)*?  acl edge_token_exempt path -m str /\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Real-IP\\) if \\{ req\\.fhdr_cnt\\(X-Real-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(X-Real-IP\\) -m sub , \\}\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n  http-request set-header X-Real-IP %\\[src\\]\\n"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-in\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Real-IP\\) if \\{ req\\.fhdr_cnt\\(X-Real-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(X-Real-IP\\) -m sub , \\}\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n  http-request set-header X-Real-IP %\\[src\\]\\n"
+        template: templates/logfire-service-config.yaml
 
   - it: rejects colliding public and private listener ports
     set:

@@ -552,11 +552,11 @@ http-request set-var-fmt(txn.log_path) "/l/[redacted]" if { path_beg /l/ } or { 
 http-request set-var-fmt(txn.log_path) "/ui-api/short-link/[redacted]" if { path_beg /ui-api/short-link/ } or { path -m sub % } { path,url_dec -m beg /ui-api/short-link/ }
 # Always derive X-Forwarded-Host from the request Host so clients cannot spoof it.
 http-request set-header X-Forwarded-Host %[req.hdr(Host)]
-{{- if $includeXRealIp }}
-http-request set-header X-Real-IP %[src]
-{{- end }}
 {{- if $listener }}
 {{- include "logfire.haproxy.listenerRules" (dict "ctx" $ctx "listener" $listener) }}
+{{- end }}
+{{- if $includeXRealIp }}
+http-request set-header X-Real-IP %[src]
 {{- end }}
 {{- if or $intakeHosts $strictHost }}
 http-request set-var-fmt(txn.host) "%[req.hdr(Host),lower]"

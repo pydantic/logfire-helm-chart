@@ -627,7 +627,7 @@ fails. */ -}}
       {{- end -}}
     {{- end -}}
     {{- range $idx, $epath := get $edgeTok "exemptPaths" | default list -}}
-      {{- if not (regexMatch "^/[A-Za-z0-9._/~-]+$" (toString $epath)) -}}
+      {{- if not (regexMatch "^/[A-Za-z0-9._/~-]*$" (toString $epath)) -}}
         {{- fail (printf "haproxy.listeners.public.edgeToken.exemptPaths[%d] must be a valid path starting with '/', got %q." $idx $epath) -}}
       {{- end -}}
     {{- end -}}

@@ -379,3 +379,39 @@ def test_three_port_listeners_support_two_hop_xff_proxy_protocol_src_and_interna
             == 200
         )
         assert "x-logfire-verified-client-ip" not in proxy.upstream_requests[-1]
+
+
+def test_header_mode_reads_x_real_ip_before_overwriting_and_allows_root_exempt_path() -> None:
+    edge_token = "root-exempt-token"
+    edge_digest = hashlib.sha256(edge_token.encode()).hexdigest()
+    values = {
+        **HOSTS,
+        "haproxy": {
+            "listeners": {
+                "enabled": True,
+                "public": {
+                    "clientIpMode": "header",
+                    "headerName": "X-Real-IP",
+                    "edgeToken": {"sha256Digests": [edge_digest], "exemptPaths": ["/"]},
+                },
+                "private": {"enabled": False},
+            }
+        },
+    }
+    with running_proxy(values) as proxy:
+        # Root path "/" is exempt from edge-token enforcement, while /v1/traces still requires it
+        assert proxy.send("/", APP, [("X-Real-IP", "198.51.100.88")], listener="public").status == 200
+        req = proxy.upstream_requests[-1]
+        assert req["x-logfire-verified-client-ip"] == "198.51.100.88"
+        assert req["x-real-ip"] == "127.0.0.1"
+        assert proxy.send("/v1/traces", APP, [("X-Real-IP", "198.51.100.88")], listener="public").status == 403
+        assert (
+            proxy.send(
+                "/v1/traces",
+                APP,
+                [("X-Logfire-Edge-Token", edge_token), ("X-Real-IP", "198.51.100.88")],
+                listener="public",
+            ).status
+            == 200
+        )
+        assert proxy.upstream_requests[-1]["x-logfire-verified-client-ip"] == "198.51.100.88"
