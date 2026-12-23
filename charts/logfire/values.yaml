@@ -2159,6 +2159,7 @@ image:
   gatewayImage: gateway
 
 # -- HAProxy image and tuning configuration (used by `logfire-service`)
+# @default -- See below
 haproxy:
   image:
     repository: haproxy
@@ -2188,21 +2189,27 @@ haproxy:
   # -- Pod SecurityContext for the HAProxy pod. Defaults to the chart-wide `podSecurityContext`.
   podSecurityContext: {}
   # -- Opt-in 3-port HAProxy listener isolation (`:8080` internal, `:8081` public L7 load balancer,
-  # `:8082` private L4/NLB/PrivateLink) with per-listener header stripping and
-  # `X-Logfire-Verified-Client-Ip` normalization. Disabled by default (zero diff on existing installs).
+  # `:8082` private L4/NLB/PrivateLink) with header stripping and `X-Logfire-Verified-Client-Ip`
+  # normalization on HTTP listeners. Disabled by default (zero diff on existing installs).
+  # @default -- See below
   listeners:
     # -- Enable 3-port listener isolation and `X-Logfire-Verified-Client-Ip` normalization.
-    # Lock access to the public (`:8081`) and private (`:8082`) ports with a `NetworkPolicy` so
-    # in-cluster pods cannot send forged forwarding headers to external load balancer listeners.
+    # Lock access to the public (`:8081`) and private (`:8082`) ports (and `:8080` when
+    # `internal.clientIpMode: header` is enabled) with a `NetworkPolicy` so in-cluster pods
+    # cannot send forged forwarding headers to trusted listeners.
     enabled: false
-    # -- Single-IP header stamped by HAProxy for downstream services (always stripped first so
-    # clients cannot forge it).
-    verifiedClientIpHeader: "X-Logfire-Verified-Client-Ip"
-    # -- Request headers stripped unconditionally on every HAProxy listener (HTTP and gRPC) before
-    # forwarding upstream, such as shared-secret edge/WAF bypass tokens.
+    # -- Spoofable client, geo, and edge headers stripped unconditionally on every HAProxy
+    # listener (HTTP and gRPC) before forwarding upstream. `X-Logfire-Verified-Client-Ip` and
+    # `public.edgeToken.headerName` are always stripped automatically as well.
     stripHeaders:
+      - "CF-Connecting-IP"
+      - "CF-IPCountry"
+      - "Forwarded"
+      - "True-Client-IP"
+      - "X-Client-IP"
       - "X-Logfire-Edge-Token"
-    # -- Public L7 load balancer listener (`:8081`).
+    # -- Public L7 load balancer HTTP listener (`:8081`).
+    # @default -- See below
     public:
       # -- Enable the dedicated public L7 listener.
       enabled: true
@@ -2216,23 +2223,24 @@ haproxy:
       # - `src`: derive from the TCP peer (or PROXY protocol) address `%[src]` and strip incoming
       #   `X-Forwarded-For`.
       clientIpMode: "xff"
-      # -- 1-based positive or negative occurrence index in `X-Forwarded-For` when
-      # `clientIpMode: xff` (`-1` = rightmost entry, `-2` = second from right).
+      # -- Negative 1-based occurrence index in `X-Forwarded-For` when `clientIpMode: xff`
+      # (integer between `-10` and `-1`: `-1` = rightmost entry, `-2` = second from right).
+      # Positive indices read attacker-controlled leftmost entries and values below `-10` are
+      # rejected by HAProxy.
       xffHopIndex: -1
       # -- Request header name to read when `public.clientIpMode: header`.
       headerName: ""
       # -- Enable HAProxy `accept-proxy` (PROXY protocol v1/v2) on the public listener bind.
+      # Warning: chart-managed `Ingress` and `HTTPRoute` resources target this port, and many
+      # controllers do not send PROXY headers by default; enable only when every caller on this
+      # port sends PROXY protocol headers.
       acceptProxy: false
-      # -- Spoofable client/geo/edge headers stripped on the public listener before stamping
-      # `verifiedClientIpHeader`.
-      stripHeaders:
-        - "CF-Connecting-IP"
-        - "CF-IPCountry"
-        - "True-Client-IP"
-        - "X-Client-IP"
-      # -- Optional shared-secret edge token gate on the public listener. When `sha256Digests` is
-      # non-empty, requests whose `headerName` header does not match one of the SHA-256 hex digests
-      # receive `403` (except on `exemptPaths`). The header is always stripped before forwarding.
+      # -- Optional shared-secret edge token gate on the public HTTP listener (`:8081`). When
+      # `sha256Digests` is non-empty, HTTP requests whose `headerName` header does not match one
+      # of the SHA-256 hex digests receive `403` (except on `exemptPaths`). Applies to HTTP
+      # listeners only; `grpc-in` (`:8444`) strips spoofable headers without enforcing `edgeToken`
+      # so in-cluster gRPC callers keep working. The header is always stripped before forwarding.
+      # @default -- See below
       edgeToken:
         # -- Header carrying the edge token (stripped unconditionally on all listeners when set).
         headerName: "X-Logfire-Edge-Token"
@@ -2246,6 +2254,7 @@ haproxy:
       # public listener port so external LB/WAF backend policies stay isolated from internal and
       # private traffic on `logfire-service`. When `false`, the public port is added to
       # `logfire-service` instead.
+      # @default -- See below
       service:
         # -- Render the dedicated public Kubernetes Service.
         enabled: true
@@ -2256,7 +2265,8 @@ haproxy:
         # -- Optional `spec.trafficDistribution` override for the dedicated public Service
         # (defaults to `logfire-service.service.trafficDistribution` when unset).
         trafficDistribution: ""
-    # -- Private L4 load balancer / PrivateLink listener (`:8082`).
+    # -- Private L4 load balancer / PrivateLink HTTP listener (`:8082`).
+    # @default -- See below
     private:
       # -- Enable the dedicated private L4 listener (exposed on `logfire-service` as `http-private`).
       enabled: true
@@ -2264,36 +2274,26 @@ haproxy:
       port: 8082
       # -- Client IP handling mode on the private L4 listener:
       # - `strip`: disable `option forwardfor` on this listener and unconditionally delete
-      #   `X-Forwarded-For`, `X-Real-IP`, and `verifiedClientIpHeader` (for L4 LBs such as
+      #   `X-Forwarded-For`, `X-Real-IP`, and `X-Logfire-Verified-Client-Ip` (for L4 LBs such as
       #   PrivateLink NLBs without client IP preservation).
-      # - `src`: strip incoming `X-Forwarded-For`, stamp `verifiedClientIpHeader` from `%[src]`
-      #   (the TCP peer or PROXY protocol v2 source address when `acceptProxy: true`), and let
-      #   `option forwardfor` append `%[src]`.
+      # - `src`: strip incoming `X-Forwarded-For`, stamp `X-Logfire-Verified-Client-Ip` from
+      #   `%[src]` (the TCP peer or PROXY protocol v2 source address when `acceptProxy: true`),
+      #   and let `option forwardfor` append `%[src]`.
       clientIpMode: "strip"
       # -- Enable HAProxy `accept-proxy` (PROXY protocol v1/v2) on the private listener bind.
       acceptProxy: false
-      # -- Additional client/geo/edge headers stripped on the private listener.
-      stripHeaders:
-        - "CF-Connecting-IP"
-        - "CF-IPCountry"
-        - "True-Client-IP"
-        - "X-Client-IP"
     # -- Internal / in-cluster HTTP listener (`:8080`, default `logfire-service` port).
+    # @default -- See below
     internal:
       # -- Client IP handling mode on the `:8080` internal listener:
-      # - `strip`: unconditionally delete `verifiedClientIpHeader` and external edge headers so
-      #   in-cluster callers and port-forwards cannot spoof a verified client IP.
-      # - `header`: copy a single IP from `internal.headerName` (e.g. `CF-Connecting-IP` during
-      #   a zero-downtime migration from an upstream tunnel on `:8080` to a cloud LB on `:8081`).
+      # - `strip`: unconditionally delete `X-Logfire-Verified-Client-Ip` and external edge headers
+      #   so in-cluster callers and port-forwards cannot spoof a verified client IP.
+      # - `header`: copy a single IP from `internal.headerName` (for example when fronting `:8080`
+      #   with a trusted proxy or tunnel). Pair with a `NetworkPolicy` restricting `:8080` to that
+      #   trusted proxy or tunnel.
       clientIpMode: "strip"
       # -- Request header name to read when `internal.clientIpMode: header`.
       headerName: ""
-      # -- External/spoofable headers stripped on the internal listener.
-      stripHeaders:
-        - "CF-Connecting-IP"
-        - "CF-IPCountry"
-        - "True-Client-IP"
-        - "X-Client-IP"
 
 
 # ==============================================================================

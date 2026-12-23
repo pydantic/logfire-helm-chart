@@ -438,16 +438,13 @@ Emit per-listener HAProxy header stripping, optional edge-token verification, an
 Input: dict "ctx" <root> "listener" ("internal" | "public" | "private").
 */}}
 {{- define "logfire.haproxy.listenerRules" -}}
-{{- $ctx := .ctx -}}
+{{- $listeners := dig "listeners" (dict) (.ctx.Values.haproxy | default dict) -}}
 {{- $listener := .listener -}}
-{{- $listeners := dig "listeners" (dict) ($ctx.Values.haproxy | default dict) -}}
-{{- $verifiedHdr := get $listeners "verifiedClientIpHeader" | default "X-Logfire-Verified-Client-Ip" -}}
-{{- $globalStrip := get $listeners "stripHeaders" | default list -}}
+{{- $verifiedHdr := "X-Logfire-Verified-Client-Ip" -}}
 {{- $edgeTokenCfg := dig "public" "edgeToken" (dict) $listeners -}}
 {{- $edgeTokenHdr := get $edgeTokenCfg "headerName" | default "" -}}
 {{- $lcfg := get $listeners $listener | default dict -}}
 {{- $mode := get $lcfg "clientIpMode" | default (ternary "xff" "strip" (eq $listener "public")) -}}
-{{- $listenerStrip := get $lcfg "stripHeaders" | default list -}}
 {{- $stripList := list -}}
 {{- if eq $listener "public" -}}
   {{- $digests := get $edgeTokenCfg "sha256Digests" | default list -}}
@@ -466,47 +463,22 @@ acl edge_token_valid req.fhdr({{ $edgeTokenHdr }}),sha2(256),hex,lower -m str {{
 http-request set-var(txn.edge_token_ok) bool(true) if edge_token_single edge_token_valid
 http-request return status 403 content-type text/plain hdr Cache-Control no-store string "Forbidden\n" if{{ if $exemptPaths }} !edge_token_exempt{{ end }} !{ var(txn.edge_token_ok) -m bool }
   {{- end -}}
-  {{- if eq $mode "xff" -}}
-    {{- $hopIdx := int (get $lcfg "xffHopIndex" | default -1) }}
-# Derive verified client IP from trusted L7 hop, strip spoofable headers, and restamp if valid.
-http-request set-var(txn.verified_client_ip) req.hdr_ip(X-Forwarded-For,{{ $hopIdx }})
-  {{- else if eq $mode "header" -}}
-    {{- $srcHdr := get $lcfg "headerName" | default "" }}
-# Derive verified client IP from proxy-overwritten single-IP header, strip spoofable headers, and restamp if valid.
+{{- end -}}
+{{- if eq $mode "xff" }}
+http-request set-var(txn.verified_client_ip) req.hdr_ip(X-Forwarded-For,{{ int (get $lcfg "xffHopIndex" | default -1) }})
+{{- else if eq $mode "header" -}}
+  {{- $srcHdr := get $lcfg "headerName" | default "" }}
 http-request set-var(txn.verified_client_ip) req.hdr_ip({{ $srcHdr }}) if { req.fhdr_cnt({{ $srcHdr }}) eq 1 } !{ req.fhdr({{ $srcHdr }}) -m sub , }
-  {{- else if eq $mode "src" }}
-# Derive verified client IP from TCP/PROXY peer address and strip spoofable forwarding headers.
+{{- else if eq $mode "src" }}
 http-request set-var(txn.verified_client_ip) src
-    {{- $stripList = append $stripList "X-Forwarded-For" -}}
-  {{- end -}}
-  {{- $stripList = concat $stripList (list $verifiedHdr $edgeTokenHdr) $globalStrip $listenerStrip -}}
-  {{- include "logfire.haproxy.delHeaders" $stripList }}
-http-request set-header {{ $verifiedHdr }} %[var(txn.verified_client_ip)] if { var(txn.verified_client_ip) -m found }
+  {{- $stripList = append $stripList "X-Forwarded-For" -}}
 {{- else if eq $listener "private" -}}
-  {{- if eq $mode "src" }}
-# Private L4 listener: derive verified client IP from TCP/PROXY peer address and strip spoofable headers.
-http-request set-var(txn.verified_client_ip) src
-    {{- $stripList = concat (list "X-Forwarded-For" $verifiedHdr $edgeTokenHdr) $globalStrip $listenerStrip -}}
-    {{- include "logfire.haproxy.delHeaders" $stripList }}
+  {{- $stripList = concat $stripList (list "X-Forwarded-For" "X-Real-IP") -}}
+{{- end -}}
+{{- $stripList = concat $stripList (list $verifiedHdr $edgeTokenHdr) (get $listeners "stripHeaders" | default list) -}}
+{{- include "logfire.haproxy.delHeaders" $stripList }}
+{{- if ne $mode "strip" }}
 http-request set-header {{ $verifiedHdr }} %[var(txn.verified_client_ip)] if { var(txn.verified_client_ip) -m found }
-  {{- else }}
-# Private L4 listener: strip all forwarding and verified-IP headers (no option forwardfor).
-    {{- $stripList = concat (list "X-Forwarded-For" "X-Real-IP" $verifiedHdr $edgeTokenHdr) $globalStrip $listenerStrip -}}
-    {{- include "logfire.haproxy.delHeaders" $stripList }}
-  {{- end -}}
-{{- else if eq $listener "internal" -}}
-  {{- if eq $mode "header" -}}
-    {{- $srcHdr := get $lcfg "headerName" | default "" }}
-# Internal listener bridge: derive verified client IP from configured single-IP header before stripping.
-http-request set-var(txn.verified_client_ip) req.hdr_ip({{ $srcHdr }}) if { req.fhdr_cnt({{ $srcHdr }}) eq 1 } !{ req.fhdr({{ $srcHdr }}) -m sub , }
-    {{- $stripList = concat (list $verifiedHdr $edgeTokenHdr) $globalStrip $listenerStrip -}}
-    {{- include "logfire.haproxy.delHeaders" $stripList }}
-http-request set-header {{ $verifiedHdr }} %[var(txn.verified_client_ip)] if { var(txn.verified_client_ip) -m found }
-  {{- else }}
-# Internal listener: strip verified-IP and external edge headers so in-cluster callers cannot spoof them.
-    {{- $stripList = concat (list $verifiedHdr $edgeTokenHdr) $globalStrip $listenerStrip -}}
-    {{- include "logfire.haproxy.delHeaders" $stripList }}
-  {{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -514,23 +486,24 @@ http-request set-header {{ $verifiedHdr }} %[var(txn.verified_client_ip)] if { v
 Shared HAProxy HTTP frontend body (logging, redaction, intake guard, strictHost, WebSocket,
 Location rewrite, CORS, and backend routing). Used by `http-in` and, when 3-port listener
 isolation is enabled, by `http-public` and `http-private` with zero drift.
-Input: dict "ctx" <root> "accessLogSampling" <str> "aiGatewayEnabled" <str>
-       "aiGatewayProxyTimeout" <str> "remoteMcpEnabled" <str> "fleetEnabled" <bool>
-       "intakeHosts" <list> "strictHost" <bool> "listedHosts" <list>
-       "includeXRealIp" <bool> "listener" <"" | "internal" | "public" | "private">.
+Input: dict "ctx" <root> "listener" <"" | "internal" | "public" | "private">.
 */}}
 {{- define "logfire.haproxy.httpFrontendBody" -}}
 {{- $ctx := .ctx -}}
-{{- $accessLogSampling := .accessLogSampling -}}
-{{- $aiGatewayEnabled := .aiGatewayEnabled -}}
-{{- $aiGatewayProxyTimeout := .aiGatewayProxyTimeout -}}
-{{- $remoteMcpEnabled := .remoteMcpEnabled -}}
-{{- $fleetEnabled := .fleetEnabled -}}
-{{- $intakeHosts := .intakeHosts -}}
-{{- $strictHost := .strictHost -}}
-{{- $listedHosts := .listedHosts -}}
-{{- $includeXRealIp := .includeXRealIp -}}
 {{- $listener := .listener | default "" -}}
+{{- $haproxy := $ctx.Values.haproxy | default dict -}}
+{{- $accessLogSampling := "1:1000" -}}
+{{- if hasKey $haproxy "accessLogSampling" -}}
+  {{- $accessLogSampling = get $haproxy "accessLogSampling" | default "" | toString -}}
+{{- end -}}
+{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" $ctx -}}
+{{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" $ctx -}}
+{{- $remoteMcpEnabled := include "logfire.mcp.enabled" $ctx -}}
+{{- $fleetEnabled := include "logfire.fleet.enabled" $ctx | eq "true" -}}
+{{- $intakeHosts := (include "logfire.intake_hostnames" $ctx | fromJson).hosts -}}
+{{- $strictHost := (($ctx.Values.public | default dict).strictHost | default false) -}}
+{{- $listedHosts := (include "logfire.frontend_hostnames" $ctx | fromJson).hosts -}}
+{{- $includeXRealIp := or (ne $listener "private") (eq (dig "listeners" "private" "clientIpMode" "strip" $haproxy) "src") -}}
 {{- if $accessLogSampling }}
 log stdout sample {{ $accessLogSampling }} local0 info warning
 log stdout local0 err
@@ -555,8 +528,7 @@ http-request set-header X-Forwarded-Host %[req.hdr(Host)]
 {{- if $listener }}
 {{- include "logfire.haproxy.listenerRules" (dict "ctx" $ctx "listener" $listener) }}
 {{- end }}
-{{- $verifiedHdrLower := lower (dig "listeners" "verifiedClientIpHeader" "X-Logfire-Verified-Client-Ip" ($ctx.Values.haproxy | default dict)) -}}
-{{- if and $includeXRealIp (not (and $listener (eq $verifiedHdrLower "x-real-ip"))) }}
+{{- if $includeXRealIp }}
 http-request set-header X-Real-IP %[src]
 {{- end }}
 {{- if or $intakeHosts $strictHost }}
@@ -603,6 +575,9 @@ acl path_remote_mcp path_beg /.well-known/oauth-protected-resource/mcp/
 # (the service name, an IP address, localhost, or empty). Matching is exact and ignores case.
 acl hv_host_ok var(txn.host) -m str {{ join " " $listedHosts }}
 acl hv_host_ok var(txn.host) -m reg ^logfire-service(\.{{ regexQuoteMeta $ctx.Release.Namespace }}(\.svc(\.{{ regexQuoteMeta ($ctx.Values.clusterDomain | default "cluster.local") }})?)?)?\.?(:[0-9]+)?$
+{{- if include "logfire.haproxy.listeners.publicServiceEnabled" $ctx | eq "true" }}
+acl hv_host_ok var(txn.host) -m reg ^{{ regexQuoteMeta (include "logfire.haproxy.listeners.publicServiceName" $ctx) }}(\.{{ regexQuoteMeta $ctx.Release.Namespace }}(\.svc(\.{{ regexQuoteMeta ($ctx.Values.clusterDomain | default "cluster.local") }})?)?)?\.?(:[0-9]+)?$
+{{- end }}
 acl hv_host_ok var(txn.host) -m reg ^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$
 acl hv_host_ok var(txn.host) -m reg ^\[[0-9a-f:.]+\](:[0-9]+)?$
 acl hv_host_ok var(txn.host) -m reg ^localhost(:[0-9]+)?$

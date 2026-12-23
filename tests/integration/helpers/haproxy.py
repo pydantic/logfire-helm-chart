@@ -60,7 +60,7 @@ class Proxy:
         """One HTTP/1.0 request sent byte for byte, so that no client normalises the path or the headers."""
         request = proxy_header + f"{method} {path} HTTP/1.0\r\n" + (f"Host: {host}\r\n" if host else "")
         request += "".join(f"{name}: {value}\r\n" for name, value in headers) + "\r\n"
-        target = self.listener_addresses.get(listener, self.address) if listener != "internal" else self.address
+        target = self.address if listener == "internal" else self.listener_addresses[listener]
         address, port = target.rsplit(":", 1)
         with socket.create_connection((address, int(port)), timeout=10) as sock:
             sock.sendall(request.encode())

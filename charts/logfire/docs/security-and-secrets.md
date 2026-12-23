@@ -106,6 +106,7 @@ The exception is `inClusterTls.certs.mode=certManager` with an empty `issuerRef.
 FusionFire readers dial the headless `logfire-ff-bcache-internal` service directly and verify that hostname.
 So the bcache certificate must include the bare `logfire-ff-bcache-internal` DNS name, plus the `logfire-ff-bcache` names and their namespace and cluster-domain variants.
 bcache loads its certificate at startup. After you rotate the Secret, restart `statefulset/logfire-ff-bcache`, or use a reload controller as [External secrets and automatic reloads](#external-secrets-and-automatic-reloads) describes.
+When `haproxy.listeners.enabled: true` is combined with `inClusterTls.certs.mode=existingSecrets` and the dedicated public Service (`haproxy.listeners.public.service.enabled: true`), include `logfire-service-public` (or your configured `haproxy.listeners.public.service.name`) and its namespace and cluster-domain variants in the `logfire-service` certificate SANs as well (cert-manager adds them automatically).
 
 For Kind or local development, `dev.deployCertManager` deploys cert-manager as a subchart.
 From this repository, run `helm dependency build charts/logfire` first.

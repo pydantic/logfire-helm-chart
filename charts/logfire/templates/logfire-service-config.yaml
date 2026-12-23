@@ -20,14 +20,10 @@
 {{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" . -}}
 {{- $remoteMcpEnabled := include "logfire.mcp.enabled" . -}}
 {{- $fleetEnabled := include "logfire.fleet.enabled" . | eq "true" -}}
-{{- $intakeHosts := (include "logfire.intake_hostnames" . | fromJson).hosts -}}
-{{- $strictHost := ((.Values.public | default dict).strictHost | default false) -}}
-{{- $listedHosts := (include "logfire.frontend_hostnames" . | fromJson).hosts -}}
 {{- $listenersEnabled := include "logfire.haproxy.listeners.enabled" . | eq "true" -}}
 {{- $publicListenerEnabled := include "logfire.haproxy.listeners.publicEnabled" . | eq "true" -}}
 {{- $privateListenerEnabled := include "logfire.haproxy.listeners.privateEnabled" . | eq "true" -}}
 {{- $inClusterTlsEnabled := include "logfire.inClusterTls.enabled" . | eq "true" -}}
-{{- $feCommon := dict "ctx" . "accessLogSampling" $accessLogSampling "aiGatewayEnabled" $aiGatewayEnabled "aiGatewayProxyTimeout" $aiGatewayProxyTimeout "remoteMcpEnabled" $remoteMcpEnabled "fleetEnabled" $fleetEnabled "intakeHosts" $intakeHosts "strictHost" $strictHost "listedHosts" $listedHosts -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -90,7 +86,7 @@ data:
       {{- if $listenersEnabled }}
       option forwardfor
       {{- end }}
-      {{- regexReplaceAll "(?m)^ +$" (include "logfire.haproxy.httpFrontendBody" (merge (dict "includeXRealIp" true "listener" (ternary "internal" "" $listenersEnabled)) $feCommon) | trim | nindent 6) "" }}
+      {{- regexReplaceAll "(?m)^ +$" (include "logfire.haproxy.httpFrontendBody" (dict "ctx" . "listener" (ternary "internal" "" $listenersEnabled)) | trim | nindent 6) "" }}
     {{- if $publicListenerEnabled }}
     {{- $pubPort := include "logfire.haproxy.listeners.publicPort" . }}
     {{- $pubAcceptProxy := dig "listeners" "public" "acceptProxy" false $haproxy }}
@@ -102,7 +98,7 @@ data:
       bind :{{ $pubPort }}{{ if $pubAcceptProxy }} accept-proxy{{ end }}
       {{- end }}
       option forwardfor
-      {{- regexReplaceAll "(?m)^ +$" (include "logfire.haproxy.httpFrontendBody" (merge (dict "includeXRealIp" true "listener" "public") $feCommon) | trim | nindent 6) "" }}
+      {{- regexReplaceAll "(?m)^ +$" (include "logfire.haproxy.httpFrontendBody" (dict "ctx" . "listener" "public") | trim | nindent 6) "" }}
     {{- end }}
     {{- if $privateListenerEnabled }}
     {{- $privPort := include "logfire.haproxy.listeners.privatePort" . }}
@@ -118,7 +114,7 @@ data:
       {{- if eq $privMode "src" }}
       option forwardfor
       {{- end }}
-      {{- regexReplaceAll "(?m)^ +$" (include "logfire.haproxy.httpFrontendBody" (merge (dict "includeXRealIp" (eq $privMode "src") "listener" "private") $feCommon) | trim | nindent 6) "" }}
+      {{- regexReplaceAll "(?m)^ +$" (include "logfire.haproxy.httpFrontendBody" (dict "ctx" . "listener" "private") | trim | nindent 6) "" }}
     {{- end }}
 
     backend logfire-ingest
@@ -172,7 +168,7 @@ data:
       log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs \"%HM %HPO %HV\""
       timeout client 120s
       {{- if $listenersEnabled }}
-      {{- $grpcStrip := concat (list (dig "listeners" "verifiedClientIpHeader" "X-Logfire-Verified-Client-Ip" $haproxy) (dig "listeners" "public" "edgeToken" "headerName" "" $haproxy)) (dig "listeners" "stripHeaders" (list) $haproxy) (dig "listeners" "internal" "stripHeaders" (list) $haproxy) }}
+      {{- $grpcStrip := concat (list "X-Logfire-Verified-Client-Ip" (dig "listeners" "public" "edgeToken" "headerName" "" $haproxy)) (dig "listeners" "stripHeaders" (list) $haproxy) }}
       {{- include "logfire.haproxy.delHeaders" $grpcStrip | trim | nindent 6 }}
       {{- end }}
       {{- if $accessLogSampling }}
