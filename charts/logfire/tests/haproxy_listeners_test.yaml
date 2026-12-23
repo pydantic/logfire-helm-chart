@@ -410,6 +410,28 @@ tests:
           pattern: "frontend http-in\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Real-IP\\) if \\{ req\\.fhdr_cnt\\(X-Real-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(X-Real-IP\\) -m sub , \\}\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n  http-request set-header X-Real-IP %\\[src\\]\\n"
         template: templates/logfire-service-config.yaml
 
+  - it: skips X-Real-IP peer overwrite when verifiedClientIpHeader is configured to X-Real-IP
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          verifiedClientIpHeader: X-Real-IP
+    templates:
+      - templates/logfire-service-config.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "http-request set-header X-Real-IP %\\[src\\]"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-public\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Forwarded-For,-1\\)\\n  http-request del-header X-Real-IP\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Real-IP %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n"
+        template: templates/logfire-service-config.yaml
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "frontend http-in\\n(?:  [^\\n]*\\n)*?  http-request del-header X-Real-IP\\n"
+        template: templates/logfire-service-config.yaml
+
   - it: rejects colliding public and private listener ports
     set:
       haproxy:

@@ -555,7 +555,8 @@ http-request set-header X-Forwarded-Host %[req.hdr(Host)]
 {{- if $listener }}
 {{- include "logfire.haproxy.listenerRules" (dict "ctx" $ctx "listener" $listener) }}
 {{- end }}
-{{- if $includeXRealIp }}
+{{- $verifiedHdrLower := lower (dig "listeners" "verifiedClientIpHeader" "X-Logfire-Verified-Client-Ip" ($ctx.Values.haproxy | default dict)) -}}
+{{- if and $includeXRealIp (not (and $listener (eq $verifiedHdrLower "x-real-ip"))) }}
 http-request set-header X-Real-IP %[src]
 {{- end }}
 {{- if or $intakeHosts $strictHost }}
