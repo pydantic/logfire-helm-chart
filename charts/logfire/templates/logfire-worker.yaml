@@ -14,6 +14,9 @@
         {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
+        {{- with (include "logfire.postgres.caBundle.checksumAnnotation" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if include "logfire.postgresHasSessionDsn" (dict "ctx" . "key" "postgresDsn") }}
         {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" . "key" (include "logfire.postgresSessionDsnKey" "postgresDsn") "annotationKey" "checksum/logfire-postgres-session-dsn") | trim) }}
         {{- . | nindent 8 }}
@@ -154,6 +157,9 @@
             {{- include "logfire.smtpEnv" . | nindent 12 }}
             {{- include "logfire.pythonObjectStoreEnv" . | nindent 12 }}
             {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with (include "logfire.egressProxyEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
             {{- . | nindent 12 }}
             {{- end }}
@@ -166,10 +172,16 @@
             {{- include "logfire.objectStoreVolumeMounts" . | nindent 12 }}
             {{- include "logfire.inClusterTls.caBundle.volumeMount" (dict "ctx" . "mountPath" "/etc/logfire/incluster-ca") | nindent 12 }}
             {{- include "logfire.trustedCa.volumeMount" (dict "ctx" . "serviceName" $serviceName) | nindent 12 }}
+            {{- with (include "logfire.postgres.caBundle.volumeMount" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
       volumes:
         {{- include "logfire.tmpVolume" . | nindent 8 }}
         {{- include "logfire.logfireDataVolume" . | nindent 8 }}
         {{- include "logfire.objectStoreVolumes" . | nindent 8 }}
         {{- include "logfire.inClusterTls.caBundle.volume" (dict "ctx" .) | nindent 8 }}
         {{- include "logfire.trustedCa.volumes" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
+        {{- with (include "logfire.postgres.caBundle.volume" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
 {{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}

@@ -1,0 +1,24 @@
+{{- $pgCa := include "logfire.postgres.caBundle.source" . | fromJson -}}
+{{- if and $pgCa.enabled $pgCa.inline -}}
+{{- $pem := (dig "caBundle" "pem" "" (.Values.postgres | default dict)) | default "" | toString | replace "\r\n" "\n" | trim -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $pgCa.name | quote }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-ca
+  annotations:
+    "meta.helm.sh/release-name": {{ .Release.Name | quote }}
+    "meta.helm.sh/release-namespace": {{ .Release.Namespace | quote }}
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    {{- range $key, $value := .Values.hooksAnnotations | default dict }}
+    {{- if ne $key "argocd.argoproj.io/hook-delete-policy" }}
+    {{ $key }}: {{ $value | quote }}
+    {{- end }}
+    {{- end }}
+data:
+  ca.crt: |
+{{ printf "%s\n" $pem | indent 4 }}
+{{- end }}

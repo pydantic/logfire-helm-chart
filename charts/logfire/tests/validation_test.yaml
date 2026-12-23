@@ -1214,6 +1214,51 @@ tests:
       - failedTemplate:
           errorPattern: "trustedCaBundle: specify only one of existingConfigMap.name or existingSecret.name"
 
+  - it: a PostgreSQL CA bundle from both a ConfigMap and inline PEM fails
+    set:
+      postgres:
+        caBundle:
+          existingConfigMap:
+            name: pg-ca
+          pem: |
+            -----BEGIN CERTIFICATE-----
+            MIIBTESTCERT
+            -----END CERTIFICATE-----
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "postgres.caBundle: specify only one of existingConfigMap.name, existingSecret.name, or pem"
+
+  - it: an invalid non-PEM postgres.caBundle.pem fails
+    set:
+      postgres:
+        caBundle:
+          pem: "not-a-certificate"
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "postgres.caBundle.pem must contain a PEM-encoded certificate"
+
+  - it: rejects objectStore.volumeMounts colliding with /etc/logfire/postgres-ca when postgres.caBundle is enabled
+    set:
+      dev:
+        deployPostgres: false
+      postgres:
+        caBundle:
+          existingConfigMap:
+            name: pg-ca
+      objectStore:
+        volumeMounts:
+          - name: custom-vol
+            mountPath: /etc/logfire/postgres-ca
+    templates:
+      - templates/logfire-validate-config.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "objectStore.volumeMounts\\[0\\].mountPath '/etc/logfire/postgres-ca' is reserved by the chart"
+
   # --- otel collector queue and storage budgets ---
   - it: rejects a self-metrics port equal to the Prometheus exporter port
     set:

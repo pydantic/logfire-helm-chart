@@ -569,9 +569,15 @@ initContainers:
           secretKeyRef:
             name: {{ include "logfire.postgresSecretName" $ctx }}
             key: postgresDsn
+      {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" $ctx "serviceName" $serviceName "skipOverrideCheck" true) | trim) }}
+      {{- . | nindent 6 }}
+      {{- end }}
     {{- include "logfire.securityContext" $containerSecurityContext | nindent 4 }}
     volumeMounts:
       {{- include "logfire.tmpVolumeMounts" $ctx | nindent 6 }}
+      {{- with (include "logfire.postgres.caBundle.volumeMount" $ctx | trim) }}
+      {{- . | nindent 6 }}
+      {{- end }}
 {{- end }}
 {{- with $userInit }}
 {{ toYaml . | nindent 2 }}
@@ -678,8 +684,9 @@ app.kubernetes.io/component: {{ .serviceName }}
 
 {{/*
 Standard volumeMounts shared by stateless workloads: /tmp, in-cluster CA bundle, trusted CA bundle,
-and optional in-cluster server TLS cert mount (when "serverTls" is true).
-Pass (dict "ctx" . "serviceName" $serviceName "serverTls" true).
+optional PostgreSQL CA bundle (when "postgresCa" is true), and optional in-cluster server TLS cert
+mount (when "serverTls" is true).
+Pass (dict "ctx" . "serviceName" $serviceName "serverTls" true "postgresCa" true).
 */}}
 {{- define "logfire.standardVolumeMounts" -}}
 {{- include "logfire.tmpVolumeMounts" .ctx }}
@@ -688,6 +695,11 @@ Pass (dict "ctx" . "serviceName" $serviceName "serverTls" true).
 {{- end }}
 {{- with (include "logfire.trustedCa.volumeMount" (dict "ctx" .ctx "serviceName" .serviceName) | trim) }}
 {{ . }}
+{{- end }}
+{{- if .postgresCa }}
+{{- with (include "logfire.postgres.caBundle.volumeMount" .ctx | trim) }}
+{{ . }}
+{{- end }}
 {{- end }}
 {{- if .serverTls }}
 {{- with (include "logfire.inClusterTls.server.volumeMount" (dict "ctx" .ctx "mountPath" "/etc/tls") | trim) }}
@@ -698,7 +710,7 @@ Pass (dict "ctx" . "serviceName" $serviceName "serverTls" true).
 
 {{/*
 Standard volumes matching `logfire.standardVolumeMounts`.
-Pass (dict "ctx" . "serviceName" $serviceName "serverTls" true).
+Pass (dict "ctx" . "serviceName" $serviceName "serverTls" true "postgresCa" true).
 */}}
 {{- define "logfire.standardVolumes" -}}
 {{- include "logfire.tmpVolume" .ctx }}
@@ -707,6 +719,11 @@ Pass (dict "ctx" . "serviceName" $serviceName "serverTls" true).
 {{- end }}
 {{- with (include "logfire.trustedCa.volumes" (dict "ctx" .ctx "serviceName" .serviceName) | trim) }}
 {{ . }}
+{{- end }}
+{{- if .postgresCa }}
+{{- with (include "logfire.postgres.caBundle.volume" .ctx | trim) }}
+{{ . }}
+{{- end }}
 {{- end }}
 {{- if .serverTls }}
 {{- with (include "logfire.inClusterTls.server.volume" (dict "ctx" .ctx "serviceName" .serviceName) | trim) }}
