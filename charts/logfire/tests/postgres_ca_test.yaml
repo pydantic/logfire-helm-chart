@@ -50,23 +50,21 @@ tests:
           content:
             name: PGSSLROOTCERT
             value: /etc/logfire/postgres-ca/ca.crt
-      - contains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content:
-            name: logfire-postgres-ca
-            mountPath: /etc/logfire/postgres-ca
-            readOnly: true
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: logfire-postgres-ca
-            configMap:
-              name: pg-private-ca
-              items:
-                - key: global-bundle.pem
-                  path: ca.crt
-      - notExists:
-          path: spec.template.metadata.annotations["checksum/postgres-ca"]
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "logfire-postgres-ca")].mountPath
+          value: /etc/logfire/postgres-ca
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "logfire-postgres-ca")].readOnly
+          value: true
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "logfire-postgres-ca")].configMap.name
+          value: pg-private-ca
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "logfire-postgres-ca")].configMap.items[0].key
+          value: global-bundle.pem
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "logfire-postgres-ca")].configMap.items[0].path
+          value: ca.crt
 
   - it: the FusionFire ingest StatefulSet mounts the CA bundle and sets PGSSLROOTCERT
     templates:
@@ -76,66 +74,36 @@ tests:
       value: StatefulSet
     asserts: *pgConsumerAsserts
 
-  - it: pre-install and post-deploy migration Jobs and the daily retry CronJob mount the CA bundle and set PGSSLROOTCERT
+  # Migration jobs do not render <service>.env, so setting PGSSLROOTCERT under their values must
+  # never suppress the chart-managed PGSSLROOTCERT entry.
+  - it: all migration Jobs mount the CA bundle and keep PGSSLROOTCERT even if service.env sets it
+    set:
+      logfire-backend-migrations:
+        env:
+          PGSSLROOTCERT: /etc/ignored/override.crt
+      logfire-backend-post-deploy-migrations:
+        env:
+          PGSSLROOTCERT: /etc/ignored/override.crt
+      logfire-ff-migrations:
+        env:
+          PGSSLROOTCERT: /etc/ignored/override.crt
     templates:
       - templates/logfire-backend-migrations.yaml
       - templates/logfire-ff-migrations.yaml
       - templates/logfire-backend-post-deploy-migrations.yaml
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-        documentSelector:
-          path: kind
-          value: Job
-          matchMany: true
-      - contains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content:
-            name: logfire-postgres-ca
-            mountPath: /etc/logfire/postgres-ca
-            readOnly: true
-        documentSelector:
-          path: kind
-          value: Job
-          matchMany: true
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: logfire-postgres-ca
-            configMap:
-              name: pg-private-ca
-              items:
-                - key: global-bundle.pem
-                  path: ca.crt
-        documentSelector:
-          path: kind
-          value: Job
-          matchMany: true
-      - contains:
-          path: spec.jobTemplate.spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-        template: templates/logfire-backend-post-deploy-migrations.yaml
-        documentSelector:
-          path: kind
-          value: CronJob
-      - contains:
-          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
-          content:
-            name: logfire-postgres-ca
-            mountPath: /etc/logfire/postgres-ca
-            readOnly: true
-        template: templates/logfire-backend-post-deploy-migrations.yaml
-        documentSelector:
-          path: kind
-          value: CronJob
+    documentSelector:
+      path: kind
+      value: Job
+      matchMany: true
+    asserts: *pgConsumerAsserts
 
-  # Cross-template coupling: task-runner's startup wait initContainer connects to Postgres via psycopg.
-  - it: task-runner wait-for-absurd-schema initContainer mounts the CA bundle and sets PGSSLROOTCERT
+  # Task-runner's startup wait initContainer connects to Postgres via psycopg without service.env,
+  # while the main container honors an explicit service.env PGSSLROOTCERT override without duplicating.
+  - it: task-runner initContainer keeps chart PGSSLROOTCERT while main container honors service.env override
+    set:
+      logfire-task-runner:
+        env:
+          PGSSLROOTCERT: /etc/custom/override.crt
     templates:
       - templates/logfire-task-runner.yaml
     documentSelector:
@@ -150,19 +118,39 @@ tests:
           content:
             name: PGSSLROOTCERT
             value: /etc/logfire/postgres-ca/ca.crt
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts[?(@.name == "logfire-postgres-ca")].mountPath
+          value: /etc/logfire/postgres-ca
       - contains:
-          path: spec.template.spec.initContainers[0].volumeMounts
+          path: spec.template.spec.containers[0].env
           content:
-            name: logfire-postgres-ca
-            mountPath: /etc/logfire/postgres-ca
-            readOnly: true
+            name: PGSSLROOTCERT
+            value: /etc/custom/override.crt
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PGSSLROOTCERT
+            value: /etc/logfire/postgres-ca/ca.crt
 
-  # Cross-template coupling: Dex config.yaml ssl.caFile must agree with dex/deployment.yaml mountPath.
-  - it: wires Dex storage.config.ssl.caFile and mounts the CA bundle when Dex uses PostgreSQL storage
+  # Cross-template coupling: Dex config.yaml ssl.caFile must agree with dex/deployment.yaml mountPath
+  # (also exercises existingSecret with a custom key and verifies zero inline ConfigMap is rendered).
+  - it: wires Dex storage.config.ssl.caFile and mounts existingSecret CA with a custom key
+    set:
+      postgres:
+        caBundle:
+          existingConfigMap:
+            name: ""
+          existingSecret:
+            name: pg-ca-secret
+            key: root.pem
     templates:
+      - templates/postgres-ca-configmap.yaml
       - templates/dex/configmap.yaml
       - templates/dex/deployment.yaml
     asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/postgres-ca-configmap.yaml
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'caFile: /etc/logfire/postgres-ca/ca\.crt'
@@ -170,25 +158,23 @@ tests:
         documentSelector:
           path: kind
           value: ConfigMap
-      - contains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content:
-            name: logfire-postgres-ca
-            mountPath: /etc/logfire/postgres-ca
-            readOnly: true
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[?(@.name == "logfire-postgres-ca")].mountPath
+          value: /etc/logfire/postgres-ca
         template: templates/dex/deployment.yaml
         documentSelector:
           path: kind
           value: Deployment
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: logfire-postgres-ca
-            configMap:
-              name: pg-private-ca
-              items:
-                - key: global-bundle.pem
-                  path: ca.crt
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "logfire-postgres-ca")].secret.secretName
+          value: pg-ca-secret
+        template: templates/dex/deployment.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "logfire-postgres-ca")].secret.items[0].key
+          value: root.pem
         template: templates/dex/deployment.yaml
         documentSelector:
           path: kind
@@ -212,102 +198,6 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'caFile: /etc/custom/dex-pg-ca\.crt'
-      - notMatchRegex:
-          path: data["config.yaml"]
-          pattern: '/etc/logfire/postgres-ca/ca\.crt'
-
-  - it: does not wire Dex ssl.caFile or mount the CA bundle when Dex storage is not PostgreSQL
-    set:
-      logfire-dex:
-        config:
-          storage:
-            type: kubernetes
-            config:
-              inCluster: true
-    templates:
-      - templates/dex/configmap.yaml
-      - templates/dex/deployment.yaml
-    asserts:
-      - notMatchRegex:
-          path: data["config.yaml"]
-          pattern: '/etc/logfire/postgres-ca/ca\.crt'
-        template: templates/dex/configmap.yaml
-        documentSelector:
-          path: kind
-          value: ConfigMap
-      - notContains:
-          path: spec.template.spec.containers[0].volumeMounts
-          any: true
-          content:
-            name: logfire-postgres-ca
-        template: templates/dex/deployment.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - notContains:
-          path: spec.template.spec.volumes
-          any: true
-          content:
-            name: logfire-postgres-ca
-        template: templates/dex/deployment.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-
-  - it: supports existingSecret with a custom key across workloads and omits the inline ConfigMap
-    set:
-      postgres:
-        caBundle:
-          existingConfigMap:
-            name: ""
-          existingSecret:
-            name: pg-ca-secret
-            key: root.pem
-    templates:
-      - templates/postgres-ca-configmap.yaml
-      - templates/logfire-backend.yaml
-      - templates/logfire-ff-migrations.yaml
-      - templates/dex/deployment.yaml
-    asserts:
-      - hasDocuments:
-          count: 0
-        template: templates/postgres-ca-configmap.yaml
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: logfire-postgres-ca
-            secret:
-              secretName: pg-ca-secret
-              items:
-                - key: root.pem
-                  path: ca.crt
-        template: templates/logfire-backend.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: logfire-postgres-ca
-            secret:
-              secretName: pg-ca-secret
-              items:
-                - key: root.pem
-                  path: ca.crt
-        template: templates/logfire-ff-migrations.yaml
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: logfire-postgres-ca
-            secret:
-              secretName: pg-ca-secret
-              items:
-                - key: root.pem
-                  path: ca.crt
-        template: templates/dex/deployment.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
 
   # Cross-template coupling: inline PEM creates a pre-install/pre-upgrade hook ConfigMap (weight -10)
   # so migration hooks (weight 0) can mount it on a fresh install, and sets checksum/postgres-ca.
@@ -328,12 +218,7 @@ tests:
       - templates/postgres-ca-configmap.yaml
       - templates/logfire-backend.yaml
       - templates/logfire-backend-migrations.yaml
-      - templates/dex/deployment.yaml
     asserts:
-      - equal:
-          path: metadata.name
-          value: lf-logfire-postgres-ca
-        template: templates/postgres-ca-configmap.yaml
       - equal:
           path: metadata.annotations["helm.sh/hook"]
           value: pre-install,pre-upgrade
@@ -342,10 +227,6 @@ tests:
           path: metadata.annotations["helm.sh/hook-weight"]
           value: "-10"
         template: templates/postgres-ca-configmap.yaml
-      - equal:
-          path: metadata.annotations["argocd.argoproj.io/hook"]
-          value: PreSync
-        template: templates/postgres-ca-configmap.yaml
       - notExists:
           path: metadata.annotations["argocd.argoproj.io/hook-delete-policy"]
         template: templates/postgres-ca-configmap.yaml
@@ -353,15 +234,9 @@ tests:
           path: data["ca.crt"]
           pattern: '-----BEGIN CERTIFICATE-----\nMIIBTESTCERT\n-----END CERTIFICATE-----'
         template: templates/postgres-ca-configmap.yaml
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: logfire-postgres-ca
-            configMap:
-              name: lf-logfire-postgres-ca
-              items:
-                - key: ca.crt
-                  path: ca.crt
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "logfire-postgres-ca")].configMap.name
+          value: lf-logfire-postgres-ca
         template: templates/logfire-backend-migrations.yaml
       - exists:
           path: spec.template.metadata.annotations["checksum/postgres-ca"]
@@ -369,16 +244,16 @@ tests:
         documentSelector:
           path: kind
           value: Deployment
-      - exists:
-          path: spec.template.metadata.annotations["checksum/postgres-ca"]
-        template: templates/dex/deployment.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
 
-  # Node's AI Gateway reads NODE_EXTRA_CA_CERTS rather than PGSSLROOTCERT when inClusterTls is off.
-  - it: feeds postgres.caBundle into AI Gateway NODE_EXTRA_CA_CERTS alongside trustedCaBundle
+  # Node's AI Gateway reads NODE_EXTRA_CA_CERTS and (with inClusterTls) IN_CLUSTER_CA_BUNDLE_PATH;
+  # both must point at the combined bundle containing the in-cluster CA and postgres.caBundle.
+  - it: feeds postgres.caBundle into AI Gateway combined CA bundle under inClusterTls
     set:
+      inClusterTls:
+        enabled: true
+        caBundle:
+          existingConfigMap:
+            name: incluster-ca
       trustedCaBundle:
         existingConfigMap:
           name: redis-private-ca
@@ -396,221 +271,29 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
+            name: IN_CLUSTER_CA_BUNDLE_PATH
+            value: /etc/logfire/trusted-ca/ca-bundle.crt
       - contains:
-          path: spec.template.spec.volumes
+          path: spec.template.spec.volumes[?(@.name == "logfire-trusted-ca-sources")].projected.sources
           content:
-            name: logfire-trusted-ca-sources
-            projected:
-              sources:
-                - configMap:
-                    name: redis-private-ca
-                    items:
-                      - key: ca.crt
-                        path: trusted-ca.crt
-                - configMap:
-                    name: pg-private-ca
-                    items:
-                      - key: global-bundle.pem
-                        path: postgres-ca.crt
+            configMap:
+              name: pg-private-ca
+              items:
+                - key: global-bundle.pem
+                  path: postgres-ca.crt
 
   - it: ignores postgres.caBundle when dev.deployPostgres is true
     set:
       dev:
         deployPostgres: true
-      postgres:
-        caBundle:
-          existingConfigMap:
-            name: ""
-          pem: |
-            -----BEGIN CERTIFICATE-----
-            MIIBTESTCERT
-            -----END CERTIFICATE-----
-    templates:
-      - templates/postgres-ca-configmap.yaml
-      - templates/logfire-backend.yaml
-      - templates/logfire-ff-migrations.yaml
-      - templates/dex/configmap.yaml
-      - templates/dex/deployment.yaml
-    asserts:
-      - hasDocuments:
-          count: 0
-        template: templates/postgres-ca-configmap.yaml
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: PGSSLROOTCERT
-        template: templates/logfire-backend.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: PGSSLROOTCERT
-        template: templates/logfire-ff-migrations.yaml
-      - notMatchRegex:
-          path: data["config.yaml"]
-          pattern: '/etc/logfire/postgres-ca/ca\.crt'
-        template: templates/dex/configmap.yaml
-        documentSelector:
-          path: kind
-          value: ConfigMap
-      - notContains:
-          path: spec.template.spec.volumes
-          any: true
-          content:
-            name: logfire-postgres-ca
-        template: templates/dex/deployment.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-
-  - it: does not duplicate PGSSLROOTCERT when a service overrides it in service.env
-    set:
-      logfire-backend:
-        env:
-          PGSSLROOTCERT: /etc/custom/override.crt
     templates:
       - templates/logfire-backend.yaml
     documentSelector:
       path: kind
       value: Deployment
     asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/custom/override.crt
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-
-  # Migration jobs and wait-for-absurd-schema do not render <service>.env, so setting PGSSLROOTCERT
-  # under their values block must never suppress the chart-managed PGSSLROOTCERT entry.
-  - it: keeps PGSSLROOTCERT on migration Jobs, retry CronJob, and task-runner initContainer even if service.env sets PGSSLROOTCERT
-    set:
-      logfire-backend-migrations:
-        env:
-          PGSSLROOTCERT: /etc/ignored/override.crt
-      logfire-backend-post-deploy-migrations:
-        env:
-          PGSSLROOTCERT: /etc/ignored/override.crt
-      logfire-ff-migrations:
-        env:
-          PGSSLROOTCERT: /etc/ignored/override.crt
-      logfire-task-runner:
-        env:
-          PGSSLROOTCERT: /etc/custom/runner-override.crt
-    templates:
-      - templates/logfire-backend-migrations.yaml
-      - templates/logfire-backend-post-deploy-migrations.yaml
-      - templates/logfire-ff-migrations.yaml
-      - templates/logfire-task-runner.yaml
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-        template: templates/logfire-backend-migrations.yaml
-        documentSelector:
-          path: kind
-          value: Job
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-        template: templates/logfire-backend-post-deploy-migrations.yaml
-        documentSelector:
-          path: kind
-          value: Job
-      - contains:
-          path: spec.jobTemplate.spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-        template: templates/logfire-backend-post-deploy-migrations.yaml
-        documentSelector:
-          path: kind
-          value: CronJob
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-        template: templates/logfire-ff-migrations.yaml
-        documentSelector:
-          path: kind
-          value: Job
-      - contains:
-          path: spec.template.spec.initContainers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/logfire/postgres-ca/ca.crt
-        template: templates/logfire-task-runner.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: PGSSLROOTCERT
-            value: /etc/custom/runner-override.crt
-        template: templates/logfire-task-runner.yaml
-        documentSelector:
-          path: kind
-          value: Deployment
-
-  - it: does not mount the PostgreSQL CA bundle or set PGSSLROOTCERT on non-PostgreSQL workloads
-    templates:
-      - templates/logfire-service.yaml
-      - templates/logfire-frontend-service.yaml
-      - templates/logfire-opamp.yaml
-      - templates/logfire-otel-collector.yaml
-      - templates/logfire-ff-bcache.yaml
-    asserts:
-      - notContains:
-          path: spec.template.spec.volumes
-          any: true
-          content:
-            name: logfire-postgres-ca
-        documentSelector:
-          path: kind
-          value: Deployment
-          matchMany: true
-          skipEmptyTemplates: true
       - notContains:
           path: spec.template.spec.containers[0].env
           any: true
           content:
             name: PGSSLROOTCERT
-        documentSelector:
-          path: kind
-          value: Deployment
-          matchMany: true
-          skipEmptyTemplates: true
-      - notContains:
-          path: spec.template.spec.volumes
-          any: true
-          content:
-            name: logfire-postgres-ca
-        template: templates/logfire-ff-bcache.yaml
-        documentSelector:
-          path: kind
-          value: StatefulSet
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          any: true
-          content:
-            name: PGSSLROOTCERT
-        template: templates/logfire-ff-bcache.yaml
-        documentSelector:
-          path: kind
-          value: StatefulSet

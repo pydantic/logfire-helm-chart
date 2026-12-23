@@ -506,13 +506,16 @@ postgres:
     # -- Set to true when the Secret also has a `postgresFFSessionDsn` key. See `postgres.ffSessionDsn`.
     ffSessionDsn: false
   # -- CA bundle (PEM) that verifies the PostgreSQL server certificate for external PostgreSQL
-  # instances signed by a private CA (for example, AWS RDS, Cloud SQL, or an internal PKI) when
-  # using `sslmode=verify-ca`, `sslmode=verify-full`, or `sslmode=require` with CA verification.
-  # Ignored when `dev.deployPostgres` is true. Provide at most one of `existingConfigMap.name`,
-  # `existingSecret.name`, or inline `pem`. Mounts `/etc/logfire/postgres-ca/ca.crt` and sets
-  # `PGSSLROOTCERT` on every PostgreSQL-connecting workload (including migration jobs and the
-  # task-runner init container), wires `storage.config.ssl.caFile` on `logfire-dex` when using
-  # PostgreSQL storage, and adds the bundle to `NODE_EXTRA_CA_CERTS` on `logfire-ai-gateway`.
+  # instances signed by a private CA (for example, AWS RDS, Cloud SQL, or an internal PKI).
+  # `sslmode=verify-ca` and `sslmode=verify-full` verify the server certificate across all
+  # workloads; setting `postgres.caBundle` also causes libpq and FusionFire workloads to verify
+  # under `sslmode=require`. Ignored when `dev.deployPostgres` is true. Provide at most one of
+  # `existingConfigMap.name`, `existingSecret.name`, or inline `pem`. Mounts
+  # `/etc/logfire/postgres-ca/ca.crt` and sets `PGSSLROOTCERT` on every PostgreSQL-connecting
+  # workload (including migration jobs and the task-runner init container), wires
+  # `storage.config.ssl.caFile` on `logfire-dex` when using PostgreSQL storage, and adds the bundle
+  # to `NODE_EXTRA_CA_CERTS` (and `IN_CLUSTER_CA_BUNDLE_PATH` when in-cluster TLS is enabled) on
+  # `logfire-ai-gateway`.
   caBundle:
     existingConfigMap:
       name: ""

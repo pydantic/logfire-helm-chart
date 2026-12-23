@@ -144,7 +144,7 @@
           {{- end }}
           {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
           - name: IN_CLUSTER_CA_BUNDLE_PATH
-            value: /etc/logfire/incluster-ca/ca.crt
+            value: {{ ternary "/etc/logfire/trusted-ca/ca-bundle.crt" "/etc/logfire/incluster-ca/ca.crt" (eq (include "logfire.postgres.caBundle.enabled" .) "true") }}
           {{- if not (include "logfire.trustedCa.enabled" (dict "ctx" . "serviceName" $serviceName)) }}
           - name: NODE_EXTRA_CA_CERTS
             value: /etc/logfire/incluster-ca/ca.crt

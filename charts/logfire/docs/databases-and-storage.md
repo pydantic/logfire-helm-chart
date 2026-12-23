@@ -33,7 +33,7 @@ The migration jobs, `logfire-ff-maintenance-scheduler`, and Dex then need a sess
 
 ### TLS and private CA certificates
 
-To verify the server certificate of an external PostgreSQL instance signed by a private CA (for example, AWS RDS, Cloud SQL, or an internal PKI), include `sslmode=verify-full` (or `sslmode=verify-ca`) in your DSNs, set `logfire-dex.config.storage.config.ssl.mode` to match, and configure `postgres.caBundle` with one of `existingConfigMap`, `existingSecret`, or inline `pem`:
+To verify the server certificate of an external PostgreSQL instance signed by a private CA (for example, AWS RDS, Cloud SQL, or an internal PKI), include `sslmode=verify-full` or `sslmode=verify-ca` in your DSNs (which verify the server certificate across all workloads; setting `postgres.caBundle` also causes libpq and FusionFire workloads to verify under `sslmode=require`), set `logfire-dex.config.storage.config.ssl.mode` to match, and configure `postgres.caBundle` with one of `existingConfigMap`, `existingSecret`, or inline `pem`:
 
 ```yaml
 postgres:
@@ -47,9 +47,9 @@ When `postgres.caBundle` is configured (and `dev.deployPostgres` is `false`), th
 
 * Mounts the CA bundle at `/etc/logfire/postgres-ca/ca.crt` and sets `PGSSLROOTCERT=/etc/logfire/postgres-ca/ca.crt` on every PostgreSQL-connecting workload, including the pre-upgrade and post-deploy migration Jobs and the `logfire-task-runner` startup wait container.
 * Sets `storage.config.ssl.caFile: /etc/logfire/postgres-ca/ca.crt` in `logfire-dex` when `logfire-dex.config.storage.type` is `postgres` (unless you set `ssl.caFile` explicitly).
-* Includes the bundle in `logfire-ai-gateway`'s `NODE_EXTRA_CA_CERTS` file. Note that when both `aiGateway.enabled` and `inClusterTls.enabled` are true, `logfire-ai-gateway` currently loads its PostgreSQL CA from `IN_CLUSTER_CA_BUNDLE_PATH` rather than `NODE_EXTRA_CA_CERTS`.
+* Includes the bundle in `logfire-ai-gateway`'s `NODE_EXTRA_CA_CERTS` file, and points `IN_CLUSTER_CA_BUNDLE_PATH` at the combined bundle when `inClusterTls.enabled` is `true`.
 
-Prefer `existingConfigMap` or `existingSecret` for GitOps deployments. When using inline `postgres.caBundle.pem`, the chart creates `<release>-postgres-ca` as a `pre-install,pre-upgrade` hook ConfigMap (weight `-10`) so migration hooks can mount it on a fresh install, and rolls long-running workloads automatically when the PEM changes.
+Prefer `existingConfigMap` or `existingSecret` for GitOps deployments. When using inline `postgres.caBundle.pem`, the chart creates `<release>-postgres-ca` as a `pre-install,pre-upgrade` hook ConfigMap (weight `-10`) so migration hooks can mount it on a fresh install, and rolls long-running workloads automatically when the PEM changes. Because that ConfigMap is a Helm hook (matching the chart-managed PostgreSQL DSN Secret), it is not rolled back by `helm rollback` and remains in the namespace after `helm uninstall`.
 
 ### Post-deploy migrations
 

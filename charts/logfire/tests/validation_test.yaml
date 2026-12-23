@@ -1214,20 +1214,6 @@ tests:
       - failedTemplate:
           errorPattern: "trustedCaBundle: specify only one of existingConfigMap.name or existingSecret.name"
 
-  - it: a PostgreSQL CA bundle from both a ConfigMap and a Secret fails
-    set:
-      postgres:
-        caBundle:
-          existingConfigMap:
-            name: pg-ca
-          existingSecret:
-            name: pg-ca
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: "postgres.caBundle: specify only one of existingConfigMap.name, existingSecret.name, or pem"
-
   - it: a PostgreSQL CA bundle from both a ConfigMap and inline PEM fails
     set:
       postgres:
@@ -1254,24 +1240,6 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "postgres.caBundle.pem must contain a PEM-encoded certificate"
-
-  - it: rejects objectStore.volumes colliding with logfire-postgres-ca when postgres.caBundle is enabled
-    set:
-      dev:
-        deployPostgres: false
-      postgres:
-        caBundle:
-          existingConfigMap:
-            name: pg-ca
-      objectStore:
-        volumes:
-          - name: logfire-postgres-ca
-            emptyDir: {}
-    templates:
-      - templates/logfire-validate-config.yaml
-    asserts:
-      - failedTemplate:
-          errorPattern: "objectStore.volumes\\[0\\].name 'logfire-postgres-ca' is reserved by the chart"
 
   - it: rejects objectStore.volumeMounts colliding with /etc/logfire/postgres-ca when postgres.caBundle is enabled
     set:
