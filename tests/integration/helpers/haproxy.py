@@ -18,7 +18,7 @@ import time
 import uuid
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -38,6 +38,7 @@ class Proxy:
     address: str
     upstream_requests: list[dict[str, str]]
     container_name: str = ""
+    listener_addresses: dict[str, str] = field(default_factory=dict)
 
     def logs(self) -> str:
         """Combined stdout and stderr from the running HAProxy container."""
@@ -47,12 +48,20 @@ class Proxy:
         return result.stdout + result.stderr
 
     def send(
-        self, path: str = "/", host: str | None = None, headers: Sequence[tuple[str, str]] = (), method: str = "GET"
+        self,
+        path: str = "/",
+        host: str | None = None,
+        headers: Sequence[tuple[str, str]] = (),
+        method: str = "GET",
+        *,
+        listener: str = "internal",
+        proxy_header: str = "",
     ) -> Reply:
         """One HTTP/1.0 request sent byte for byte, so that no client normalises the path or the headers."""
-        request = f"{method} {path} HTTP/1.0\r\n" + (f"Host: {host}\r\n" if host else "")
+        request = proxy_header + f"{method} {path} HTTP/1.0\r\n" + (f"Host: {host}\r\n" if host else "")
         request += "".join(f"{name}: {value}\r\n" for name, value in headers) + "\r\n"
-        address, port = self.address.rsplit(":", 1)
+        target = self.address if listener == "internal" else self.listener_addresses[listener]
+        address, port = target.rsplit(":", 1)
         with socket.create_connection((address, int(port)), timeout=10) as sock:
             sock.sendall(request.encode())
             data = b""
@@ -85,10 +94,24 @@ def render_config(values: dict | None) -> str:
     return yaml.safe_load(rendered)["data"]["haproxy.cfg"]
 
 
-def _against_stub(config: str, proxy_port: int, upstream_port: int) -> str:
-    """Bind the frontend to `proxy_port` and point every backend at the stub, keeping its Host rule."""
+def _alloc_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _against_stub(
+    config: str, proxy_port: int, upstream_port: int, extra_ports: dict[int, int] | None = None
+) -> str:
+    """Bind each HTTP frontend to a localhost port and point every backend at the stub, keeping its Host rule."""
     config = re.sub(r"(?ms)^(listen stats|resolvers kubernetes)\n.*?(?=^\S)", "", config)
-    config = re.sub(r"(?m)^(\s*)bind :8080(?: .*)?$", rf"\1bind 127.0.0.1:{proxy_port}", config)
+    port_map = {8080: proxy_port, **(extra_ports or {})}
+    for orig_port, mapped_port in port_map.items():
+        config = re.sub(
+            rf"(?m)^(\s*)bind :{orig_port}( accept-proxy)?(?: .*)?$",
+            lambda m, p=mapped_port: f"{m.group(1)}bind 127.0.0.1:{p}{m.group(2) or ''}",
+            config,
+        )
     head, *backends = re.split(r"(?m)^(?=backend )", config)
     stubbed = []
     for backend in backends:
@@ -121,16 +144,24 @@ def running_proxy(values: dict | None = None) -> Iterator[Proxy]:
 
     stub = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=stub.serve_forever, daemon=True).start()
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    rendered_cfg = render_config(values)
+    port = _alloc_port()
+    extra_ports: dict[int, int] = {}
+    listener_addresses: dict[str, str] = {"internal": f"127.0.0.1:{port}"}
+    for fe_name, key in (("http-public", "public"), ("http-private", "private")):
+        match = re.search(rf"(?ms)^frontend {fe_name}\n\s*bind :(\d+)", rendered_cfg)
+        if match:
+            orig_port = int(match.group(1))
+            mapped = _alloc_port()
+            extra_ports[orig_port] = mapped
+            listener_addresses[key] = f"127.0.0.1:{mapped}"
     image = yaml.safe_load((CHART / "values.yaml").read_text())["haproxy"]["image"]
     repository = image["repository"] if "/" in image["repository"] else f"docker.io/library/{image['repository']}"
     name = f"logfire-chart-test-haproxy-{uuid.uuid4().hex[:8]}"
     with tempfile.TemporaryDirectory() as directory:
         Path(directory).chmod(0o755)
         config = Path(directory) / "haproxy.cfg"
-        config.write_text(_against_stub(render_config(values), port, stub.server_address[1]))
+        config.write_text(_against_stub(rendered_cfg, port, stub.server_address[1], extra_ports))
         config.chmod(0o644)
         subprocess.run(
             ["docker", "run", "-d", "--name", name, "--network", "host",
@@ -139,15 +170,16 @@ def running_proxy(values: dict | None = None) -> Iterator[Proxy]:
         )
         try:
             deadline = time.monotonic() + 30
-            while True:
-                try:
-                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
-                    break
-                except OSError:
-                    output = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
-                    assert time.monotonic() < deadline, output.stdout + output.stderr
-                    time.sleep(0.2)
-            yield Proxy(f"127.0.0.1:{port}", requests, name)
+            for wait_port in (port, *extra_ports.values()):
+                while True:
+                    try:
+                        socket.create_connection(("127.0.0.1", wait_port), timeout=1).close()
+                        break
+                    except OSError:
+                        output = subprocess.run(["docker", "logs", name], capture_output=True, text=True)
+                        assert time.monotonic() < deadline, output.stdout + output.stderr
+                        time.sleep(0.2)
+            yield Proxy(f"127.0.0.1:{port}", requests, name, listener_addresses)
         finally:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=60)
             stub.shutdown()

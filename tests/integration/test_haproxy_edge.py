@@ -5,9 +5,10 @@ The chart's HAProxy runs in front of a stub upstream, and the tests send chosen 
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 import pytest
 from helpers.haproxy import Proxy, Reply, render_config, running_proxy
@@ -226,3 +227,110 @@ def test_short_link_paths_are_redacted_in_access_logs_including_mid_path_percent
             assert token not in logs, (path, logs)
         assert logs.count('"GET /l/[redacted] HTTP/1.0"') == 3, logs
         assert logs.count('"GET /ui-api/short-link/[redacted] HTTP/1.0"') == 2, logs
+
+
+def _upstream_headers(
+    proxy: Proxy, path: str, headers: Sequence[tuple[str, str]] = (), *, listener: str = "internal", proxy_header: str = ""
+) -> dict[str, str]:
+    assert proxy.send(path, APP, headers, listener=listener, proxy_header=proxy_header).status == 200
+    return proxy.upstream_requests[-1]
+
+
+def test_three_port_listener_isolation_normalizes_verified_client_ip_and_strips_spoofed_headers(default: Proxy) -> None:
+    # Default-off single-listener mode still emits X-Forwarded-For via defaults.
+    assert "x-forwarded-for" in _upstream_headers(default, "/v1/traces")
+
+    edge_token = "test-edge-token-256bit-value"
+    edge_digest = hashlib.sha256(edge_token.encode()).hexdigest().upper()
+    values = {**HOSTS, "haproxy": {"listeners": {"enabled": True, "public": {"edgeToken": {"sha256Digests": [edge_digest]}}}}}
+    with running_proxy(values) as proxy:
+        # Public :8081 rejects missing, wrong, and duplicate edge tokens (except /health) and accepts uppercase digests.
+        assert proxy.send("/v1/traces", APP, listener="public").status == 403
+        assert proxy.send("/v1/traces", APP, [("X-Logfire-Edge-Token", "wrong")], listener="public").status == 403
+        assert proxy.send("/v1/traces", APP, [("X-Logfire-Edge-Token", edge_token)] * 2, listener="public").status == 403
+        assert proxy.send("/health", APP, listener="public").status == 200
+
+        req = _upstream_headers(
+            proxy, "/v1/traces", [
+                ("X-Logfire-Edge-Token", edge_token), ("X-Forwarded-For", "192.0.2.10, 198.51.100.42"),
+                ("X-Logfire-Verified-Client-Ip", "203.0.113.9"), ("CF-Connecting-IP", "192.0.2.11"),
+                ("CF-IPCountry", "US"), ("Forwarded", "for=192.0.2.12"),
+                ("True-Client-IP", "192.0.2.13"), ("X-Client-IP", "192.0.2.14"),
+            ], listener="public",
+        )
+        assert req["x-logfire-verified-client-ip"] == "198.51.100.42"
+        for hdr in ("x-logfire-edge-token", "cf-connecting-ip", "cf-ipcountry", "forwarded", "true-client-ip", "x-client-ip"):
+            assert hdr not in req
+
+        for bad_xff in ([], [("X-Forwarded-For", "not-an-ip")]):
+            req = _upstream_headers(
+                proxy, "/v1/traces", [("X-Logfire-Edge-Token", edge_token), ("X-Logfire-Verified-Client-Ip", "203.0.113.9"), *bad_xff],
+                listener="public",
+            )
+            assert "x-logfire-verified-client-ip" not in req
+
+        # Private :8082 (default strip) deletes forwarding/verified-IP/edge headers without re-adding XFF.
+        priv = _upstream_headers(
+            proxy, "/v1/traces", [
+                ("X-Forwarded-For", "198.51.100.99"), ("X-Real-IP", "198.51.100.99"),
+                ("X-Logfire-Verified-Client-Ip", "198.51.100.99"), ("X-Logfire-Edge-Token", edge_token),
+                ("CF-Connecting-IP", "198.51.100.99"), ("Forwarded", "for=198.51.100.99"),
+            ], listener="private",
+        )
+        for hdr in ("x-forwarded-for", "x-real-ip", "x-logfire-verified-client-ip", "x-logfire-edge-token", "cf-connecting-ip", "forwarded"):
+            assert hdr not in priv
+
+        # Internal :8080 (default strip) removes spoofed verified-IP and edge headers.
+        internal = _upstream_headers(
+            proxy, "/v1/traces", [
+                ("X-Logfire-Verified-Client-Ip", "203.0.113.5"), ("X-Logfire-Edge-Token", edge_token),
+                ("CF-Connecting-IP", "203.0.113.5"), ("Forwarded", "for=203.0.113.5"),
+            ], listener="internal",
+        )
+        for hdr in ("x-logfire-verified-client-ip", "x-logfire-edge-token", "cf-connecting-ip", "forwarded"):
+            assert hdr not in internal
+
+
+def test_three_port_listeners_support_header_mode_proxy_protocol_src_and_internal_bridge() -> None:
+    assert "req.hdr_ip(X-Forwarded-For,-2)" in render_config(
+        {**HOSTS, "haproxy": {"listeners": {"enabled": True, "public": {"xffHopIndex": -2}}}}
+    )
+    edge_token = "root-exempt-token"
+    edge_digest = hashlib.sha256(edge_token.encode()).hexdigest()
+    values = {
+        "public": {**HOSTS["public"], "strictHost": True},
+        "haproxy": {
+            "listeners": {
+                "enabled": True,
+                "public": {
+                    "clientIpMode": "header", "headerName": "X-Real-IP",
+                    "edgeToken": {"sha256Digests": [edge_digest], "exemptPaths": ["/"]},
+                },
+                "private": {"clientIpMode": "src", "acceptProxy": True},
+                "internal": {"clientIpMode": "header", "headerName": "CF-Connecting-IP"},
+            }
+        },
+    }
+    with running_proxy(values) as proxy:
+        # Public header mode reads X-Real-IP before overwriting with peer src, honors "/" exemption, and allows logfire-service-public in strictHost.
+        pub = _upstream_headers(proxy, "/", [("X-Real-IP", "198.51.100.88")], listener="public")
+        assert pub["x-logfire-verified-client-ip"] == "198.51.100.88" and pub["x-real-ip"] == "127.0.0.1"
+        assert [proxy.send("/", h, listener="public").status for h in ("logfire-service-public.default.svc.cluster.local:8081", "other.example.com")] == [200, 421]
+        assert proxy.send("/v1/traces", APP, [("X-Real-IP", "198.51.100.88")], listener="public").status == 403
+        pub = _upstream_headers(
+            proxy, "/v1/traces", [("X-Logfire-Edge-Token", edge_token), ("X-Real-IP", "198.51.100.88")], listener="public"
+        )
+        assert pub["x-logfire-verified-client-ip"] == "198.51.100.88"
+
+        # Private :8082 with acceptProxy + src stamps PROXY peer IP and drops spoofed XFF.
+        priv = _upstream_headers(
+            proxy, "/v1/traces", [("X-Forwarded-For", "192.0.2.4"), ("X-Logfire-Verified-Client-Ip", "192.0.2.9")],
+            listener="private", proxy_header="PROXY TCP4 203.0.113.77 127.0.0.1 45678 443\r\n",
+        )
+        assert priv["x-logfire-verified-client-ip"] == "203.0.113.77" and priv["x-forwarded-for"] == "203.0.113.77"
+
+        # Internal :8080 header bridge accepts a single IP and fails closed on commas or duplicate headers.
+        bridge = _upstream_headers(proxy, "/", [("CF-Connecting-IP", "192.0.2.55")], listener="internal")
+        assert bridge["x-logfire-verified-client-ip"] == "192.0.2.55" and "cf-connecting-ip" not in bridge
+        for bad in ([("CF-Connecting-IP", "192.0.2.55, 198.51.100.1")], [("CF-Connecting-IP", "192.0.2.55"), ("CF-Connecting-IP", "198.51.100.1")]):
+            assert "x-logfire-verified-client-ip" not in _upstream_headers(proxy, "/", bad, listener="internal")

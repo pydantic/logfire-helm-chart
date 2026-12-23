@@ -1,3 +1,23 @@
+{{- /* Fail unless .val is an integer within [.min, .max]. */ -}}
+{{- define "logfire.validateIntRange" -}}
+{{- $raw := .val -}}
+{{- if or (kindIs "invalid" $raw) (kindIs "bool" $raw) (kindIs "string" $raw) (kindIs "map" $raw) (kindIs "slice" $raw) -}}
+  {{- fail (printf "%s must be an integer between %d and %d, got %v." .path .min .max $raw) -}}
+{{- end -}}
+{{- $n := int $raw -}}
+{{- if or (ne (float64 $n) (float64 $raw)) (lt $n .min) (gt $n .max) -}}
+  {{- fail (printf "%s must be an integer between %d and %d, got %v." .path .min .max $raw) -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* Fail unless .val is a valid HTTP header name (no spaces, newlines, or control chars). */ -}}
+{{- define "logfire.validateHttpHeader" -}}
+{{- $hdr := toString .val -}}
+{{- if not (regexMatch "^[A-Za-z0-9][A-Za-z0-9-]*$" $hdr) -}}
+  {{- fail (printf "%s must be a valid HTTP header name, got %q." .path $hdr) -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 Fail with a clear message when required values are missing or inconsistent. The checks run in
 order, so the first failing check names the error.
@@ -547,6 +567,117 @@ fails. */ -}}
 {{- if and (include "logfire.grpcIngest.enabled" . | eq "true") (include "logfire.inClusterTls.enabled" . | eq "true") -}}
   {{- if eq (int $values.inClusterTls.httpsPort) (int (include "logfire.grpcIngest.haproxyPort" .)) -}}
     {{- fail (printf "inClusterTls.httpsPort must not be %s when grpcIngest.enabled is true: that port is reserved for the OTLP/gRPC listener on logfire-service." (include "logfire.grpcIngest.haproxyPort" .)) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* Opt-in 3-port HAProxy listener isolation validation (ports, modes, headers, digests). */ -}}
+{{- if include "logfire.haproxy.listeners.enabled" . | eq "true" -}}
+  {{- $hListeners := dig "listeners" (dict) ($values.haproxy | default dict) -}}
+  {{- $verifiedHdr := "X-Logfire-Verified-Client-Ip" -}}
+  {{- range $idx, $hdr := get $hListeners "stripHeaders" | default list -}}
+    {{- include "logfire.validateHttpHeader" (dict "path" (printf "haproxy.listeners.stripHeaders[%d]" $idx) "val" $hdr) -}}
+  {{- end -}}
+  {{- $edgeTok := dig "public" "edgeToken" (dict) $hListeners -}}
+  {{- $edgeTokHdr := get $edgeTok "headerName" | default "" | toString -}}
+  {{- if $edgeTokHdr -}}
+    {{- include "logfire.validateHttpHeader" (dict "path" "haproxy.listeners.public.edgeToken.headerName" "val" $edgeTokHdr) -}}
+    {{- if eq (lower $edgeTokHdr) (lower $verifiedHdr) -}}
+      {{- fail (printf "haproxy.listeners.public.edgeToken.headerName %q must not equal %q." $edgeTokHdr $verifiedHdr) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $reservedPorts := list 8080 8181 -}}
+  {{- if include "logfire.inClusterTls.enabled" . | eq "true" -}}
+    {{- $reservedPorts = append $reservedPorts (int $values.inClusterTls.httpsPort) -}}
+  {{- end -}}
+  {{- if include "logfire.grpcIngest.enabled" . | eq "true" -}}
+    {{- $reservedPorts = append $reservedPorts (int (include "logfire.grpcIngest.haproxyPort" .)) -}}
+  {{- end -}}
+  {{- $pubEnabled := include "logfire.haproxy.listeners.publicEnabled" . | eq "true" -}}
+  {{- $privEnabled := include "logfire.haproxy.listeners.privateEnabled" . | eq "true" -}}
+  {{- $pubPort := 0 -}}
+  {{- if $pubEnabled -}}
+    {{- $pubCfg := get $hListeners "public" | default dict -}}
+    {{- $rawPubPort := 8081 -}}
+    {{- if hasKey $pubCfg "port" -}}
+      {{- $rawPubPort = index $pubCfg "port" -}}
+    {{- end -}}
+    {{- include "logfire.validateIntRange" (dict "path" "haproxy.listeners.public.port" "val" $rawPubPort "min" 1 "max" 65535) -}}
+    {{- $pubPort = int $rawPubPort -}}
+    {{- if has $pubPort $reservedPorts -}}
+      {{- fail (printf "haproxy.listeners.public.port %d collides with an existing logfire-service listener port (%v). Choose a distinct port." $pubPort $reservedPorts) -}}
+    {{- end -}}
+    {{- $pubMode := get $pubCfg "clientIpMode" | default "xff" | toString -}}
+    {{- if not (has $pubMode (list "xff" "header" "src")) -}}
+      {{- fail (printf "haproxy.listeners.public.clientIpMode must be one of xff, header, or src, got %q." $pubMode) -}}
+    {{- end -}}
+    {{- if eq $pubMode "xff" -}}
+      {{- $rawHop := -1 -}}
+      {{- if hasKey $pubCfg "xffHopIndex" -}}
+        {{- $rawHop = index $pubCfg "xffHopIndex" -}}
+      {{- end -}}
+      {{- include "logfire.validateIntRange" (dict "path" "haproxy.listeners.public.xffHopIndex" "val" $rawHop "min" -10 "max" -1) -}}
+    {{- end -}}
+    {{- if eq $pubMode "header" -}}
+      {{- $pubHdr := get $pubCfg "headerName" | default "" | toString -}}
+      {{- include "logfire.validateHttpHeader" (dict "path" "haproxy.listeners.public.headerName" "val" $pubHdr) -}}
+      {{- if eq (lower $pubHdr) (lower $verifiedHdr) -}}
+        {{- fail (printf "haproxy.listeners.public.headerName %q must not equal %q." $pubHdr $verifiedHdr) -}}
+      {{- end -}}
+      {{- if and $edgeTokHdr (eq (lower $edgeTokHdr) (lower $pubHdr)) -}}
+        {{- fail (printf "haproxy.listeners.public.edgeToken.headerName %q must not equal haproxy.listeners.public.headerName %q." $edgeTokHdr $pubHdr) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- $edgeTokDigests := get $edgeTok "sha256Digests" | default list -}}
+    {{- if and $edgeTokDigests (not $edgeTokHdr) -}}
+      {{- fail "haproxy.listeners.public.edgeToken.headerName is required when sha256Digests is non-empty." -}}
+    {{- end -}}
+    {{- range $idx, $digest := $edgeTokDigests -}}
+      {{- if not (regexMatch "^[a-fA-F0-9]{64}$" (toString $digest)) -}}
+        {{- fail (printf "haproxy.listeners.public.edgeToken.sha256Digests[%d] must be a 64-character hex SHA-256 digest, got %q." $idx $digest) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- range $idx, $epath := get $edgeTok "exemptPaths" | default list -}}
+      {{- if not (regexMatch "^/[A-Za-z0-9._/~-]*$" (toString $epath)) -}}
+        {{- fail (printf "haproxy.listeners.public.edgeToken.exemptPaths[%d] must be a valid path starting with '/', got %q." $idx $epath) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if include "logfire.haproxy.listeners.publicServiceEnabled" . | eq "true" -}}
+      {{- $pubSvcName := include "logfire.haproxy.listeners.publicServiceName" . -}}
+      {{- if or (not (regexMatch "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$" $pubSvcName)) (eq $pubSvcName "logfire-service") -}}
+        {{- fail (printf "haproxy.listeners.public.service.name must be a valid Kubernetes Service name distinct from 'logfire-service', got %q." $pubSvcName) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if $privEnabled -}}
+    {{- $privCfg := get $hListeners "private" | default dict -}}
+    {{- $rawPrivPort := 8082 -}}
+    {{- if hasKey $privCfg "port" -}}
+      {{- $rawPrivPort = index $privCfg "port" -}}
+    {{- end -}}
+    {{- include "logfire.validateIntRange" (dict "path" "haproxy.listeners.private.port" "val" $rawPrivPort "min" 1 "max" 65535) -}}
+    {{- $privPort := int $rawPrivPort -}}
+    {{- if has $privPort $reservedPorts -}}
+      {{- fail (printf "haproxy.listeners.private.port %d collides with an existing logfire-service listener port (%v). Choose a distinct port." $privPort $reservedPorts) -}}
+    {{- end -}}
+    {{- if and $pubEnabled (eq $privPort $pubPort) -}}
+      {{- fail (printf "haproxy.listeners.private.port %d must not equal haproxy.listeners.public.port %d." $privPort $pubPort) -}}
+    {{- end -}}
+    {{- $privMode := get $privCfg "clientIpMode" | default "strip" | toString -}}
+    {{- if not (has $privMode (list "strip" "src")) -}}
+      {{- fail (printf "haproxy.listeners.private.clientIpMode must be one of strip or src, got %q." $privMode) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $intCfg := get $hListeners "internal" | default dict -}}
+  {{- $intMode := get $intCfg "clientIpMode" | default "strip" | toString -}}
+  {{- if not (has $intMode (list "strip" "header")) -}}
+    {{- fail (printf "haproxy.listeners.internal.clientIpMode must be one of strip or header, got %q." $intMode) -}}
+  {{- end -}}
+  {{- if eq $intMode "header" -}}
+    {{- $intHdr := get $intCfg "headerName" | default "" | toString -}}
+    {{- include "logfire.validateHttpHeader" (dict "path" "haproxy.listeners.internal.headerName" "val" $intHdr) -}}
+    {{- if eq (lower $intHdr) (lower $verifiedHdr) -}}
+      {{- fail (printf "haproxy.listeners.internal.headerName %q must not equal %q." $intHdr $verifiedHdr) -}}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 

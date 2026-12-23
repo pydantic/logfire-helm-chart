@@ -366,3 +366,291 @@ element, so route matches must name each service in full.
   "opentelemetry.proto.collector.metrics.v1.MetricsService"
 | toJson -}}
 {{- end -}}
+
+{{/*
+Opt-in 3-port HAProxy listener isolation (`haproxy.listeners.*`).
+Default is disabled (`false`), keeping existing single-listener rendering identical.
+*/}}
+{{- define "logfire.haproxy.listeners.enabled" -}}
+{{- dig "listeners" "enabled" false (.Values.haproxy | default dict) -}}
+{{- end -}}
+
+{{- define "logfire.haproxy.listeners.publicEnabled" -}}
+{{- and (include "logfire.haproxy.listeners.enabled" . | eq "true") (dig "listeners" "public" "enabled" true (.Values.haproxy | default dict)) -}}
+{{- end -}}
+
+{{- define "logfire.haproxy.listeners.privateEnabled" -}}
+{{- and (include "logfire.haproxy.listeners.enabled" . | eq "true") (dig "listeners" "private" "enabled" true (.Values.haproxy | default dict)) -}}
+{{- end -}}
+
+{{- define "logfire.haproxy.listeners.publicPort" -}}
+{{- int (dig "listeners" "public" "port" 8081 (.Values.haproxy | default dict)) -}}
+{{- end -}}
+
+{{- define "logfire.haproxy.listeners.privatePort" -}}
+{{- int (dig "listeners" "private" "port" 8082 (.Values.haproxy | default dict)) -}}
+{{- end -}}
+
+{{- define "logfire.haproxy.listeners.publicServiceEnabled" -}}
+{{- and (include "logfire.haproxy.listeners.publicEnabled" . | eq "true") (dig "listeners" "public" "service" "enabled" true (.Values.haproxy | default dict)) -}}
+{{- end -}}
+
+{{- define "logfire.haproxy.listeners.publicServiceName" -}}
+{{- dig "listeners" "public" "service" "name" "logfire-service-public" (.Values.haproxy | default dict) -}}
+{{- end -}}
+
+{{/*
+Target Kubernetes Service name and port for chart-managed Ingress and Gateway HTTPRoutes
+as JSON `{"serviceName": ..., "port": ...}`.
+When 3-port listener isolation and its public listener are enabled, public Ingress/HTTPRoute
+traffic targets the isolated public listener (and dedicated public Service when enabled);
+otherwise it targets `logfire-service` on `8080` (or `inClusterTls.httpsPort`).
+*/}}
+{{- define "logfire.haproxy.httpBackend" -}}
+{{- if (include "logfire.haproxy.listeners.publicEnabled" . | eq "true") -}}
+  {{- $svcName := ternary (include "logfire.haproxy.listeners.publicServiceName" .) "logfire-service" (include "logfire.haproxy.listeners.publicServiceEnabled" . | eq "true") -}}
+  {{- dict "serviceName" $svcName "port" (int (include "logfire.haproxy.listeners.publicPort" .)) | toJson -}}
+{{- else -}}
+  {{- $port := ternary (int .Values.inClusterTls.httpsPort) 8080 (include "logfire.inClusterTls.enabled" . | eq "true") -}}
+  {{- dict "serviceName" "logfire-service" "port" $port | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Emit deduplicated `http-request del-header <name>` lines (case-insensitive deduplication).
+Input: list of header names.
+*/}}
+{{- define "logfire.haproxy.delHeaders" -}}
+{{- $seen := dict -}}
+{{- range . -}}
+  {{- $hdr := toString . | trim -}}
+  {{- $key := lower $hdr -}}
+  {{- if and $hdr (not (hasKey $seen $key)) -}}
+    {{- $_ := set $seen $key true }}
+http-request del-header {{ $hdr }}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Emit per-listener HAProxy header stripping, optional edge-token verification, and
+`X-Logfire-Verified-Client-Ip` normalization rules.
+Input: dict "ctx" <root> "listener" ("internal" | "public" | "private").
+*/}}
+{{- define "logfire.haproxy.listenerRules" -}}
+{{- $listeners := dig "listeners" (dict) (.ctx.Values.haproxy | default dict) -}}
+{{- $listener := .listener -}}
+{{- $verifiedHdr := "X-Logfire-Verified-Client-Ip" -}}
+{{- $edgeTokenCfg := dig "public" "edgeToken" (dict) $listeners -}}
+{{- $edgeTokenHdr := get $edgeTokenCfg "headerName" | default "" -}}
+{{- $lcfg := get $listeners $listener | default dict -}}
+{{- $mode := get $lcfg "clientIpMode" | default (ternary "xff" "strip" (eq $listener "public")) -}}
+{{- $stripList := list -}}
+{{- if eq $listener "public" -}}
+  {{- $digests := get $edgeTokenCfg "sha256Digests" | default list -}}
+  {{- if $digests -}}
+    {{- $exemptPaths := get $edgeTokenCfg "exemptPaths" | default list -}}
+    {{- $lowerDigests := list -}}
+    {{- range $digests -}}
+      {{- $lowerDigests = append $lowerDigests (lower (toString .)) -}}
+    {{- end }}
+# Verify shared edge token by SHA-256 digest before stripping the header.
+{{- if $exemptPaths }}
+acl edge_token_exempt path -m str {{ join " " $exemptPaths }}
+{{- end }}
+acl edge_token_single req.fhdr_cnt({{ $edgeTokenHdr }}) eq 1
+acl edge_token_valid req.fhdr({{ $edgeTokenHdr }}),sha2(256),hex,lower -m str {{ join " " $lowerDigests }}
+http-request set-var(txn.edge_token_ok) bool(true) if edge_token_single edge_token_valid
+http-request return status 403 content-type text/plain hdr Cache-Control no-store string "Forbidden\n" if{{ if $exemptPaths }} !edge_token_exempt{{ end }} !{ var(txn.edge_token_ok) -m bool }
+  {{- end -}}
+{{- end -}}
+{{- if eq $mode "xff" }}
+http-request set-var(txn.verified_client_ip) req.hdr_ip(X-Forwarded-For,{{ int (get $lcfg "xffHopIndex" | default -1) }})
+{{- else if eq $mode "header" -}}
+  {{- $srcHdr := get $lcfg "headerName" | default "" }}
+http-request set-var(txn.verified_client_ip) req.hdr_ip({{ $srcHdr }}) if { req.fhdr_cnt({{ $srcHdr }}) eq 1 } !{ req.fhdr({{ $srcHdr }}) -m sub , }
+{{- else if eq $mode "src" }}
+http-request set-var(txn.verified_client_ip) src
+  {{- $stripList = append $stripList "X-Forwarded-For" -}}
+{{- else if eq $listener "private" -}}
+  {{- $stripList = concat $stripList (list "X-Forwarded-For" "X-Real-IP") -}}
+{{- end -}}
+{{- $stripList = concat $stripList (list $verifiedHdr $edgeTokenHdr) (get $listeners "stripHeaders" | default list) -}}
+{{- include "logfire.haproxy.delHeaders" $stripList }}
+{{- if ne $mode "strip" }}
+http-request set-header {{ $verifiedHdr }} %[var(txn.verified_client_ip)] if { var(txn.verified_client_ip) -m found }
+{{- end -}}
+{{- end -}}
+
+{{/*
+Shared HAProxy HTTP frontend body (logging, redaction, intake guard, strictHost, WebSocket,
+Location rewrite, CORS, and backend routing). Used by `http-in` and, when 3-port listener
+isolation is enabled, by `http-public` and `http-private` with zero drift.
+Input: dict "ctx" <root> "listener" <"" | "internal" | "public" | "private">.
+*/}}
+{{- define "logfire.haproxy.httpFrontendBody" -}}
+{{- $ctx := .ctx -}}
+{{- $listener := .listener | default "" -}}
+{{- $haproxy := $ctx.Values.haproxy | default dict -}}
+{{- $accessLogSampling := "1:1000" -}}
+{{- if hasKey $haproxy "accessLogSampling" -}}
+  {{- $accessLogSampling = get $haproxy "accessLogSampling" | default "" | toString -}}
+{{- end -}}
+{{- $aiGatewayEnabled := include "logfire.aiGateway.enabled" $ctx -}}
+{{- $aiGatewayProxyTimeout := include "logfire.aiGateway.proxyTimeout" $ctx -}}
+{{- $remoteMcpEnabled := include "logfire.mcp.enabled" $ctx -}}
+{{- $fleetEnabled := include "logfire.fleet.enabled" $ctx | eq "true" -}}
+{{- $intakeHosts := (include "logfire.intake_hostnames" $ctx | fromJson).hosts -}}
+{{- $strictHost := (($ctx.Values.public | default dict).strictHost | default false) -}}
+{{- $listedHosts := (include "logfire.frontend_hostnames" $ctx | fromJson).hosts -}}
+{{- $includeXRealIp := or (ne $listener "private") (eq (dig "listeners" "private" "clientIpMode" "strip" $haproxy) "src") -}}
+{{- if $accessLogSampling }}
+log stdout sample {{ $accessLogSampling }} local0 info warning
+log stdout local0 err
+option log-separate-errors
+{{- else }}
+log stdout local0 info
+{{- end }}
+log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs \"%HM %[var(txn.log_path)] %HV\""
+option http-keep-alive
+no option httpclose
+timeout http-keep-alive {{ $ctx.Values.keepAliveTimeout }}
+timeout client {{ ternary $aiGatewayProxyTimeout "120s" (not (empty $aiGatewayEnabled)) }}
+# URLs can contain credentials, so the log has no query string and no long path segment. A
+# capability token is at least 36 characters, except for the 10-character short link code.
+# `%HPO` applies the HAProxy log escaping. A comma in the pattern splits the converter arguments.
+http-request set-var-fmt(txn.log_path) "%HPO"
+http-request set-var(txn.log_path) var(txn.log_path),regsub('/[^/]{20}[^/]*','/[redacted]','g') if { path_len ge 21 }
+http-request set-var-fmt(txn.log_path) "/l/[redacted]" if { path_beg /l/ } or { path -m sub % } { path,url_dec -m beg /l/ }
+http-request set-var-fmt(txn.log_path) "/ui-api/short-link/[redacted]" if { path_beg /ui-api/short-link/ } or { path -m sub % } { path,url_dec -m beg /ui-api/short-link/ }
+# Always derive X-Forwarded-Host from the request Host so clients cannot spoof it.
+http-request set-header X-Forwarded-Host %[req.hdr(Host)]
+{{- if $listener }}
+{{- include "logfire.haproxy.listenerRules" (dict "ctx" $ctx "listener" $listener) }}
+{{- end }}
+{{- if $includeXRealIp }}
+http-request set-header X-Real-IP %[src]
+{{- end }}
+{{- if or $intakeHosts $strictHost }}
+http-request set-var-fmt(txn.host) "%[req.hdr(Host),lower]"
+{{- end }}
+{{- if $intakeHosts }}
+
+# Intake guard. A request for an ingest-only hostname gets 404 unless its raw path is exactly an
+# intake path, because ingress controllers differ in how they match and normalize paths. The host
+# is compared without case, a trailing dot, or a port.
+acl intake_request var(txn.host) -m reg ^{{ include "logfire.host_regex" $intakeHosts }}\.?(:.*)?$
+acl intake_path path -m str {{ include "logfire.intake_paths" $ctx }}
+http-request return status 404 content-type text/plain hdr Cache-Control no-store string "Not Found: this host serves only telemetry intake.\n" if intake_request !intake_path
+{{- end }}
+
+# Backend paths. The path of each backend, for strict host checks and routing below.
+acl path_ingest path -i /v1/traces /v1/metrics /v1/logs /v1/firehose/logs /v1/firehose/metrics /v1/csp/logs /v1development/profiles
+acl path_query_v2 path /v2/query
+acl path_dex path_beg /auth-api
+acl path_backend path_beg -i /ui-api/ /v1/ /api/
+acl path_backend path_beg /.well-known/oauth-authorization-server /.well-known/openid-configuration
+acl path_backend path -i /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/ /.well-known/oauth-protected-resource/v1
+acl path_backend path_beg /integrations/
+acl path_backend path /.well-known/passkey-endpoints /.well-known/oauth-client/logfire-cli
+{{- if $aiGatewayEnabled }}
+acl path_ai_gateway path /proxy
+acl path_ai_gateway path_beg /proxy/
+acl path_ai_gateway path /.well-known/oauth-protected-resource/proxy
+acl path_ai_gateway path_beg /.well-known/oauth-protected-resource/proxy/
+{{- end }}
+{{- if $fleetEnabled }}
+acl path_opamp path /v1/opamp
+{{- end }}
+{{- if $remoteMcpEnabled }}
+acl path_remote_mcp path /mcp
+acl path_remote_mcp path_beg /mcp/
+acl path_remote_mcp path /.well-known/oauth-protected-resource/mcp
+acl path_remote_mcp path_beg /.well-known/oauth-protected-resource/mcp/
+{{- end }}
+
+{{- if $strictHost }}
+
+# Strict host enforcement. The UI answers 421 unless Host is a listed UI hostname or internal
+# (the service name, an IP address, localhost, or empty). Matching is exact and ignores case.
+acl hv_host_ok var(txn.host) -m str {{ join " " $listedHosts }}
+acl hv_host_ok var(txn.host) -m reg ^logfire-service(\.{{ regexQuoteMeta $ctx.Release.Namespace }}(\.svc(\.{{ regexQuoteMeta ($ctx.Values.clusterDomain | default "cluster.local") }})?)?)?\.?(:[0-9]+)?$
+{{- if include "logfire.haproxy.listeners.publicServiceEnabled" $ctx | eq "true" }}
+acl hv_host_ok var(txn.host) -m reg ^{{ regexQuoteMeta (include "logfire.haproxy.listeners.publicServiceName" $ctx) }}(\.{{ regexQuoteMeta $ctx.Release.Namespace }}(\.svc(\.{{ regexQuoteMeta ($ctx.Values.clusterDomain | default "cluster.local") }})?)?)?\.?(:[0-9]+)?$
+{{- end }}
+acl hv_host_ok var(txn.host) -m reg ^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$
+acl hv_host_ok var(txn.host) -m reg ^\[[0-9a-f:.]+\](:[0-9]+)?$
+acl hv_host_ok var(txn.host) -m reg ^localhost(:[0-9]+)?$
+acl hv_host_ok var(txn.host) -m len 0
+
+# The UI is the static frontend, `/ui-api` and `/auth-api`. A path that another backend owns, and
+# `/health`, answer on any host. Other layers decode the path and resolve dot-segments, so a
+# `/ui-api/` path in another case or encoded, and a path with a `.` or `..` segment or a `%00`,
+# is checked as the UI.
+acl hv_hidden_ui path,url_dec -i -m beg /ui-api/
+acl hv_hidden_ui path,url_dec -m reg (^|/)\.\.?(/|$)
+acl hv_hidden_ui path -m sub %00
+http-request set-var(txn.hv_ui) bool(true) if path_dex or hv_hidden_ui
+http-request set-var(txn.hv_ui) bool(true) if !path_ingest !path_query_v2 !path_backend{{ if $aiGatewayEnabled }} !path_ai_gateway{{ end }}{{ if $remoteMcpEnabled }} !path_remote_mcp{{ end }}{{ if $fleetEnabled }} !path_opamp{{ end }} !{ path /health }
+acl hv_ui var(txn.hv_ui) -m bool
+http-request return status 421 content-type text/plain hdr Cache-Control no-store string "Misdirected Request: this host does not serve the Logfire UI.\n" if !hv_host_ok hv_ui
+{{- end }}
+
+# Handle WebSocket upgrade headers
+acl is_websocket hdr(Upgrade) -i WebSocket
+http-request set-header Connection Upgrade if is_websocket
+
+{{- /* The upstream names are the `serviceName` of each backend below. */}}
+{{- $upstreamServices := list "logfire-backend" "logfire-frontend-service" "logfire-dex" "logfire-ff-ingest" "logfire-ff-query-api" "logfire-ai-gateway" "logfire-remote-mcp" }}
+{{- if $fleetEnabled }}
+{{- $upstreamServices = append $upstreamServices "logfire-opamp" }}
+{{- end }}
+
+# HAProxy sends each upstream `<service>.<namespace>.svc.<clusterDomain>` as Host, and a service
+# may put that name in a redirect. Keep only the path and query, so the browser stays on the host
+# it asked. Only Logfire's own services are rewritten. `fhdr` reads the whole line, because a
+# comma in the query of another host's URL would otherwise split it. A path that starts with `//`
+# or `/\`, or with a control character such as a tab, is left alone: a browser would read the
+# rewritten value as another host.
+acl has_location res.hdr(Location) -m found
+acl location_in_cluster res.fhdr(Location) -i -m reg ^https?://({{ join "|" $upstreamServices }})\.{{ regexQuoteMeta $ctx.Release.Namespace }}\.svc(\.{{ regexQuoteMeta ($ctx.Values.clusterDomain | default "cluster.local") }})?(:[0-9]+)?(/([^/\\\\[:cntrl:]]|$)|\?|$)
+http-response replace-header Location (?i)^https?://[^/?]*(/.*)$ \1 if has_location location_in_cluster
+http-response replace-header Location (?i)^https?://[^/?]*(\?.*)?$ /\1 if has_location location_in_cluster
+
+# CORS. Every public UI URL is an allowed origin (exact match only).
+acl has_origin req.hdr(Origin) -m found
+acl is_options method OPTIONS
+acl cors_path path -i /v1/traces /v1/metrics /v1/logs /v1development/profiles
+acl cors_path path_beg -i /ui-api/ /v1/ /api/
+acl is_allowed_origin req.hdr(Origin) -i -m str {{ include "logfire.all_urls" $ctx }}
+http-request set-var(txn.origin) req.hdr(Origin) if has_origin is_allowed_origin
+http-request set-var(txn.is_origin_allowed) bool(true) if has_origin is_allowed_origin
+
+# A browser reads `*` literally when a request has credentials, so the preflight lists the
+# methods and request headers that clients send cross-origin and allows credentials. The
+# preflight comes after strict host checks, so it gets the same answer as the request.
+http-request return status 204 hdr "Access-Control-Allow-Origin" "%[req.hdr(Origin)]" hdr "Access-Control-Allow-Credentials" "true" hdr "Vary" "Origin" hdr "Access-Control-Allow-Methods" "GET,HEAD,POST,PUT,PATCH,DELETE" hdr "Access-Control-Allow-Headers" "Authorization,Content-type,X-Logfire-Context,If-None-Match,Content-Encoding,X-PostHog-Session-Id" hdr "Access-Control-Max-Age" "1728000" if has_origin is_options is_allowed_origin cors_path
+
+http-response set-header Access-Control-Allow-Origin "%[var(txn.origin)]" if { var(txn.is_origin_allowed) -m bool }
+http-response add-header Vary Origin unless { res.hdr(Vary) -i -m str Origin }
+{{- if $accessLogSampling }}
+# Elevate 4xx responses (including HAProxy-generated 404/421) to err so they bypass info sampling.
+http-after-response set-log-level err if { status 400:499 }
+{{- end }}
+
+use_backend logfire-ingest if path_ingest
+use_backend logfire-ff-query-api if path_query_v2
+use_backend logfire-dex if path_dex
+{{- if $fleetEnabled }}
+use_backend logfire-opamp if path_opamp
+{{- end }}
+{{- if $aiGatewayEnabled }}
+use_backend logfire-ai-gateway if path_ai_gateway
+{{- end }}
+{{- if $remoteMcpEnabled }}
+use_backend logfire-remote-mcp if path_remote_mcp
+{{- end }}
+use_backend logfire-backend if path_backend
+
+default_backend logfire-frontend
+{{- end -}}

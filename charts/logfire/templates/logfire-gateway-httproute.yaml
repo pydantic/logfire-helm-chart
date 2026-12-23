@@ -18,10 +18,9 @@ metadata:
 spec:
   parentRefs:
     {{- include "logfire.gateway_parent_refs" (dict "ctx" . "hosts" $hosts) | trim | nindent 4 }}
-  {{- $backendPort := 8080 -}}
-  {{- if (include "logfire.inClusterTls.enabled" . | eq "true") -}}
-  {{- $backendPort = .Values.inClusterTls.httpsPort -}}
-  {{- end -}}
+  {{- $httpBackend := include "logfire.haproxy.httpBackend" . | fromJson -}}
+  {{- $backendService := $httpBackend.serviceName -}}
+  {{- $backendPort := int $httpBackend.port -}}
   {{- if $hasHosts }}
   hostnames:
     {{- toYaml $hosts | nindent 4 }}
@@ -79,7 +78,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       backendRefs:
-        - name: logfire-service
+        - name: {{ $backendService }}
           port: {{ $backendPort }}
       {{- with .Values.gateway.timeouts }}
       timeouts:

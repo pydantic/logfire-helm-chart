@@ -9,10 +9,14 @@
 {{- $defaultPrivateKeyAlgorithm := dig "certs" "certManager" "privateKey" "algorithm" "RSA" .Values.inClusterTls -}}
 {{- $defaultPrivateKeySize := dig "certs" "certManager" "privateKey" "size" 2048 .Values.inClusterTls -}}
 
+{{- $logfireServiceExtraNames := list -}}
+{{- if (include "logfire.haproxy.listeners.publicServiceEnabled" . | eq "true") -}}
+  {{- $logfireServiceExtraNames = append $logfireServiceExtraNames (include "logfire.haproxy.listeners.publicServiceName" .) -}}
+{{- end -}}
 {{- $certServices := list
   (dict "serviceName" "logfire-backend")
   (dict "serviceName" "logfire-backend-auth")
-  (dict "serviceName" "logfire-service")
+  (dict "serviceName" "logfire-service" "extraServiceNames" $logfireServiceExtraNames)
   (dict "serviceName" "logfire-frontend-service")
   (dict "serviceName" "logfire-dex")
   (dict "serviceName" "logfire-ff-ingest")

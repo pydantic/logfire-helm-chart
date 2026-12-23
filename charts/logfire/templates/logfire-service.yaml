@@ -17,6 +17,24 @@ spec:
   - name: http
     port: 8080
     targetPort: 8080
+  {{- if and (include "logfire.haproxy.listeners.publicEnabled" . | eq "true") (include "logfire.haproxy.listeners.publicServiceEnabled" . | eq "false") }}
+  - name: http-public
+    port: {{ include "logfire.haproxy.listeners.publicPort" . }}
+    targetPort: {{ include "logfire.haproxy.listeners.publicPort" . }}
+    {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
+    appProtocol: HTTPS
+    {{- end }}
+    protocol: TCP
+  {{- end }}
+  {{- if (include "logfire.haproxy.listeners.privateEnabled" . | eq "true") }}
+  - name: http-private
+    port: {{ include "logfire.haproxy.listeners.privatePort" . }}
+    targetPort: {{ include "logfire.haproxy.listeners.privatePort" . }}
+    {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
+    appProtocol: HTTPS
+    {{- end }}
+    protocol: TCP
+  {{- end }}
   {{- if (include "logfire.grpcIngest.enabled" . | eq "true") }}
   # The only port HTTP/2 is spoken to. The ports above stay HTTP/1.1-compatible,
   # which keeps existing ingest traffic unchanged.
@@ -31,6 +49,40 @@ spec:
   trafficDistribution: {{ . }}
   {{- end }}
   type: ClusterIP
+{{- if (include "logfire.haproxy.listeners.publicServiceEnabled" . | eq "true") }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "logfire.haproxy.listeners.publicServiceName" . }}
+  labels:
+    {{- include "logfire.labels" . | nindent 4 }}
+    {{- include "logfire.workloadLabels" (dict "Values" .Values "serviceName" $serviceName) | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
+  {{- $publicSvcAnnotations := dig "listeners" "public" "service" "annotations" (dict) (.Values.haproxy | default dict) }}
+  {{- if $publicSvcAnnotations }}
+  annotations:
+    {{- toYaml $publicSvcAnnotations | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    {{- include "logfire.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: {{ $serviceName }}
+  ports:
+  - name: http-public
+    port: {{ include "logfire.haproxy.listeners.publicPort" . }}
+    targetPort: {{ include "logfire.haproxy.listeners.publicPort" . }}
+    {{- if (include "logfire.inClusterTls.enabled" . | eq "true") }}
+    appProtocol: HTTPS
+    {{- end }}
+    protocol: TCP
+  {{- $publicTrafficDist := dig "listeners" "public" "service" "trafficDistribution" "" (.Values.haproxy | default dict) }}
+  {{- $defaultTrafficDist := dig "service" "trafficDistribution" "" (index .Values $serviceName | default dict) }}
+  {{- with (default $defaultTrafficDist $publicTrafficDist) }}
+  trafficDistribution: {{ . }}
+  {{- end }}
+  type: ClusterIP
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -97,6 +149,16 @@ spec:
           {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           ports:
             - containerPort: 8080
+            {{- if (include "logfire.haproxy.listeners.publicEnabled" . | eq "true") }}
+            - name: http-public
+              containerPort: {{ include "logfire.haproxy.listeners.publicPort" . }}
+              protocol: TCP
+            {{- end }}
+            {{- if (include "logfire.haproxy.listeners.privateEnabled" . | eq "true") }}
+            - name: http-private
+              containerPort: {{ include "logfire.haproxy.listeners.privatePort" . }}
+              protocol: TCP
+            {{- end }}
             {{- if (include "logfire.grpcIngest.enabled" . | eq "true") }}
             - containerPort: {{ include "logfire.grpcIngest.haproxyPort" . }} # OTLP/gRPC
             {{- end }}
