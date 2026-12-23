@@ -453,12 +453,13 @@ fails with this message wherever the render stops first.
 Chart-owned init containers come first, then the service's own `initContainers`. A user init
 container with the same name replaces `check-db-ready` or `wait-for-absurd-schema`.
 
-`logfire-task-runner` drains the `default` Absurd queue and exits 1 at startup when that queue is
-missing. Only `absurd.create_queue` creates the per-queue tables, and `logfire-backend-migrations`
-calls it through `ensure_queues` right after it installs the `absurd` schema (see
-`logfire_db.migrations.main`). Migrations are a Helm hook only when the bundled Postgres is off
-(see the annotations on that Job), so nothing otherwise orders the two. Waiting for the runner's
-queue makes the dependency explicit rather than leaving it to scheduling order.
+`logfire-task-runner` drains the `default`, `transactional_emails`, and `notifications` Absurd
+queues and exits 1 at startup when one is missing. Only `absurd.create_queue` creates the per-queue
+tables, and `logfire-backend-migrations` calls it through `ensure_queues` right after it installs
+the `absurd` schema (see `logfire_db.migrations.main`). Migrations are a Helm hook only when the
+bundled Postgres is off (see the annotations on that Job), so nothing otherwise orders the two.
+Waiting for the runner's queues makes the dependency explicit rather than leaving it to scheduling
+order.
 
 The post-deploy migrations Job name hashes this output, so keep its whitespace stable.
 */}}
@@ -553,13 +554,17 @@ initContainers:
         import os, time, psycopg
 
         dsn = os.environ["CRUD_PG_DSN"]
+        queues = ("default", "transactional_emails", "notifications")
         while True:
             try:
                 with psycopg.connect(dsn) as conn:
-                    (queue_ready,) = conn.execute("SELECT to_regclass('absurd.t_default')").fetchone()
-                if queue_ready:
+                    missing = [
+                        queue for queue in queues
+                        if conn.execute("SELECT to_regclass(%s)", (f"absurd.t_{queue}",)).fetchone()[0] is None
+                    ]
+                if not missing:
                     break
-                print("Waiting for the 'default' Absurd queue...", flush=True)
+                print(f"Waiting for Absurd queues: {', '.join(missing)}", flush=True)
             except psycopg.OperationalError as exc:
                 print(f"Waiting for postgres: {exc}", flush=True)
             time.sleep(2)
