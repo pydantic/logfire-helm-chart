@@ -31,6 +31,26 @@ Connect each DSN directly to PostgreSQL, or through a connection pooler in trans
 The migration jobs, `logfire-ff-maintenance-scheduler`, and Dex then need a session-mode pool or a direct connection.
 [Connection counts](#connection-counts) lists the default pool size and the variable for each workload.
 
+### TLS and private CA certificates
+
+To verify the server certificate of an external PostgreSQL instance signed by a private CA (for example, AWS RDS, Cloud SQL, or an internal PKI), include `sslmode=verify-full` (or `sslmode=verify-ca`) in your DSNs, set `logfire-dex.config.storage.config.ssl.mode` to match, and configure `postgres.caBundle` with one of `existingConfigMap`, `existingSecret`, or inline `pem`:
+
+```yaml
+postgres:
+  caBundle:
+    existingConfigMap:
+      name: postgres-ca-bundle
+      key: ca.crt
+```
+
+When `postgres.caBundle` is configured (and `dev.deployPostgres` is `false`), the chart:
+
+* Mounts the CA bundle at `/etc/logfire/postgres-ca/ca.crt` and sets `PGSSLROOTCERT=/etc/logfire/postgres-ca/ca.crt` on every PostgreSQL-connecting workload, including the pre-upgrade and post-deploy migration Jobs and the `logfire-task-runner` startup wait container.
+* Sets `storage.config.ssl.caFile: /etc/logfire/postgres-ca/ca.crt` in `logfire-dex` when `logfire-dex.config.storage.type` is `postgres` (unless you set `ssl.caFile` explicitly).
+* Includes the bundle in `logfire-ai-gateway`'s `NODE_EXTRA_CA_CERTS` file. Note that when both `aiGateway.enabled` and `inClusterTls.enabled` are true, `logfire-ai-gateway` currently loads its PostgreSQL CA from `IN_CLUSTER_CA_BUNDLE_PATH` rather than `NODE_EXTRA_CA_CERTS`.
+
+Prefer `existingConfigMap` or `existingSecret` for GitOps deployments. When using inline `postgres.caBundle.pem`, the chart creates `<release>-postgres-ca` as a `pre-install,pre-upgrade` hook ConfigMap (weight `-10`) so migration hooks can mount it on a fresh install, and rolls long-running workloads automatically when the PEM changes.
+
 ### Post-deploy migrations
 
 The `logfire-backend-migrations` hook applies the schema changes of a release, and the upgrade waits for it.

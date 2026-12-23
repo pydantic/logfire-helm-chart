@@ -12,6 +12,9 @@
         {{- with (include "logfire.postgresSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
+        {{- with (include "logfire.postgres.caBundle.checksumAnnotation" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with (include "logfire.redisSecretChecksumAnnotation" (dict "ctx" .) | trim) }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -118,6 +121,9 @@
           {{- include "logfire.pythonObjectStoreEnv" . | nindent 10 }}
           {{- include "logfire.inClusterTls.serverEnv" (dict "ctx" .) | nindent 10 }}
           {{- include "logfire.trustedCa.env" (dict "ctx" . "serviceName" $serviceName) | nindent 10 }}
+          {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" . "serviceName" $serviceName) | trim) }}
+          {{- . | nindent 10 }}
+          {{- end }}
           {{- with (include "logfire.egressProxyEnv" (dict "ctx" . "serviceName" $serviceName) | trim) }}
           {{- . | nindent 10 }}
           {{- end }}
@@ -125,10 +131,10 @@
             {{- . | nindent 10 }}
           {{- end }}
           volumeMounts:
-            {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 12 }}
+            {{- include "logfire.standardVolumeMounts" (dict "ctx" . "serviceName" $serviceName "serverTls" true "postgresCa" true) | nindent 12 }}
             {{- include "logfire.objectStoreVolumeMounts" . | nindent 12 }}
       volumes:
-        {{- include "logfire.standardVolumes" (dict "ctx" . "serviceName" $serviceName "serverTls" true) | nindent 8 }}
+        {{- include "logfire.standardVolumes" (dict "ctx" . "serviceName" $serviceName "serverTls" true "postgresCa" true) | nindent 8 }}
         {{- include "logfire.objectStoreVolumes" . | nindent 8 }}
       terminationGracePeriodSeconds: 30
 {{- template "logfire.autoscaler" (dict "root" $ "serviceName" $serviceName) }}

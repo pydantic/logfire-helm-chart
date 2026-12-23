@@ -453,7 +453,7 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
 {{- $envRef := "^\\$(\\{[A-Za-z_][A-Za-z0-9_]*\\}|[A-Za-z_][A-Za-z0-9_]*)$" -}}
 {{- $gomplateRef := "^\\{\\{[^\\n]+\\}\\}$" -}}
 {{- $inlineSecrets := dict -}}
-{{- $state := dict "useDevPostgresPassword" false "expandEnvDisabled" false "hasExpandEnvSensitive" false -}}
+{{- $state := dict "useDevPostgresPassword" false "usePostgresCaBundle" false "expandEnvDisabled" false "hasExpandEnvSensitive" false -}}
 {{- $userEnvNames := list -}}
 {{- range (include "logfire.serviceEnv" (dict "Values" .Values "serviceName" "logfire-dex") | fromYamlArray) -}}
   {{- if kindIs "map" . -}}
@@ -520,6 +520,31 @@ Returns JSON: {"config": {...}, "inlineSecrets": {...}, "useDevPostgresPassword"
           {{- $_ := set $inlineSecrets $envVar $pwVal -}}
           {{- $_ := set $storageCfg "password" (printf "$%s" $envVar) -}}
         {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if and (eq $storageType "postgres") (include "logfire.postgres.caBundle.enabled" .) -}}
+      {{- $_ := set $state "usePostgresCaBundle" true -}}
+      {{- $ssl := get $storageCfg "ssl" -}}
+      {{- if not (kindIs "map" $ssl) -}}
+        {{- $ssl = dict -}}
+      {{- end -}}
+      {{- $explicitCaFile := false -}}
+      {{- $emptyCaFileKeys := list -}}
+      {{- range $k := keys $ssl | sortAlpha -}}
+        {{- if eq (lower $k) "cafile" -}}
+          {{- if (get $ssl $k | default "" | toString | trim) -}}
+            {{- $explicitCaFile = true -}}
+          {{- else -}}
+            {{- $emptyCaFileKeys = append $emptyCaFileKeys $k -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+      {{- if not $explicitCaFile -}}
+        {{- range $k := $emptyCaFileKeys -}}
+          {{- $_ := unset $ssl $k -}}
+        {{- end -}}
+        {{- $_ := set $ssl "caFile" (include "logfire.postgres.caBundle.filePath" .) -}}
+        {{- $_ := set $storageCfg "ssl" $ssl -}}
       {{- end -}}
     {{- end -}}
   {{- end -}}
@@ -710,6 +735,7 @@ database stays on while password sign-in is on, for installs that have no other 
     "config" $dexConfig
     "inlineSecrets" $inlineSecrets
     "useDevPostgresPassword" (get $state "useDevPostgresPassword")
+    "usePostgresCaBundle" (get $state "usePostgresCaBundle")
     "expandEnvDisabled" (get $state "expandEnvDisabled")
     "hasExpandEnvSensitive" (get $state "hasExpandEnvSensitive")
     | toJson -}}

@@ -115,8 +115,17 @@ spec:
             secretKeyRef:
               name: {{ include "logfire.postgresSecretName" $ctx }}
               key: {{ include "logfire.postgresMigrationKey" (dict "ctx" $ctx "key" "postgresDsn") }}
+        {{- with (include "logfire.postgres.caBundle.env" (dict "ctx" $ctx "serviceName" $serviceName) | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
       volumeMounts:
         {{- include "logfire.tmpVolumeMounts" $ctx | nindent 8 }}
+        {{- with (include "logfire.postgres.caBundle.volumeMount" $ctx | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
   volumes:
     {{- include "logfire.tmpVolume" $ctx | nindent 4 }}
+    {{- with (include "logfire.postgres.caBundle.volume" $ctx | trim) }}
+    {{- . | nindent 4 }}
+    {{- end }}
 {{- end -}}

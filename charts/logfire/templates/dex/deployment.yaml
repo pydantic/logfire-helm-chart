@@ -53,6 +53,11 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include "logfire.configChecksum" (include (print $.Template.BasePath "/dex/configmap.yaml") .) }}
+        {{- if $dex.usePostgresCaBundle }}
+        {{- with (include "logfire.postgres.caBundle.checksumAnnotation" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
         {{- include "logfire.inClusterTls.server.checksumAnnotation" (dict "ctx" . "serviceName" $serviceName) | nindent 8 }}
         {{- if or (not .Values.existingSecret.enabled) (empty .Values.existingSecret.annotations) }}
         {{- include "logfire.logfireSecretChecksumAnnotations" (dict "ctx" . "secrets" (list "logfire-dex-client-secret")) | nindent 8 }}
@@ -153,6 +158,11 @@ spec:
               mountPath: /etc/dex
               readOnly: true
             {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "volumeName" "logfire-incluster-tls" "mountPath" "/etc/dex/tls") | nindent 12 }}
+            {{- if $dex.usePostgresCaBundle }}
+            {{- with (include "logfire.postgres.caBundle.volumeMount" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- end }}
             - name: temp
               mountPath: /tmp
             {{- if (get .Values $serviceName).volumeMounts }}
@@ -163,6 +173,11 @@ spec:
           configMap:
             name: {{ include "logfire.dexSecretName" . }}
         {{- include "logfire.inClusterTls.server.volume" (dict "ctx" . "serviceName" $serviceName "volumeName" "logfire-incluster-tls" "crtPath" "tls.crt" "keyPath" "tls.key") | nindent 8 }}
+        {{- if $dex.usePostgresCaBundle }}
+        {{- with (include "logfire.postgres.caBundle.volume" . | trim) }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
         - name: temp
           emptyDir: {}
         {{- if (get .Values $serviceName).volumes }}

@@ -1,6 +1,115 @@
 {{/*
-In-cluster TLS, trusted CA bundle, and SMTP TLS helpers.
+In-cluster TLS, trusted CA bundle, PostgreSQL CA bundle, and SMTP TLS helpers.
 */}}
+
+{{/*
+External PostgreSQL CA bundle helpers (`postgres.caBundle`).
+Mounts the CA certificate at `/etc/logfire/postgres-ca/ca.crt` directly (no init container needed)
+and sets `PGSSLROOTCERT` across PostgreSQL-connecting workloads (Python `psycopg`/libpq, Rust
+FusionFire, migration jobs, and the task-runner `wait-for-absurd-schema` init container), wires
+`storage.config.ssl.caFile` on `logfire-dex` when using PostgreSQL storage, and feeds the bundle
+into `logfire-ai-gateway`'s `NODE_EXTRA_CA_CERTS` bundle. Ignored when `dev.deployPostgres` is true.
+*/}}
+{{- define "logfire.postgres.caBundle.configMapName" -}}
+{{- printf "%s-postgres-ca" (include "logfire.fullname" . | trunc 51 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "logfire.postgres.caBundle.mountPath" -}}
+/etc/logfire/postgres-ca
+{{- end -}}
+
+{{- define "logfire.postgres.caBundle.filePath" -}}
+/etc/logfire/postgres-ca/ca.crt
+{{- end -}}
+
+{{- define "logfire.postgres.caBundle.source" -}}
+{{- $ca := (.Values.postgres | default dict).caBundle | default dict -}}
+{{- $cmName := dig "existingConfigMap" "name" "" $ca | default "" | toString | trim -}}
+{{- $secName := dig "existingSecret" "name" "" $ca | default "" | toString | trim -}}
+{{- $pem := dig "pem" "" $ca | default "" | toString | replace "\r\n" "\n" | trim -}}
+{{- if .Values.dev.deployPostgres -}}
+{{- dict "enabled" false "kind" "" "name" "" "key" "" "inline" false | toJson -}}
+{{- else if $cmName -}}
+{{- $key := (dig "existingConfigMap" "key" "" $ca | default "" | toString | trim) | default "ca.crt" -}}
+{{- dict "enabled" true "kind" "configMap" "name" $cmName "key" $key "inline" false | toJson -}}
+{{- else if $secName -}}
+{{- $key := (dig "existingSecret" "key" "" $ca | default "" | toString | trim) | default "ca.crt" -}}
+{{- dict "enabled" true "kind" "secret" "name" $secName "key" $key "inline" false | toJson -}}
+{{- else if $pem -}}
+{{- dict "enabled" true "kind" "configMap" "name" (include "logfire.postgres.caBundle.configMapName" .) "key" "ca.crt" "inline" true | toJson -}}
+{{- else -}}
+{{- dict "enabled" false "kind" "" "name" "" "key" "" "inline" false | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.postgres.caBundle.enabled" -}}
+{{- if (include "logfire.postgres.caBundle.source" . | fromJson).enabled -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+`PGSSLROOTCERT` env entry for PostgreSQL-connecting containers.
+Pass `(dict "ctx" . "serviceName" $serviceName)` (plus optional `"skipOverrideCheck" true` for
+init containers that do not render `<service>.env`). Skips rendering if `<service>.env` already
+defines `PGSSLROOTCERT`.
+*/}}
+{{- define "logfire.postgres.caBundle.env" -}}
+{{- $ctx := .ctx -}}
+{{- if include "logfire.postgres.caBundle.enabled" $ctx -}}
+{{- $skip := false -}}
+{{- if and (not .skipOverrideCheck) .serviceName -}}
+  {{- $ownNames := include "logfire.serviceEnvNames" (dict "Values" $ctx.Values "serviceName" .serviceName) | fromJson -}}
+  {{- if hasKey $ownNames "PGSSLROOTCERT" -}}
+    {{- $skip = true -}}
+  {{- end -}}
+{{- end -}}
+{{- if not $skip }}
+- name: PGSSLROOTCERT
+  value: {{ include "logfire.postgres.caBundle.filePath" $ctx }}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.postgres.caBundle.volumeMount" -}}
+{{- if include "logfire.postgres.caBundle.enabled" . -}}
+- name: logfire-postgres-ca
+  mountPath: {{ include "logfire.postgres.caBundle.mountPath" . }}
+  readOnly: true
+{{- end -}}
+{{- end -}}
+
+{{- define "logfire.postgres.caBundle.volume" -}}
+{{- $src := include "logfire.postgres.caBundle.source" . | fromJson -}}
+{{- if $src.enabled -}}
+- name: logfire-postgres-ca
+  {{- if eq $src.kind "configMap" }}
+  configMap:
+    name: {{ $src.name | quote }}
+    items:
+      - key: {{ $src.key | quote }}
+        path: ca.crt
+  {{- else }}
+  secret:
+    secretName: {{ $src.name | quote }}
+    items:
+      - key: {{ $src.key | quote }}
+        path: ca.crt
+  {{- end }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Roll long-running PostgreSQL workloads when inline `postgres.caBundle.pem` changes. Emits nothing
+when `postgres.caBundle` is disabled or backed by an external ConfigMap/Secret.
+*/}}
+{{- define "logfire.postgres.caBundle.checksumAnnotation" -}}
+{{- $src := include "logfire.postgres.caBundle.source" . | fromJson -}}
+{{- if and $src.enabled $src.inline -}}
+{{- $pem := (dig "caBundle" "pem" "" (.Values.postgres | default dict)) | default "" | toString | replace "\r\n" "\n" | trim -}}
+checksum/postgres-ca: {{ $pem | sha256sum }}
+{{- end -}}
+{{- end -}}
 
 {{/*
 The CA bundle that verifies the SMTP server certificate, for relays signed by an internal CA.
@@ -58,6 +167,15 @@ The other in-cluster TLS clients are unaffected. They trust `LOGFIRE_CA_PATH` ex
 {{- if and (has .serviceName (list "logfire-task-runner" "logfire-worker"))
     (include "logfire.smtp.caBundle.source" $ctx) -}}
   {{- $sources = append $sources (dict "bundle" $ctx.Values.smtp.caBundle "path" "smtp-ca.crt") -}}
+{{- end -}}
+{{- if and (eq .serviceName "logfire-ai-gateway")
+    (include "logfire.postgres.caBundle.enabled" $ctx) -}}
+  {{- $pgCa := include "logfire.postgres.caBundle.source" $ctx | fromJson -}}
+  {{- $pgBundle := ternary
+      (dict "existingConfigMap" (dict "name" $pgCa.name "key" $pgCa.key))
+      (dict "existingSecret" (dict "name" $pgCa.name "key" $pgCa.key))
+      (eq $pgCa.kind "configMap") -}}
+  {{- $sources = append $sources (dict "bundle" $pgBundle "path" "postgres-ca.crt") -}}
 {{- end -}}
 {{- dict "sources" $sources | toJson -}}
 {{- end -}}

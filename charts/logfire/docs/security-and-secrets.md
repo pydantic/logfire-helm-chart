@@ -150,6 +150,8 @@ The pods read the certificates when they start. After you change them, restart t
 `smtp.caBundle` still works and adds its CA to the same file in `logfire-task-runner` and `logfire-worker`.
 Use `trustedCaBundle` for new installs.
 
+For external PostgreSQL instances signed by a private CA (`PGSSLROOTCERT` and Dex `storage.config.ssl.caFile`), configure `postgres.caBundle` instead as [TLS and private CA certificates](./databases-and-storage.md#tls-and-private-ca-certificates) describes.
+
 ## Restricted Pod Security
 
 Containers default to a non-root identity, no privilege escalation, dropped capabilities, `RuntimeDefault` seccomp, and a read-only root with writable paths mounted.

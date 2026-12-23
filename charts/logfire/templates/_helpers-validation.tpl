@@ -35,6 +35,10 @@ is reserved. The in-cluster TLS and trusted CA volumes are reserved only while e
   {{- $reservedMountPaths = concat $reservedMountPaths (list "/etc/logfire/trusted-ca-sources"
       "/etc/logfire/trusted-ca") -}}
 {{- end -}}
+{{- if include "logfire.postgres.caBundle.enabled" . -}}
+  {{- $reservedNames = concat $reservedNames (list "logfire-postgres-ca") -}}
+  {{- $reservedMountPaths = concat $reservedMountPaths (list "/etc/logfire/postgres-ca") -}}
+{{- end -}}
 {{- $objectStore := $values.objectStore | default dict -}}
 {{- range $index, $volume := get $objectStore "volumes" | default list -}}
   {{- if has (get $volume "name") $reservedNames -}}
@@ -413,6 +417,20 @@ before any workload rolls out. With dev.deployMaildev the workloads get a placeh
 {{- if and (dig "existingConfigMap" "name" "" $trustedCaBundle)
     (dig "existingSecret" "name" "" $trustedCaBundle) -}}
   {{- fail "trustedCaBundle: specify only one of existingConfigMap.name or existingSecret.name" -}}
+{{- end -}}
+{{- $postgresCaBundle := ($values.postgres | default dict).caBundle | default dict -}}
+{{- $pgCaCm := dig "existingConfigMap" "name" "" $postgresCaBundle | default "" | toString | trim -}}
+{{- $pgCaSec := dig "existingSecret" "name" "" $postgresCaBundle | default "" | toString | trim -}}
+{{- $pgCaPem := dig "pem" "" $postgresCaBundle | default "" | toString | replace "\r\n" "\n" | trim -}}
+{{- $pgCaSources := 0 -}}
+{{- if $pgCaCm }}{{- $pgCaSources = add $pgCaSources 1 }}{{- end -}}
+{{- if $pgCaSec }}{{- $pgCaSources = add $pgCaSources 1 }}{{- end -}}
+{{- if $pgCaPem }}{{- $pgCaSources = add $pgCaSources 1 }}{{- end -}}
+{{- if gt $pgCaSources 1 -}}
+  {{- fail "postgres.caBundle: specify only one of existingConfigMap.name, existingSecret.name, or pem" -}}
+{{- end -}}
+{{- if and $pgCaPem (not (contains "-----BEGIN CERTIFICATE-----" $pgCaPem)) -}}
+  {{- fail "postgres.caBundle.pem must contain a PEM-encoded certificate (missing '-----BEGIN CERTIFICATE-----')." -}}
 {{- end -}}
 
 {{- if include "logfire.inClusterTls.enabled" . | eq "true" -}}
