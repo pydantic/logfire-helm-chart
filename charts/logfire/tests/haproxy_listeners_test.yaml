@@ -218,10 +218,10 @@ tests:
           path: data["haproxy.cfg"]
           pattern: "frontend http-private\\n(?:  [^\\n]*\\n)*?  http-request set-header X-Real-IP %\\[src\\]"
         template: templates/logfire-service-config.yaml
-      # grpc-in (:8444): keeps option forwardfor and strips verified IP + edge token
+      # grpc-in (:8444): keeps option forwardfor and strips verified IP, edge token, and spoofable client/geo headers
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "frontend grpc-in\\n  #[^\\n]*\\n  #[^\\n]*\\n  bind :8444 proto h2\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  http-request del-header X-Logfire-Verified-Client-Ip\\n  http-request del-header X-Logfire-Edge-Token\\n"
+          pattern: "frontend grpc-in\\n  #[^\\n]*\\n  #[^\\n]*\\n  bind :8444 proto h2\\n  option forwardfor\\n(?:  [^\\n]*\\n)*?  http-request del-header X-Logfire-Verified-Client-Ip\\n  http-request del-header X-Logfire-Edge-Token\\n  http-request del-header CF-Connecting-IP\\n  http-request del-header CF-IPCountry\\n  http-request del-header True-Client-IP\\n  http-request del-header X-Client-IP\\n"
         template: templates/logfire-service-config.yaml
 
   - it: couples Gateway HTTPRoute and intake HTTPRoute to logfire-service-public:8081 and falls back to logfire-service:8081 when public.service.enabled is false
@@ -339,7 +339,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "acl edge_token_exempt path -m str /health\\n  acl edge_token_single req\\.hdr_cnt\\(X-Logfire-Edge-Token\\) eq 1\\n  acl edge_token_valid req\\.fhdr\\(X-Logfire-Edge-Token\\),sha2\\(256\\),hex,lower -m str abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\\n  http-request set-var\\(txn\\.edge_token_ok\\) bool\\(true\\) if edge_token_single edge_token_valid\\n  http-request return status 403 content-type text/plain hdr Cache-Control no-store string \"Forbidden\\\\n\" if !edge_token_exempt !\\{ var\\(txn\\.edge_token_ok\\) -m bool \\}"
+          pattern: "acl edge_token_exempt path -m str /health\\n  acl edge_token_single req\\.fhdr_cnt\\(X-Logfire-Edge-Token\\) eq 1\\n  acl edge_token_valid req\\.fhdr\\(X-Logfire-Edge-Token\\),sha2\\(256\\),hex,lower -m str abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\\n  http-request set-var\\(txn\\.edge_token_ok\\) bool\\(true\\) if edge_token_single edge_token_valid\\n  http-request return status 403 content-type text/plain hdr Cache-Control no-store string \"Forbidden\\\\n\" if !edge_token_exempt !\\{ var\\(txn\\.edge_token_ok\\) -m bool \\}"
         template: templates/logfire-service-config.yaml
       - matchRegex:
           path: data["haproxy.cfg"]
@@ -351,7 +351,7 @@ tests:
         template: templates/logfire-service-config.yaml
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "frontend http-in\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(CF-Connecting-IP\\) if \\{ req\\.hdr_cnt\\(CF-Connecting-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(CF-Connecting-IP\\) -m sub , \\}\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n"
+          pattern: "frontend http-in\\n(?:  [^\\n]*\\n)*?  http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(CF-Connecting-IP\\) if \\{ req\\.fhdr_cnt\\(CF-Connecting-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(CF-Connecting-IP\\) -m sub , \\}\\n(?:  http-request del-header [^\\n]+\\n)+  http-request set-header X-Logfire-Verified-Client-Ip %\\[var\\(txn\\.verified_client_ip\\)\\] if \\{ var\\(txn\\.verified_client_ip\\) -m found \\}\\n"
         template: templates/logfire-service-config.yaml
 
   - it: supports public header mode and src mode with acceptProxy and empty exemptPaths
@@ -377,7 +377,7 @@ tests:
           pattern: "frontend http-public\\n  bind :8081 accept-proxy\\n"
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Client-IP\\) if \\{ req\\.hdr_cnt\\(X-Client-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(X-Client-IP\\) -m sub , \\}"
+          pattern: "http-request set-var\\(txn\\.verified_client_ip\\) req\\.hdr_ip\\(X-Client-IP\\) if \\{ req\\.fhdr_cnt\\(X-Client-IP\\) eq 1 \\} !\\{ req\\.fhdr\\(X-Client-IP\\) -m sub , \\}"
       - notMatchRegex:
           path: data["haproxy.cfg"]
           pattern: "edge_token_exempt|frontend http-private"
@@ -527,6 +527,32 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'must be a valid Kubernetes Service name distinct from'
+
+  - it: rejects edgeToken.headerName matching verifiedClientIpHeader
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            edgeToken:
+              headerName: x-logfire-verified-client-ip
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edgeToken\.headerName .* must not equal haproxy\.listeners\.verifiedClientIpHeader'
+
+  - it: rejects edgeToken.headerName matching public.headerName in header mode
+    set:
+      haproxy:
+        listeners:
+          enabled: true
+          public:
+            clientIpMode: header
+            headerName: X-Client-IP
+            edgeToken:
+              headerName: x-client-ip
+    asserts:
+      - failedTemplate:
+          errorPattern: 'edgeToken\.headerName .* must not equal haproxy\.listeners\.public\.headerName'
 
   - it: rejects unknown clientIpMode values
     set:

@@ -172,7 +172,7 @@ data:
       log-format "%ci:%cp [%tr] %ft %b/%s %TR/%Tw/%Tc/%Tr/%Ta %ST %B %CC %CS %tsc %ac/%fc/%bc/%sc/%rc %sq/%bq %hr %hs \"%HM %HPO %HV\""
       timeout client 120s
       {{- if $listenersEnabled }}
-      {{- $grpcStrip := concat (list (dig "listeners" "verifiedClientIpHeader" "X-Logfire-Verified-Client-Ip" $haproxy) (dig "listeners" "public" "edgeToken" "headerName" "" $haproxy)) (dig "listeners" "stripHeaders" (list) $haproxy) }}
+      {{- $grpcStrip := concat (list (dig "listeners" "verifiedClientIpHeader" "X-Logfire-Verified-Client-Ip" $haproxy) (dig "listeners" "public" "edgeToken" "headerName" "" $haproxy)) (dig "listeners" "stripHeaders" (list) $haproxy) (dig "listeners" "internal" "stripHeaders" (list) $haproxy) }}
       {{- include "logfire.haproxy.delHeaders" $grpcStrip | trim | nindent 6 }}
       {{- end }}
       {{- if $accessLogSampling }}

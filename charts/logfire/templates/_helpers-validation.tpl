@@ -549,6 +549,9 @@ fails. */ -}}
   {{- if and $globalEdgeTokHdr (not (regexMatch $hdrRegex $globalEdgeTokHdr)) -}}
     {{- fail (printf "haproxy.listeners.public.edgeToken.headerName must be a valid HTTP header name, got %q." $globalEdgeTokHdr) -}}
   {{- end -}}
+  {{- if and $globalEdgeTokHdr (eq (lower $globalEdgeTokHdr) (lower $verifiedHdr)) -}}
+    {{- fail (printf "haproxy.listeners.public.edgeToken.headerName %q must not equal haproxy.listeners.verifiedClientIpHeader %q." $globalEdgeTokHdr $verifiedHdr) -}}
+  {{- end -}}
   {{- $reservedPorts := list 8080 8181 -}}
   {{- if include "logfire.inClusterTls.enabled" . | eq "true" -}}
     {{- $reservedPorts = append $reservedPorts (int $values.inClusterTls.httpsPort) -}}
@@ -611,6 +614,9 @@ fails. */ -}}
     {{- $edgeTokDigests := get $edgeTok "sha256Digests" | default list -}}
     {{- if and $edgeTokHdr (not (regexMatch $hdrRegex $edgeTokHdr)) -}}
       {{- fail (printf "haproxy.listeners.public.edgeToken.headerName must be a valid HTTP header name, got %q." $edgeTokHdr) -}}
+    {{- end -}}
+    {{- if and $edgeTokHdr (eq $pubMode "header") (eq (lower $edgeTokHdr) (lower (get $pubCfg "headerName" | default "" | toString))) -}}
+      {{- fail (printf "haproxy.listeners.public.edgeToken.headerName %q must not equal haproxy.listeners.public.headerName %q." $edgeTokHdr (get $pubCfg "headerName")) -}}
     {{- end -}}
     {{- if and $edgeTokDigests (not $edgeTokHdr) -}}
       {{- fail "haproxy.listeners.public.edgeToken.headerName is required when sha256Digests is non-empty." -}}

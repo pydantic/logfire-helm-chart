@@ -461,7 +461,7 @@ Input: dict "ctx" <root> "listener" ("internal" | "public" | "private").
 {{- if $exemptPaths }}
 acl edge_token_exempt path -m str {{ join " " $exemptPaths }}
 {{- end }}
-acl edge_token_single req.hdr_cnt({{ $edgeTokenHdr }}) eq 1
+acl edge_token_single req.fhdr_cnt({{ $edgeTokenHdr }}) eq 1
 acl edge_token_valid req.fhdr({{ $edgeTokenHdr }}),sha2(256),hex,lower -m str {{ join " " $lowerDigests }}
 http-request set-var(txn.edge_token_ok) bool(true) if edge_token_single edge_token_valid
 http-request return status 403 content-type text/plain hdr Cache-Control no-store string "Forbidden\n" if{{ if $exemptPaths }} !edge_token_exempt{{ end }} !{ var(txn.edge_token_ok) -m bool }
@@ -473,7 +473,7 @@ http-request set-var(txn.verified_client_ip) req.hdr_ip(X-Forwarded-For,{{ $hopI
   {{- else if eq $mode "header" -}}
     {{- $srcHdr := get $lcfg "headerName" | default "" }}
 # Derive verified client IP from proxy-overwritten single-IP header, strip spoofable headers, and restamp if valid.
-http-request set-var(txn.verified_client_ip) req.hdr_ip({{ $srcHdr }}) if { req.hdr_cnt({{ $srcHdr }}) eq 1 } !{ req.fhdr({{ $srcHdr }}) -m sub , }
+http-request set-var(txn.verified_client_ip) req.hdr_ip({{ $srcHdr }}) if { req.fhdr_cnt({{ $srcHdr }}) eq 1 } !{ req.fhdr({{ $srcHdr }}) -m sub , }
   {{- else if eq $mode "src" }}
 # Derive verified client IP from TCP/PROXY peer address and strip spoofable forwarding headers.
 http-request set-var(txn.verified_client_ip) src
@@ -498,7 +498,7 @@ http-request set-header {{ $verifiedHdr }} %[var(txn.verified_client_ip)] if { v
   {{- if eq $mode "header" -}}
     {{- $srcHdr := get $lcfg "headerName" | default "" }}
 # Internal listener bridge: derive verified client IP from configured single-IP header before stripping.
-http-request set-var(txn.verified_client_ip) req.hdr_ip({{ $srcHdr }}) if { req.hdr_cnt({{ $srcHdr }}) eq 1 } !{ req.fhdr({{ $srcHdr }}) -m sub , }
+http-request set-var(txn.verified_client_ip) req.hdr_ip({{ $srcHdr }}) if { req.fhdr_cnt({{ $srcHdr }}) eq 1 } !{ req.fhdr({{ $srcHdr }}) -m sub , }
     {{- $stripList = concat (list $verifiedHdr $edgeTokenHdr) $globalStrip $listenerStrip -}}
     {{- include "logfire.haproxy.delHeaders" $stripList }}
 http-request set-header {{ $verifiedHdr }} %[var(txn.verified_client_ip)] if { var(txn.verified_client_ip) -m found }
