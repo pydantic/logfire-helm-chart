@@ -228,3 +228,15 @@ egressProxy:
 ```
 
 This sets `EGRESS_PROXY_URL` on `logfire-backend`, `logfire-worker`, `logfire-task-runner`, and `logfire-remote-mcp`. It also accepts a `valueFrom` map (for example `secretKeyRef`) when the proxy URL embeds credentials. Setting `EGRESS_PROXY_URL` in an individual workload's `env` overrides the global value for that workload.
+
+### Requests that do not use the egress proxy
+
+If you restrict outbound traffic, allow these direct HTTPS connections (usually port 443).
+
+Some authentication requests from `logfire-backend` do not use `egressProxy.url`. Allow access to the hosts that serve these documents:
+
+- **OAuth client metadata:** clients such as VS Code and Claude identify themselves with an HTTPS URL, and Logfire fetches it during sign-in.
+- **OAuth protected resource metadata:** Logfire fetches this document from the resource that an OAuth client asks to access.
+- **OIDC discovery and signing keys:** Logfire fetches these from the token issuer during OIDC token exchange.
+
+`logfire-backend`, `logfire-worker`, and `logfire-remote-mcp` also fetch public model prices from `raw.githubusercontent.com` at startup and every hour, even when you do not use AI features. The request sends no usage data. If you block it, Logfire uses the prices bundled with the release.
