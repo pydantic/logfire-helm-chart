@@ -3863,8 +3863,8 @@ sizingPresets:
     logfire-alert-runner:
       resources:
         requests:
-          cpu: "350m"
-          memory: "384Mi"
+          cpu: "500m"
+          memory: "512Mi"
           ephemeral-storage: "512Mi"
       autoscaling:
         minReplicas: 1
@@ -3976,7 +3976,7 @@ sizingPresets:
       sendingQueueBytes: 134217728
       resources:
         requests:
-          cpu: "350m"
+          cpu: "500m"
           memory: "512Mi"
         limits:
           # Prometheus retains series and cumulative state in addition to three export queues.
@@ -4032,7 +4032,6 @@ sizingPresets:
     logfire-alert-runner:
       resources:
         requests:
-          cpu: "500m"
           memory: "1Gi"
     logfire-ff-ingest-processor:
       resources:
@@ -4090,7 +4089,3 @@ sizingPresets:
           cpuAverage: 80
       scratchVolume:
         storage: "128Gi"
-    logfire-otel-collector:
-      resources:
-        requests:
-          cpu: "500m"
