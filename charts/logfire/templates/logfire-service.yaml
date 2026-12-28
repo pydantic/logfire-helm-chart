@@ -45,7 +45,7 @@ spec:
     appProtocol: {{ include "logfire.grpcIngest.appProtocol" . }}
   {{- end }}
   {{- include "logfire.inClusterTls.https.servicePort" (dict "ctx" . "targetPort" .Values.inClusterTls.httpsPort) | nindent 2 }}
-  {{- with dig "service" "trafficDistribution" "" (index .Values $serviceName | default dict) }}
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" .Values "serviceName" $serviceName)) }}
   trafficDistribution: {{ . }}
   {{- end }}
   type: ClusterIP
@@ -76,9 +76,7 @@ spec:
     appProtocol: HTTPS
     {{- end }}
     protocol: TCP
-  {{- $publicTrafficDist := dig "listeners" "public" "service" "trafficDistribution" "" (.Values.haproxy | default dict) }}
-  {{- $defaultTrafficDist := dig "service" "trafficDistribution" "" (index .Values $serviceName | default dict) }}
-  {{- with (default $defaultTrafficDist $publicTrafficDist) }}
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" .Values "serviceName" $serviceName "override" (dig "listeners" "public" "service" dict (.Values.haproxy | default dict)))) }}
   trafficDistribution: {{ . }}
   {{- end }}
   type: ClusterIP

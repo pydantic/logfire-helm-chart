@@ -89,6 +89,9 @@ spec:
       targetPort: {{ get $promValues "port" | default 9090 | int }}
       name: prometheus-http
     {{- end }}
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" .Values "serviceName" $serviceName)) }}
+  trafficDistribution: {{ . }}
+  {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
