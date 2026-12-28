@@ -217,9 +217,9 @@ Each preset gives the query API these resources:
 
 | Preset | CPU request | Memory request | Scratch | Replicas |
 | --- | ---: | ---: | ---: | ---: |
-| `tiny` | 1 | 4 GiB | 1 GiB | 1–6 |
-| `small` | 2 | 8 GiB | 2 GiB | 1–8 |
-| `standard` | 4 | 8 GiB | 6 GiB | 3–8 |
+| `tiny` | 1 | 3 GiB | 1 GiB | 1–6 |
+| `small` | 2 | 6 GiB | 2 GiB | 2–8 |
+| `standard` | 4 | 6 GiB | 6 GiB | 3–16 |
 | `large` | 4 | 8 GiB | 6 GiB | 3–16 |
 
 Without a preset or per-workload resources, the chart sets no Kubernetes CPU or memory requests or limits.
