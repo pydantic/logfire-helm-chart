@@ -694,6 +694,18 @@ fails. */ -}}
   {{- end -}}
 {{- end -}}
 
+{{- /* Validate HAProxy shutdown timing knobs when present. */ -}}
+{{- $haproxyCfg := $values.haproxy | default dict -}}
+{{- if and (kindIs "map" $haproxyCfg) (hasKey $haproxyCfg "preStopSleepSeconds") (not (kindIs "invalid" (index $haproxyCfg "preStopSleepSeconds"))) -}}
+  {{- include "logfire.validateIntRange" (dict "path" "haproxy.preStopSleepSeconds" "val" (index $haproxyCfg "preStopSleepSeconds") "min" 0 "max" 600) -}}
+{{- end -}}
+{{- if and (kindIs "map" $haproxyCfg) (hasKey $haproxyCfg "hardStopAfterSeconds") (not (kindIs "invalid" (index $haproxyCfg "hardStopAfterSeconds"))) -}}
+  {{- include "logfire.validateIntRange" (dict "path" "haproxy.hardStopAfterSeconds" "val" (index $haproxyCfg "hardStopAfterSeconds") "min" 1 "max" 3600) -}}
+{{- end -}}
+{{- if and (kindIs "map" $haproxyCfg) (hasKey $haproxyCfg "terminationGracePeriodSeconds") (not (kindIs "invalid" (index $haproxyCfg "terminationGracePeriodSeconds"))) -}}
+  {{- include "logfire.validateIntRange" (dict "path" "haproxy.terminationGracePeriodSeconds" "val" (index $haproxyCfg "terminationGracePeriodSeconds") "min" 1 "max" 7200) -}}
+{{- end -}}
+
 {{- /* Validate chart-wide, per-service, and dedicated public Service spec.trafficDistribution values,
        and reject non-empty values on headless Services (`clusterIP: None`). */ -}}
 {{- if and (hasKey $values "service") (not (kindIs "invalid" $values.service)) (not (kindIs "map" $values.service)) -}}
