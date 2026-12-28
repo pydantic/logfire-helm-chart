@@ -31,6 +31,9 @@ spec:
     port: 5558
     targetPort: telemetry
     protocol: TCP
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" .Values "serviceName" $serviceName)) }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   type: ClusterIP
 ---
 apiVersion: apps/v1

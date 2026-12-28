@@ -357,6 +357,37 @@ per-workload annotations have final precedence.
 {{- end -}}
 {{- end -}}
 
+{{/*
+Effective `spec.trafficDistribution` for a non-headless Kubernetes Service, or empty string when
+unset. Precedence (first non-nil entry wins):
+1. Optional `override` dict (e.g. `haproxy.listeners.public.service`), when it sets a non-nil
+   `trafficDistribution`.
+2. Per-workload `<serviceName>.service.trafficDistribution`, when non-nil.
+3. Chart-wide `service.trafficDistribution`.
+
+Setting a more specific key to `""` explicitly opts that Service out of inherited defaults.
+Setting it to `null` (or omitting it) inherits from the next level. Never call on headless
+Services (`clusterIP: None`).
+Pass (dict "Values" .Values "serviceName" $serviceName) and optional "override" (dict ...).
+*/}}
+{{- define "logfire.service.trafficDistribution" -}}
+{{- $globalService := .Values.service | default dict -}}
+{{- $val := "" -}}
+{{- if and (kindIs "map" $globalService) (hasKey $globalService "trafficDistribution") (not (kindIs "invalid" (index $globalService "trafficDistribution"))) -}}
+  {{- $val = index $globalService "trafficDistribution" -}}
+{{- end -}}
+{{- $workload := index .Values .serviceName | default dict -}}
+{{- $svcCfg := (kindIs "map" $workload) | ternary (get $workload "service" | default dict) dict -}}
+{{- if and (kindIs "map" $svcCfg) (hasKey $svcCfg "trafficDistribution") (not (kindIs "invalid" (index $svcCfg "trafficDistribution"))) -}}
+  {{- $val = index $svcCfg "trafficDistribution" -}}
+{{- end -}}
+{{- $override := .override | default dict -}}
+{{- if and (kindIs "map" $override) (hasKey $override "trafficDistribution") (not (kindIs "invalid" (index $override "trafficDistribution"))) -}}
+  {{- $val = index $override "trafficDistribution" -}}
+{{- end -}}
+{{- $val | toString -}}
+{{- end -}}
+
 {{- define "logfire.migrationJobName" -}}
 {{- if .ctx.Values.dev.deployPostgres -}}
 {{- printf "%s-%d" .name .ctx.Release.Revision | quote -}}
@@ -643,6 +674,9 @@ spec:
     name: {{ $portName | quote }}
   {{- if not .noHttps }}
   {{- include "logfire.inClusterTls.https.servicePort" (dict "ctx" $ctx "targetPort" (.httpsTargetPort | default "https")) | nindent 2 }}
+  {{- end }}
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" $ctx.Values "serviceName" $serviceName)) }}
+  trafficDistribution: {{ . }}
   {{- end }}
   type: ClusterIP
 {{- end -}}

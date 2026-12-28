@@ -1,0 +1,262 @@
+suite: Service spec.trafficDistribution routing defaults and overrides
+# Verifies opt-in chart-wide default, headless Service exclusion, per-service override/opt-out
+# precedence (including logfire-service-public), and values validation.
+release:
+  name: lf
+  namespace: default
+set:
+  admin.email: test@example.com
+  objectStore.uri: s3://test-bucket
+  dev.deployPostgres: true
+  aiGateway.enabled: true
+  mcp.enabled: true
+  fleet.enabled: true
+  haproxy.listeners.enabled: true
+  logfire-ff-query-worker.enabled: true
+tests:
+  - it: omits spec.trafficDistribution on all Services by default
+    templates:
+      - templates/logfire-service.yaml
+      - templates/logfire-frontend-service.yaml
+      - templates/logfire-backend.yaml
+      - templates/logfire-backend-auth.yaml
+      - templates/logfire-ai-gateway.yaml
+      - templates/logfire-remote-mcp.yaml
+      - templates/logfire-fleet-control.yaml
+      - templates/logfire-opamp.yaml
+      - templates/dex/deployment.yaml
+      - templates/logfire-ff-query-api.yaml
+      - templates/logfire-ff-ingest-processor.yaml
+      - templates/logfire-ff-crud-api.yaml
+      - templates/logfire-otel-collector.yaml
+      - templates/logfire-ff-ingest.yaml
+      - templates/logfire-ff-bcache.yaml
+    asserts:
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-service.yaml
+        documentSelector: {path: metadata.name, value: logfire-service, matchMany: true}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-service.yaml
+        documentSelector: {path: metadata.name, value: logfire-service-public}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-frontend-service.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-backend.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-backend-auth.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-fleet-control.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-opamp.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/dex/deployment.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-query-api.yaml
+        documentSelector: {path: kind, value: Service, matchMany: true}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-crud-api.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-otel-collector.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-ingest.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-bcache.yaml
+        documentSelector: {path: kind, value: Service}
+
+  - it: applies global service.trafficDistribution to all non-headless app Services and skips headless Services
+    set:
+      service.trafficDistribution: PreferSameZone
+    templates:
+      - templates/logfire-service.yaml
+      - templates/logfire-frontend-service.yaml
+      - templates/logfire-backend.yaml
+      - templates/logfire-backend-auth.yaml
+      - templates/logfire-ai-gateway.yaml
+      - templates/logfire-remote-mcp.yaml
+      - templates/logfire-fleet-control.yaml
+      - templates/logfire-opamp.yaml
+      - templates/dex/deployment.yaml
+      - templates/logfire-ff-query-api.yaml
+      - templates/logfire-ff-ingest-processor.yaml
+      - templates/logfire-ff-crud-api.yaml
+      - templates/logfire-otel-collector.yaml
+      - templates/logfire-ff-ingest.yaml
+      - templates/logfire-ff-bcache.yaml
+    asserts:
+      # Non-headless ClusterIP application Services (14 total)
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-service.yaml
+        documentIndex: 0
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-service.yaml
+        documentSelector: {path: metadata.name, value: logfire-service-public}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-frontend-service.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-backend.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-backend-auth.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-ai-gateway.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-remote-mcp.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-fleet-control.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-opamp.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/dex/deployment.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-ff-query-api.yaml
+        documentIndex: 0
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-ff-ingest-processor.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-ff-crud-api.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-otel-collector.yaml
+        documentSelector: {path: kind, value: Service}
+      # Headless Services (clusterIP: None) MUST NOT emit spec.trafficDistribution
+      - equal: {path: spec.clusterIP, value: None}
+        template: templates/logfire-ff-ingest.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-ingest.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.clusterIP, value: None}
+        template: templates/logfire-ff-bcache.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-bcache.yaml
+        documentSelector: {path: kind, value: Service}
+      - equal: {path: spec.clusterIP, value: None}
+        template: templates/logfire-ff-query-api.yaml
+        documentSelector: {path: metadata.name, value: logfire-ff-query-worker}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-query-api.yaml
+        documentSelector: {path: metadata.name, value: logfire-ff-query-worker}
+
+  - it: supports per-service override and explicit empty-string opt-out against global default
+    set:
+      service.trafficDistribution: PreferSameZone
+      logfire-backend.service.trafficDistribution: PreferSameNode
+      logfire-ff-query-api.service.trafficDistribution: ""
+    templates:
+      - templates/logfire-backend.yaml
+      - templates/logfire-ff-query-api.yaml
+      - templates/logfire-ff-crud-api.yaml
+    asserts:
+      - equal: {path: spec.trafficDistribution, value: PreferSameNode}
+        template: templates/logfire-backend.yaml
+        documentSelector: {path: kind, value: Service}
+      - notExists: {path: spec.trafficDistribution}
+        template: templates/logfire-ff-query-api.yaml
+        documentIndex: 0
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        template: templates/logfire-ff-crud-api.yaml
+        documentSelector: {path: kind, value: Service}
+
+  - it: preserves logfire-service and haproxy.listeners.public.service.trafficDistribution precedence
+    set:
+      service.trafficDistribution: PreferSameZone
+      logfire-service.service.trafficDistribution: PreferClose
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - equal: {path: spec.trafficDistribution, value: PreferClose}
+        documentIndex: 0
+      - equal: {path: spec.trafficDistribution, value: PreferClose}
+        documentSelector: {path: metadata.name, value: logfire-service-public}
+
+  - it: lets haproxy.listeners.public.service.trafficDistribution override logfire-service independently
+    set:
+      service.trafficDistribution: PreferSameZone
+      logfire-service.service.trafficDistribution: PreferClose
+      haproxy.listeners.public.service.trafficDistribution: PreferSameNode
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - equal: {path: spec.trafficDistribution, value: PreferClose}
+        documentIndex: 0
+      - equal: {path: spec.trafficDistribution, value: PreferSameNode}
+        documentSelector: {path: metadata.name, value: logfire-service-public}
+
+  - it: lets haproxy.listeners.public.service.trafficDistribution opt out independently
+    set:
+      service.trafficDistribution: PreferSameZone
+      haproxy.listeners.public.service.trafficDistribution: ""
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - equal: {path: spec.trafficDistribution, value: PreferSameZone}
+        documentIndex: 0
+      - notExists: {path: spec.trafficDistribution}
+        documentSelector: {path: metadata.name, value: logfire-service-public}
+
+  - it: lets logfire-service opt-out cascade to logfire-service-public unless public overrides it
+    set:
+      service.trafficDistribution: PreferSameZone
+      logfire-service.service.trafficDistribution: ""
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - notExists: {path: spec.trafficDistribution}
+        documentIndex: 0
+      - notExists: {path: spec.trafficDistribution}
+        documentSelector: {path: metadata.name, value: logfire-service-public}
+
+  - it: rejects invalid global service.trafficDistribution values
+    set:
+      service.trafficDistribution: PreferLocal
+    asserts:
+      - failedTemplate:
+          errorPattern: 'service\.trafficDistribution must be one of PreferSameZone, PreferSameNode, PreferClose, or ""'
+
+  - it: rejects invalid per-service trafficDistribution values
+    set:
+      logfire-backend.service.trafficDistribution: preferSameZone
+    asserts:
+      - failedTemplate:
+          errorPattern: 'logfire-backend\.service\.trafficDistribution must be one of PreferSameZone, PreferSameNode, PreferClose, or ""'
+
+  - it: rejects invalid haproxy.listeners.public.service.trafficDistribution values
+    set:
+      haproxy.listeners.public.service.trafficDistribution: Invalid
+    asserts:
+      - failedTemplate:
+          errorPattern: 'haproxy\.listeners\.public\.service\.trafficDistribution must be one of PreferSameZone, PreferSameNode, PreferClose, or ""'
+
+  - it: rejects non-empty trafficDistribution on headless Services
+    set:
+      logfire-ff-ingest.service.trafficDistribution: PreferSameZone
+    asserts:
+      - failedTemplate:
+          errorPattern: 'logfire-ff-ingest\.service\.trafficDistribution is not supported because logfire-ff-ingest uses a headless Service'

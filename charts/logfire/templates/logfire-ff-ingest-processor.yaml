@@ -26,6 +26,9 @@ spec:
     port: 8012
     targetPort: http
   {{- include "logfire.inClusterTls.https.servicePort" (dict "ctx" . "targetPort" "https") | nindent 2 }}
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" .Values "serviceName" $serviceName)) }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   type: ClusterIP
 ---
 apiVersion: apps/v1

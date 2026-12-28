@@ -18,6 +18,19 @@
 {{- end -}}
 {{- end -}}
 
+{{- /* Fail unless .val is nil, empty, or a supported Kubernetes Service spec.trafficDistribution value. */ -}}
+{{- define "logfire.validateTrafficDistribution" -}}
+{{- $raw := .val -}}
+{{- if not (kindIs "invalid" $raw) -}}
+  {{- if not (kindIs "string" $raw) -}}
+    {{- fail (printf "%s must be a string (PreferSameZone, PreferSameNode, PreferClose, or \"\"), got %v." .path $raw) -}}
+  {{- end -}}
+  {{- if and $raw (not (has $raw (list "PreferSameZone" "PreferSameNode" "PreferClose"))) -}}
+    {{- fail (printf "%s must be one of PreferSameZone, PreferSameNode, PreferClose, or \"\", got %q." .path $raw) -}}
+  {{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/*
 Fail with a clear message when required values are missing or inconsistent. The checks run in
 order, so the first failing check names the error.
@@ -677,6 +690,40 @@ fails. */ -}}
     {{- include "logfire.validateHttpHeader" (dict "path" "haproxy.listeners.internal.headerName" "val" $intHdr) -}}
     {{- if eq (lower $intHdr) (lower $verifiedHdr) -}}
       {{- fail (printf "haproxy.listeners.internal.headerName %q must not equal %q." $intHdr $verifiedHdr) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* Validate chart-wide, per-service, and dedicated public Service spec.trafficDistribution values,
+       and reject non-empty values on headless Services (`clusterIP: None`). */ -}}
+{{- if and (hasKey $values "service") (not (kindIs "invalid" $values.service)) (not (kindIs "map" $values.service)) -}}
+  {{- fail (printf "service must be a mapping (for example service.trafficDistribution), got %v." $values.service) -}}
+{{- end -}}
+{{- $globalService := $values.service | default dict -}}
+{{- if and (kindIs "map" $globalService) (hasKey $globalService "trafficDistribution") -}}
+  {{- include "logfire.validateTrafficDistribution" (dict "path" "service.trafficDistribution" "val" (index $globalService "trafficDistribution")) -}}
+{{- end -}}
+{{- range $tdSvc := list "logfire-service" "logfire-frontend-service" "logfire-backend"
+    "logfire-backend-auth" "logfire-ai-gateway" "logfire-remote-mcp" "logfire-fleet-control"
+    "logfire-opamp" "logfire-dex" "logfire-ff-query-api" "logfire-ff-ingest-processor"
+    "logfire-ff-crud-api" "logfire-otel-collector" -}}
+  {{- $w := index $values $tdSvc | default dict -}}
+  {{- $s := (kindIs "map" $w) | ternary (get $w "service" | default dict) dict -}}
+  {{- if and (kindIs "map" $s) (hasKey $s "trafficDistribution") -}}
+    {{- include "logfire.validateTrafficDistribution" (dict "path" (printf "%s.service.trafficDistribution" $tdSvc) "val" (index $s "trafficDistribution")) -}}
+  {{- end -}}
+{{- end -}}
+{{- $pubListenerSvc := dig "listeners" "public" "service" dict ($values.haproxy | default dict) -}}
+{{- if and (kindIs "map" $pubListenerSvc) (hasKey $pubListenerSvc "trafficDistribution") -}}
+  {{- include "logfire.validateTrafficDistribution" (dict "path" "haproxy.listeners.public.service.trafficDistribution" "val" (index $pubListenerSvc "trafficDistribution")) -}}
+{{- end -}}
+{{- range $headlessSvc := list "logfire-ff-ingest" "logfire-ff-bcache" "logfire-ff-query-worker" -}}
+  {{- $w := index $values $headlessSvc | default dict -}}
+  {{- $s := (kindIs "map" $w) | ternary (get $w "service" | default dict) dict -}}
+  {{- if and (kindIs "map" $s) (hasKey $s "trafficDistribution") (not (kindIs "invalid" (index $s "trafficDistribution"))) -}}
+    {{- $raw := index $s "trafficDistribution" -}}
+    {{- if or (not (kindIs "string" $raw)) (ne $raw "") -}}
+      {{- fail (printf "%s.service.trafficDistribution is not supported because %s uses a headless Service (clusterIP: None)." $headlessSvc $headlessSvc) -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}

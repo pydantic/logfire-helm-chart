@@ -20,6 +20,19 @@ tolerations: []
 # -- topologySpreadConstraints applied to all workloads
 topologySpreadConstraints: []
 
+# -- Default Kubernetes Service settings applied to non-headless application Services.
+service:
+  # -- Default Kubernetes Service `spec.trafficDistribution` for non-headless application Services
+  # (`PreferSameZone` or `PreferSameNode` on Kubernetes >= 1.34; `PreferClose` on Kubernetes
+  # 1.31–1.33). Leave empty to omit `spec.trafficDistribution` and use cluster-default routing.
+  # Pair with balanced multi-zone pod placement (enabled via `spreadAcrossZones: true` in the
+  # `small`, `standard`, and `large` presets, or via `topologySpreadConstraints` on
+  # `topology.kubernetes.io/zone`) so traffic stays in-zone without overloading a single zone.
+  # Per-workload `<service>.service.trafficDistribution` overrides this default; set a workload's
+  # value to `""` to opt that Service out. Headless Services (`logfire-ff-ingest`,
+  # `logfire-ff-bcache-internal`, `logfire-ff-query-worker`) never emit `spec.trafficDistribution`.
+  trafficDistribution: ""
+
 # -- Kubernetes cluster domain for service discovery.
 clusterDomain: cluster.local
 
@@ -1556,7 +1569,9 @@ logfire-remote-mcp:
 #   service:
 #     # -- Service annotations
 #     annotations: {}
-#     # -- Optional Kubernetes Service `spec.trafficDistribution` (K8s >= 1.31, e.g. `PreferClose` or `PreferSameZone`).
+#     # -- Optional per-service Kubernetes `spec.trafficDistribution` override (`PreferSameZone` or
+#     # `PreferSameNode` on K8s >= 1.34; `PreferClose` on K8s 1.31–1.33). Inherits
+#     # `service.trafficDistribution` when omitted/`null`; set to `""` to opt out.
 #     trafficDistribution: ""
 #   replicas: 1
 #   resources:
@@ -2285,9 +2300,12 @@ haproxy:
         name: "logfire-service-public"
         # -- Extra annotations applied to the dedicated public Service.
         annotations: {}
-        # -- Optional `spec.trafficDistribution` override for the dedicated public Service
-        # (defaults to `logfire-service.service.trafficDistribution` when unset).
-        trafficDistribution: ""
+        # -- Optional `spec.trafficDistribution` override for the dedicated public Service.
+        # Inherits `logfire-service.service.trafficDistribution` (and then
+        # `service.trafficDistribution`) when unset (`null`); set to `""` to opt the dedicated
+        # public Service out of inherited defaults.
+        # @default -- nil (inherits `logfire-service.service.trafficDistribution`, then `service.trafficDistribution`)
+        trafficDistribution:
     # -- Private L4 load balancer / PrivateLink HTTP listener (`:8082`).
     # @default -- See below
     private:
