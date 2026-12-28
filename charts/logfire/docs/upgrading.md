@@ -1,6 +1,6 @@
 # Upgrading Self-Hosted Logfire
 
-This guide covers supported upgrade paths, required intermediate stops, rollback boundaries, and external Secret additions across chart series `0.12.x` through `0.16.6`.
+This guide covers supported upgrade paths, required intermediate stops, rollback boundaries, and external Secret additions across chart series `0.12.x` through `0.16.7`.
 
 Always **back up the `crud` and `ff` PostgreSQL databases** before crossing a non-rollbackable boundary or jumping across minor versions.
 
@@ -9,20 +9,22 @@ Always **back up the `crud` and `ff` PostgreSQL databases** before crossing a no
 Follow these stops in order starting from your current chart version. **Bold** stops are mandatory database/storage gates; other stops are strongly recommended checkpoints that isolate large runtime changes or give you a safe rollback point before a one-way migration.
 
 ```text
-0.12.x ─► 0.13.47 (REQUIRED) ─► 0.14.5 ─► 0.15.4 (REQUIRED) ─► 0.16.6
+0.12.x ─► 0.13.47 (REQUIRED) ─► 0.14.5 ─► 0.15.4 (REQUIRED) ─► 0.16.7
 ```
 
 - **From `0.12.x` or `< 0.13.47`:** upgrade to **`0.13.47`**, wait for the `ff.files` backfill and spool drain gates to finish, then continue.
 - **From `0.13.47`:** upgrade to `0.14.5` (you can skip `0.14.0`–`0.14.4`).
 - **From `0.14.x` (`0.14.0`–`0.14.3`):** stopping at `0.14.5` first is recommended (especially with Istio or clusters without `MaxUnavailableStatefulSet`); `0.14.3+` can also go straight to **`0.15.4`**.
 - **From `0.14.5` or `<= 0.15.3`:** you **must** upgrade to **`0.15.4`** before any `0.16.x` release.
-- **From `0.15.4` or `0.16.0`–`0.16.5`:** back up `crud` Postgres and upgrade directly to `0.16.6` (if you are on `0.15.4` and want a reversible `0.16.x` checkpoint before crossing `0.16.6`'s one-way `crud` boundary, you can optionally stop at `0.16.5` first).
+- **From `0.15.4` or `0.16.0`–`0.16.5`:** back up `crud` Postgres and upgrade directly to `0.16.7` (if you are on `0.15.4` and want a reversible `0.16.x` checkpoint before crossing the `0.16.6+` one-way `crud` boundary, you can optionally stop at `0.16.5` first).
+- **From `0.16.6`:** upgrade directly to `0.16.7` (same platform release `f500c58a`, zero DB migrations, reversible back to `0.16.6`).
 
 ## Compatibility & rollback matrix
 
 | Chart version | Platform release (`appVersion`) | Direct upgrade from | Required stop? | `helm rollback` supported? | Summary of upgrade gate / breaking change |
 | --- | --- | --- | --- | --- | --- |
-| **`0.16.6`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **No** (restore `crud` DB backup) | Pre-upgrade migrations drop `crud` columns/plan values read by `<= 0.16.5` (~1–3m quiet window on multi-replica clusters); `logfire-admin-totp-secret` must be ≥ 16 base32 chars; frontend requires matching image (`render-app-config.sh`). Includes `0.16` domain values API (`0.15` keys still work), distroless Python images, tightened HAProxy edge rules, and HAProxy/Dex ConfigMaps. |
+| **`0.16.7`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **Yes to `0.16.6`** (**No** to `<= 0.16.5`; restore `crud` DB backup) | Chart-only release on the same platform release as `0.16.6` (no new DB migrations). Right-sizes `tiny`/`small`/`standard` presets, adds HPA `scaleUp` stabilization across production presets and soft host spreading on `tiny`, optimizes HAProxy (`haproxy:3.4.9`, `1:1000` `2xx`/`3xx` access-log sampling) & nginx ingress, provisions a `1Gi` ephemeral scratch PVC on `logfire-ff-crud-api` under production presets, and adds opt-in external PostgreSQL private CA (`postgres.caBundle`) and 3-port HAProxy listener isolation (`haproxy.listeners`). |
+| **`0.16.6`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **No** to `<= 0.16.5` (restore `crud` DB backup) | Pre-upgrade migrations drop `crud` columns/plan values read by `<= 0.16.5` (~1–3m quiet window on multi-replica clusters); `logfire-admin-totp-secret` must be ≥ 16 base32 chars; frontend requires matching image (`render-app-config.sh`). Includes `0.16` domain values API (`0.15` keys still work), distroless Python images, tightened HAProxy edge rules, and HAProxy/Dex ConfigMaps. |
 | **`0.16.5`** | `v2026-11-27.03` (`ccb9c5cf`) | `0.15.4`, `0.16.x` | Optional | Yes (to `0.15.4` or `0.16.x`) | Optional last reversible `0.16.x` checkpoint before `0.16.6`. |
 | **`0.15.4`** | `v2026-11-20.01` (`9f15587a`) | `0.14.3+`, `0.15.x` | **Yes** (from `<= 0.15.3`) | **No** to `<= 0.14.x`; `helm rollback` only to `0.15.3` | Retires `python-prod` (moves to per-service Python images + `logfire-alert-runner-prod`); removes `serviceAccountName`, `ingress.hostname`, `rateLimits`, `istio.disableSidecarOnKnownWorkloads`; adds post-deploy migration Job. Required before `0.16.x` drops a FusionFire column read by `<= 0.15.3`. |
 | **`0.14.5`** | `v2026-10-23.01` (`b8d349fa`) | `0.13.47`, `0.14.x` | Recommended | Within `0.14.4`–`0.14.5` | Replaces `logfire-ff-cache-byte` with `logfire-ff-bcache` (`bcache` image); switches containers to non-root & read-only rootfs; requires `smtp.fromAddress` when `smtp.host` is set; HAProxy sets upstream `Host` to internal service name; native Istio sidecars. |
@@ -84,9 +86,9 @@ Follow these stops in order starting from your current chart version. **Bold** s
    - Under **Argo CD / `helm template`**, Helm `lookup` cannot inspect live `bcache` PVCs: if you change `sizingPreset`, pin `logfire-ff-bcache.disk.storage` to your existing PVC size (see [Databases, Storage & Sizing](databases-and-storage.md)).
 4. **Rollback boundary:** You cannot downgrade from `0.15.x` back to `0.14.x` (alert evaluation moved to `logfire-alert-runner`).
 
-### Hop 4: `0.15.4` (or `0.16.x`) → `0.16.6` (One-way `crud` DB boundary)
+### Hop 4: `0.15.4` (or `0.16.x`) → `0.16.6` / `0.16.7` (One-way `crud` DB boundary from `<= 0.16.5`)
 
-*(If you are on `0.15.4` and want a reversible `0.16.x` checkpoint first, you can optionally stop at `0.16.5` — which still rolls back to `0.15.4`, never `<= 0.15.3` — before continuing to `0.16.6`.)*
+*(If you are on `0.15.4` and want a reversible `0.16.x` checkpoint first, you can optionally stop at `0.16.5` — which still rolls back to `0.15.4`, never `<= 0.15.3` — before continuing to `0.16.7`. Upgrading from `0.16.6` to `0.16.7` requires no DB migrations and supports direct `helm rollback` to `0.16.6`.)*
 
 1. **Back up the `crud` PostgreSQL database first.** Pre-upgrade migrations remove columns and plan values read by `<= 0.16.5`. `helm rollback` reports success, but the organization list and read-token queries then return HTTP 500 unless you restore the `crud` DB backup (or upgrade forward again).
 2. **Check `logfire-admin-totp-secret` length** (only if using `admin.existingSecret`; chart-generated secrets are already long enough). It must be at least 16 base32 characters excluding trailing `=`:
@@ -100,7 +102,11 @@ Follow these stops in order starting from your current chart version. **Bold** s
    - **HAProxy edge rules:** exact-origin CORS only, unconditional `X-Forwarded-Host` from `Host`, `:port` hostnames rejected when `ingress.enabled` or `gateway.enabled` is true.
    - **HAProxy & Dex ConfigMaps:** `logfire-haproxy-config` and `<fullname>-dex-config` (e.g. `<release>-logfire-dex-config`) move from `Secret` to `ConfigMap`. **Argo CD users with `Prune=false`** should delete the superseded `Secret/logfire-haproxy-config` and `Secret/<fullname>-dex-config` after rollout. Remove `DEX_EXPAND_ENV=false` and replace `$VAR` inside `staticClients[].secret` / `staticPasswords[].hash` with `secretEnv` / `hashFromEnv`.
    - **Optional Fleet (`fleet.enabled: true`):** add `logfire-fleet-transport-token` (≥ 32 chars) to `existingSecret`, mirror `logfire-opamp` and `logfire-fleet-control-prod`, and add their TLS Secrets if using `inClusterTls.certs.mode=existingSecrets`.
-6. **Images:** Mirror `f500c58a` images. Do not pin an older `logfire-frontend-service` image tag (container startup now runs `sh /docker-entrypoint.d/render-app-config.sh`).
+6. **Images:** Mirror `f500c58a` images (and `haproxy:3.4.9` for `0.16.7`, pinned from floating `3.4`). Do not pin an older `logfire-frontend-service` image tag (container startup now runs `sh /docker-entrypoint.d/render-app-config.sh`).
+7. **Storage, logging, & rollout notes (`0.16.7`):**
+   - **Scratch PVC (`logfire-ff-crud-api`):** `tiny`, `small`, `standard`, and `large` provision a `1Gi` generic ephemeral PVC per `logfire-ff-crud-api` pod using `defaultStorageClassName` (or the cluster default `StorageClass`). Set `logfire-ff-crud-api.scratchVolume: null` to keep `emptyDir`.
+   - **HAProxy access-log sampling:** `2xx`/`3xx` access logs now default to `1:1000` sampling (`4xx`/`5xx` and connection errors stay unsampled). Set `haproxy.accessLogSampling: ""` if you require unsampled `2xx`/`3xx` access logs.
+   - **Graceful worker drain & `large` Postgres pool:** Production presets set `terminationGracePeriodSeconds: 600` on `logfire-ff-maintenance-worker` (`300` on `logfire-ff-compaction-worker`); pass `--timeout 10m` (or higher) to `helm upgrade --wait` on `0.16.7+` so active maintenance drains do not hit Helm's 5-minute default timeout. On `large`, `logfire-ff-ingest-processor` raises `FF_PG_POOL_MAX_CONNECTIONS` from `32` to `64` per pod.
 
 ---
 

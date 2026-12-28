@@ -2183,6 +2183,7 @@ image:
 # -- HAProxy image and tuning configuration (used by `logfire-service`)
 # @default -- See below
 haproxy:
+  # -- HAProxy container image configuration.
   image:
     repository: haproxy
     tag: "3.4.9"
@@ -2915,6 +2916,21 @@ sizingPresets:
           policies:
             - type: Percent
               value: 50
+              periodSeconds: 60
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+          selectPolicy: Max
+        scaleDown: *productionHpaScaleDown
+      # Periodic maintenance waves (e.g. continuous MV refreshes) burst CPU for ~10-30s;
+      # wait 120s before scaling up so brief bursts do not flap replicas while sustained
+      # backlogs still ramp normally.
+      logfire-ff-maintenance-worker:
+        scaleUp:
+          stabilizationWindowSeconds: 120
+          policies:
+            - type: Percent
+              value: 100
               periodSeconds: 60
             - type: Pods
               value: 2

@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.7-rc.3](https://img.shields.io/badge/Version-0.16.7--rc.3-informational?style=flat-square) ![AppVersion: f500c58a](https://img.shields.io/badge/AppVersion-f500c58a-informational?style=flat-square)
+![Version: 0.16.7](https://img.shields.io/badge/Version-0.16.7-informational?style=flat-square) ![AppVersion: f500c58a](https://img.shields.io/badge/AppVersion-f500c58a-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -26,7 +26,7 @@ Shipped inside the chart under `docs/` and version-locked to each chart tag:
 | [Databases, Storage & Sizing](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/databases-and-storage.md) | PostgreSQL 16+ (extensions, owner, TLS/`postgres.caBundle`, post-deploy migrations), Connection poolers (PgBouncer & connection counts), Object storage & bucket settings, Redis / Memorystore for Valkey, Sizing presets & resizing bcache PVCs |
 | [Security, TLS & External Secrets](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/security-and-secrets.md) | Argo CD / ExternalSecrets / Stakater Reloader, `valueFrom` credentials, In-cluster HTTPS (`inClusterTls`), Private CA certificates (`trustedCaBundle`), Restricted Pod Security |
 | [Authentication & Optional Features](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/features.md) | Dex SSO & sign-in settings, Organization creation & group mappings, Admin bootstrap API keys, AI models, Alert runner (Slack/PagerDuty), Fleet (OpAMP), AI Gateway, Remote MCP |
-| [Upgrading & Compatibility Matrix](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/upgrading.md) | Recommended upgrade ladder (`0.12.x` → `0.16.6`), required intermediate stops, rollback boundaries, per-hop checklists, and `existingSecret` key matrix |
+| [Upgrading & Compatibility Matrix](https://github.com/pydantic/logfire-helm-chart/blob/main/charts/logfire/docs/upgrading.md) | Recommended upgrade ladder (`0.12.x` → `0.16.7`), required intermediate stops, rollback boundaries, per-hop checklists, and `existingSecret` key matrix |
 
 ## Install the chart
 
@@ -332,6 +332,7 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | grpcIngest.ingressAnnotations | object | `{}` | Annotations for the dedicated gRPC Ingress resource (only rendered when `ingress.enabled` is true). The gRPC Ingress inherits `ingress.annotations` minus conflicting singleton/rewrite annotations (`cert-manager.io/*`, `kubernetes.io/tls-acme`, `nginx.ingress.kubernetes.io/rewrite-target`, `nginx.ingress.kubernetes.io/use-regex`). Keys set here take precedence over both inherited and automatic annotations; set a key to `null` to remove it. |
 | haproxy | object | See below | HAProxy image and tuning configuration (used by `logfire-service`) |
 | haproxy.accessLogSampling | string | `"1:1000"` | Sampling ratio for successful (2xx/3xx) HAProxy access logs, e.g. `"1:1000"`. HTTP 4xx and 5xx responses are always logged unsampled; gRPC application errors returning HTTP 200 with a `grpc-status` trailer remain sampled at `info`. Set to `""` to log every request unsampled. |
+| haproxy.image | object | `{"pullPolicy":"IfNotPresent","repository":"haproxy","tag":"3.4.9"}` | HAProxy container image configuration. |
 | haproxy.listeners | object | See below | Opt-in 3-port HAProxy listener isolation (`:8080` internal, `:8081` public L7 load balancer, `:8082` private L4/NLB/PrivateLink) with header stripping and `X-Logfire-Verified-Client-Ip` normalization on HTTP listeners. Disabled by default (zero diff on existing installs). |
 | haproxy.listeners.enabled | bool | `false` | Enable 3-port listener isolation and `X-Logfire-Verified-Client-Ip` normalization. Lock access to the public (`:8081`) and private (`:8082`) ports (and `:8080` when `internal.clientIpMode: header` is enabled) with a `NetworkPolicy` so in-cluster pods cannot send forged forwarding headers to trusted listeners. |
 | haproxy.listeners.internal | object | See below | Internal / in-cluster HTTP listener (`:8080`, default `logfire-service` port). |
