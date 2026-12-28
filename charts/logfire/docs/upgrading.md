@@ -24,7 +24,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
 
 | Chart version | Platform release (`appVersion`) | Direct upgrade from | Required stop? | `helm rollback` supported? | Summary of upgrade gate / breaking change |
 | --- | --- | --- | --- | --- | --- |
-| **`0.16.8`** (release candidate) | `v2026-12-28.02` (`29010b72`) | `0.15.4`, `0.16.x` | — | **Yes to `0.16.6`–`0.16.7`**, with [an extra step](#roll-back-from-0168) if you use AI Gateway budgets for each app user (**No** to `<= 0.16.5`; restore `crud` DB backup) | Pre-upgrade migrations store AI Gateway end-user budgets under the end-user ID instead of a hash. All SQL queries run in UTC. |
+| **`0.16.8`** (release candidate) | `v2026-12-28.02` (`29010b72`) | `0.15.4`, `0.16.x` | — | **Yes to `0.16.6`–`0.16.7`**, with [a known issue](#roll-back-from-0168) if you use AI Gateway budgets for each app user (**No** to `<= 0.16.5`; restore `crud` DB backup) | Pre-upgrade migrations store AI Gateway end-user budgets under the end-user ID instead of a hash. All SQL queries run in UTC. |
 | **`0.16.7`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **Yes to `0.16.6`** (**No** to `<= 0.16.5`; restore `crud` DB backup) | Chart-only release on the same platform release as `0.16.6` (no new DB migrations). Right-sizes `tiny`/`small`/`standard` presets, adds HPA `scaleUp` stabilization across production presets and soft host spreading on `tiny`, optimizes HAProxy (`haproxy:3.4.9`, `1:1000` `2xx`/`3xx` access-log sampling) & nginx ingress, provisions a `1Gi` ephemeral scratch PVC on `logfire-ff-crud-api` under production presets, and adds opt-in external PostgreSQL private CA (`postgres.caBundle`) and 3-port HAProxy listener isolation (`haproxy.listeners`). |
 | **`0.16.6`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **No** to `<= 0.16.5` (restore `crud` DB backup) | Pre-upgrade migrations drop `crud` columns/plan values read by `<= 0.16.5` (~1–3m quiet window on multi-replica clusters); `logfire-admin-totp-secret` must be ≥ 16 base32 chars; frontend requires matching image (`render-app-config.sh`). Includes `0.16` domain values API (`0.15` keys still work), distroless Python images, tightened HAProxy edge rules, and HAProxy/Dex ConfigMaps. |
 | **`0.16.5`** | `v2026-11-27.03` (`ccb9c5cf`) | `0.15.4`, `0.16.x` | Optional | Yes (to `0.15.4` or `0.16.x`) | Optional last reversible `0.16.x` checkpoint before `0.16.6`. |
@@ -120,29 +120,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
 
 #### Roll back from `0.16.8`
 
-`helm rollback` to `0.16.6` or `0.16.7` needs no extra step unless you use **AI Gateway budgets for each app user**.
-
-If you use these budgets, convert them with [`rollback-end-user-limits.py`](rollback-end-user-limits.py). Without this step, an organization that has a custom limit for an end user gets HTTP 503 for all of its AI Gateway requests after the rollback. The script changes only the two tables that hold these budgets. It keeps the custom limits and the current spend, and you can run it more than once.
-
-1. If a budget covers only selected API keys, delete it. Earlier versions apply it to every credential.
-2. Convert the budgets while `0.16.8` still runs. Custom limits do not apply until the rollback completes, so continue with step 3 immediately:
-   ```sh
-   kubectl exec -i -n <namespace> deploy/logfire-backend -- python - < rollback-end-user-limits.py
-   ```
-3. Roll back, and wait until it completes:
-   ```sh
-   helm rollback <release> <revision> -n <namespace> --wait --timeout 10m
-   ```
-4. Convert what `0.16.8` wrote in between, and restore the earlier table format:
-   ```sh
-   kubectl exec -i -n <namespace> deploy/logfire-backend -- python - finish < rollback-end-user-limits.py
-   ```
-5. Restart the pods that still hold database connections from before step 4. Until you do, spending policy pages can return HTTP 500:
-   ```sh
-   kubectl rollout restart -n <namespace> deploy/logfire-backend deploy/logfire-backend-auth
-   ```
-
-Do not run the script with `finish` while `0.16.8` runs. If you already rolled back, start at step 4. The next upgrade to `0.16.8` converts the budgets again.
+`helm rollback` to `0.16.6` or `0.16.7` needs no extra step unless you use **AI Gateway budgets for each app user**. This is a known issue in the release candidate. If you use them, remove the custom limits and delete the budgets that cover only selected API keys in **AI Gateway → End users** before you roll back. Earlier versions cannot read a custom limit from `0.16.8`: every AI Gateway request of that organization then returns HTTP 503. They also apply a budget for selected API keys to every credential.
 
 ---
 
