@@ -51,6 +51,9 @@ spec:
   - port: {{ $adminPort }}
     targetPort: {{ $adminPort }}
     name: "admin"
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" .Values "serviceName" $serviceName)) }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   type: ClusterIP
 ---
 apiVersion: apps/v1

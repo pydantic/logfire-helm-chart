@@ -23,6 +23,9 @@ spec:
     port: 8011
     targetPort: http
   {{- include "logfire.inClusterTls.https.servicePort" (dict "ctx" . "targetPort" "https") | nindent 2 }}
+  {{- with (include "logfire.service.trafficDistribution" (dict "Values" .Values "serviceName" $serviceName)) }}
+  trafficDistribution: {{ . }}
+  {{- end }}
   type: ClusterIP
 ---
 # Query API finds the pods that execute queries through this headless Service and calls them by
