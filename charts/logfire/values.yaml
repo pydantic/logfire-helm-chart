@@ -2965,6 +2965,20 @@ sizingPresets:
               periodSeconds: 60
           selectPolicy: Max
         scaleDown: *productionHpaScaleDown
+      # Periodic alert evaluation bursts CPU briefly; wait 60s before scaling up
+      # so short evaluation waves do not flap replicas.
+      logfire-alert-runner:
+        scaleUp:
+          stabilizationWindowSeconds: 60
+          policies:
+            - type: Percent
+              value: 100
+              periodSeconds: 60
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+          selectPolicy: Max
+        scaleDown: *productionHpaScaleDown
       # Periodic cron bursts (e.g. SLO status evaluation) run on one pod and finish in <30s;
       # wait 120s before scaling up so brief cron spikes do not flap replicas.
       logfire-worker:
@@ -3085,8 +3099,8 @@ sizingPresets:
       replicas: 1
       resources:
         requests:
-          cpu: "100m"
-          memory: "128Mi"
+          cpu: "50m"
+          memory: "96Mi"
       pdb:
         maxUnavailable: 1
     logfire-fleet-control:
@@ -3094,7 +3108,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
-          memory: "512Mi"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 4
@@ -3109,7 +3123,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "1"
-          memory: "4Gi"
+          memory: "3Gi"
           ephemeral-storage: "1Gi"
       autoscaling:
         minReplicas: 1
@@ -3134,7 +3148,7 @@ sizingPresets:
       spreadAcrossHosts: true
       resources:
         requests:
-          cpu: "100m"
+          cpu: "50m"
           memory: "192Mi"
       autoscaling:
         minReplicas: 1
@@ -3270,13 +3284,13 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
       scratchVolume:
-        storage: "16Gi"
+        storage: "8Gi"
     logfire-ff-maintenance-scheduler:
       maxColdCompactionJobs: 24
       resources:
         requests:
-          cpu: "100m"
-          memory: "192Mi"
+          cpu: "50m"
+          memory: "128Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 1
@@ -3302,7 +3316,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
       scratchVolume:
-        storage: "16Gi"
+        storage: "8Gi"
     logfire-otel-collector:
       # Initial canary value for the exporter sending queue. The bound is byte-based; the exact
       # value is not a memory measurement. Monitor OOMs, receiver refusals, and enqueue failures.
@@ -3329,7 +3343,7 @@ sizingPresets:
       spreadAcrossZones: true
       resources:
         requests:
-          cpu: "100m"
+          cpu: "50m"
           memory: "128Mi"
       autoscaling:
         minReplicas: 2
@@ -3420,8 +3434,8 @@ sizingPresets:
       replicas: 2
       resources:
         requests:
-          cpu: "250m"
-          memory: "256Mi"
+          cpu: "100m"
+          memory: "128Mi"
       pdb:
         maxUnavailable: 1
       spreadAcrossZones: true
@@ -3429,7 +3443,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
-          memory: "512Mi"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 4
@@ -3444,7 +3458,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "2"
-          memory: "8Gi"
+          memory: "6Gi"
           ephemeral-storage: "1Gi"
       autoscaling:
         minReplicas: 2
@@ -3470,7 +3484,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "125m"
-          memory: "256Mi"
+          memory: "192Mi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 6
@@ -3516,8 +3530,8 @@ sizingPresets:
     logfire-alert-runner:
       resources:
         requests:
-          cpu: "250m"
-          memory: "512Mi"
+          cpu: "150m"
+          memory: "384Mi"
           ephemeral-storage: "512Mi"
       autoscaling:
         minReplicas: 1
@@ -3608,13 +3622,13 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
       scratchVolume:
-        storage: "32Gi"
+        storage: "16Gi"
     logfire-ff-maintenance-scheduler:
       maxColdCompactionJobs: 32
       resources:
         requests:
-          cpu: "250m"
-          memory: "256Mi"
+          cpu: "125m"
+          memory: "192Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 2
@@ -3640,7 +3654,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
       scratchVolume:
-        storage: "32Gi"
+        storage: "16Gi"
     logfire-otel-collector:
       spreadAcrossZones: true
       # Initial canary value for the exporter sending queue. The bound is byte-based; the exact
@@ -3648,7 +3662,7 @@ sizingPresets:
       sendingQueueBytes: 67108864
       resources:
         requests:
-          cpu: "250m"
+          cpu: "150m"
           memory: "512Mi"
         limits:
           memory: "512Mi"
@@ -3667,7 +3681,7 @@ sizingPresets:
     logfire-dex:
       resources:
         requests:
-          cpu: "100m"
+          cpu: "50m"
           memory: "128Mi"
       autoscaling:
         minReplicas: 3
@@ -3718,8 +3732,8 @@ sizingPresets:
     logfire-backend-auth:
       resources:
         requests:
-          cpu: "200m"
-          memory: "384Mi"
+          cpu: "100m"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 6
@@ -3732,7 +3746,7 @@ sizingPresets:
     logfire-backend:
       resources:
         requests:
-          cpu: "500m"
+          cpu: "250m"
           memory: "1Gi"
       autoscaling:
         minReplicas: 3
@@ -3746,7 +3760,7 @@ sizingPresets:
     logfire-ai-gateway:
       resources:
         requests:
-          cpu: "150m"
+          cpu: "100m"
           memory: "384Mi"
           ephemeral-storage: "1Gi"
         limits:
@@ -3764,8 +3778,8 @@ sizingPresets:
     logfire-remote-mcp:
       resources:
         requests:
-          cpu: "250m"
-          memory: "640Mi"
+          cpu: "150m"
+          memory: "512Mi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 6
@@ -3781,16 +3795,16 @@ sizingPresets:
       replicas: 2
       resources:
         requests:
-          cpu: "250m"
-          memory: "256Mi"
+          cpu: "100m"
+          memory: "128Mi"
       pdb:
         maxUnavailable: 1
       spreadAcrossZones: true
     logfire-fleet-control:
       resources:
         requests:
-          cpu: "500m"
-          memory: "512Mi"
+          cpu: "250m"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 2
         maxReplicas: 6
@@ -3804,7 +3818,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "4"
-          memory: "8Gi"
+          memory: "6Gi"
           ephemeral-storage: "1Gi"
       autoscaling:
         minReplicas: 3
@@ -3830,7 +3844,7 @@ sizingPresets:
       resources:
         requests:
           cpu: "125m"
-          memory: "512Mi"
+          memory: "256Mi"
       autoscaling:
         minReplicas: 3
         maxReplicas: 6
@@ -3950,13 +3964,13 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
       scratchVolume:
-        storage: "64Gi"
+        storage: "32Gi"
     logfire-ff-maintenance-scheduler:
       maxColdCompactionJobs: 48
       resources:
         requests:
-          cpu: "250m"
-          memory: "256Mi"
+          cpu: "125m"
+          memory: "192Mi"
       autoscaling:
         minReplicas: 1
         maxReplicas: 3
@@ -3982,7 +3996,7 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
       scratchVolume:
-        storage: "64Gi"
+        storage: "32Gi"
     logfire-otel-collector:
       spreadAcrossZones: true
       # Initial canary value for the exporter sending queue. The bound is byte-based; the exact
@@ -4005,9 +4019,14 @@ sizingPresets:
       pdb:
         maxUnavailable: 1
   large:
+    logfire-dex:
+      resources:
+        requests:
+          cpu: "100m"
     logfire-backend-auth:
       resources:
         requests:
+          cpu: "200m"
           memory: "512Mi"
     logfire-backend:
       resources:
@@ -4017,6 +4036,21 @@ sizingPresets:
       resources:
         requests:
           cpu: "250m"
+          memory: "512Mi"
+    logfire-remote-mcp:
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "640Mi"
+    logfire-opamp:
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+    logfire-fleet-control:
+      resources:
+        requests:
+          cpu: "500m"
           memory: "512Mi"
     logfire-frontend-service:
       resources:
@@ -4036,8 +4070,15 @@ sizingPresets:
       autoscaling:
         maxReplicas: 32
     logfire-ff-query-api:
+      resources:
+        requests:
+          memory: "8Gi"
       autoscaling:
         maxReplicas: 16
+    logfire-ff-crud-api:
+      resources:
+        requests:
+          memory: "512Mi"
     logfire-service:
       resources:
         requests:
