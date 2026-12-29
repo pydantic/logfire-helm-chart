@@ -1,6 +1,6 @@
 # logfire
 
-![Version: 0.16.7](https://img.shields.io/badge/Version-0.16.7-informational?style=flat-square) ![AppVersion: f500c58a](https://img.shields.io/badge/AppVersion-f500c58a-informational?style=flat-square)
+![Version: 0.16.8-rc.1](https://img.shields.io/badge/Version-0.16.8--rc.1-informational?style=flat-square) ![AppVersion: 1c878617](https://img.shields.io/badge/AppVersion-1c878617-informational?style=flat-square)
 
 Helm chart for self-hosted Pydantic Logfire
 
@@ -247,7 +247,7 @@ The `cert-manager` subchart deploys only when `dev.deployCertManager: true`. The
 | aiGateway.callOutcomeMetricsEnabled | bool | `false` | Enable AI gateway call-outcome metrics (`GATEWAY_CALL_OUTCOME_METRICS_ENABLED`). |
 | aiGateway.customProviders | list | `[]` | Optional list of custom `Provider` objects (or JSON array string) merged into genai-prices pricing data (`CUSTOM_PROVIDERS_JSON`). |
 | aiGateway.enabled | bool | `false` | Enable the AI gateway service |
-| aiGateway.endUserBudgetsEnabled | bool | `false` | Enable AI gateway end-user budget enforcement (`GATEWAY_END_USER_BUDGETS_ENABLED`). |
+| aiGateway.endUserBudgetsEnabled | bool | `false` | Enforce the older end-user budget rules of `0.16.7` and earlier (`GATEWAY_END_USER_BUDGETS_ENABLED`). Budgets on the AI gateway End users tab do not need it. |
 | aiGateway.existingSecret | object | `{"annotations":{},"enabled":false,"name":""}` | Existing Secret for the AI Gateway with the following keys:  - key (gateway encryption key)  - internalSecret (gateway internal secret) |
 | aiGateway.existingSecret.annotations | object | `{}` | Optional workload annotations for external Secret reload controllers.    Rendered on workloads that consume this existing Secret; not applied to Secret metadata.    Per-workload `annotations` override duplicate keys. |
 | aiGateway.existingSecret.enabled | bool | `false` | Use an existing Secret (recommended for Argo CD users). |

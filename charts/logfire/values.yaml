@@ -1184,7 +1184,7 @@ aiGateway:
   routingMetricsEnabled: false
   # -- Enable AI gateway call-outcome metrics (`GATEWAY_CALL_OUTCOME_METRICS_ENABLED`).
   callOutcomeMetricsEnabled: false
-  # -- Enable AI gateway end-user budget enforcement (`GATEWAY_END_USER_BUDGETS_ENABLED`).
+  # -- Enforce the older end-user budget rules of `0.16.7` and earlier (`GATEWAY_END_USER_BUDGETS_ENABLED`). Budgets on the AI gateway End users tab do not need it.
   endUserBudgetsEnabled: false
   # -- Optional list of custom `Provider` objects (or JSON array string) merged into genai-prices pricing data (`CUSTOM_PROVIDERS_JSON`).
   customProviders: []

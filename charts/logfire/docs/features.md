@@ -224,9 +224,17 @@ aiGateway:
   allowCustomProviderBaseUrls: true        # set false to restrict to vendor base URLs
   routingMetricsEnabled: false             # buffer in gateway + flush in logfire-worker
   callOutcomeMetricsEnabled: false
-  endUserBudgetsEnabled: false
+  endUserBudgetsEnabled: false             # older end-user budget rules only
   customProviders: []                      # extra Provider objects merged into genai-prices
 ```
+
+To limit what each end user of your app spends, use the **End users** tab of the AI Gateway. It is Experimental. To see it, open **Early access**, select **Show experimental features**, and turn on **AI Gateway End users tab**. These budgets do not need `endUserBudgetsEnabled`, which only enforces the older end-user budget rules of `0.16.7` and earlier.
+
+To replace the older rules:
+
+1. Create a budget on the **End users** tab, and add every API key that enforced the older rules to it.
+2. Select **Remove** in the **Remove your old end-user budgets** notice on that tab.
+3. Set `endUserBudgetsEnabled` to `false`.
 
 Per-workload overrides (including extra `env` entries, `replicas`, `resources`, and `autoscaling`) go under `logfire-ai-gateway`.
 
