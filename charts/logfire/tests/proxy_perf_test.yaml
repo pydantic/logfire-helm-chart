@@ -9,7 +9,10 @@ set:
   dev:
     deployPostgres: true
 tests:
-  - it: pins HAProxy image tag, uses lightweight /healthz probes, and sets terminationGracePeriodSeconds
+  - it: pins HAProxy image tag, uses lightweight /healthz probes, and sets shutdown timings
+    capabilities:
+      majorVersion: 1
+      minorVersion: 31
     templates:
       - templates/logfire-service.yaml
     asserts:
@@ -21,7 +24,13 @@ tests:
           value: Deployment
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 65
+          value: 90
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
+          value: 15
         documentSelector:
           path: kind
           value: Deployment
@@ -55,28 +64,199 @@ tests:
           path: kind
           value: Service
 
-  - it: supports optional logfire-service.service.trafficDistribution and custom terminationGracePeriodSeconds
+  - it: supports optional logfire-service.service.trafficDistribution and custom shutdown timings
+    capabilities:
+      majorVersion: 1
+      minorVersion: 31
     set:
       haproxy:
-        terminationGracePeriodSeconds: 90
+        preStopSleepSeconds: 20
+        hardStopAfterSeconds: 75
+        terminationGracePeriodSeconds: 120
       logfire-service:
         service:
           trafficDistribution: PreferClose
     templates:
       - templates/logfire-service.yaml
+      - templates/logfire-service-config.yaml
     asserts:
       - equal:
           path: spec.trafficDistribution
           value: PreferClose
+        template: templates/logfire-service.yaml
         documentSelector:
           path: kind
           value: Service
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 90
+          value: 120
+        template: templates/logfire-service.yaml
         documentSelector:
           path: kind
           value: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
+          value: 20
+        template: templates/logfire-service.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - matchRegex:
+          path: data["haproxy.cfg"]
+          pattern: "(?m)^  hard-stop-after 75s$"
+        template: templates/logfire-service-config.yaml
+
+  - it: floors HAProxy terminationGracePeriodSeconds above preStop + hardStopAfter for --reuse-values upgrades
+    set:
+      haproxy:
+        terminationGracePeriodSeconds: 65
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 80
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: omits HAProxy preStop hook when preStopSleepSeconds is 0
+    capabilities:
+      majorVersion: 1
+      minorVersion: 31
+    set:
+      haproxy:
+        preStopSleepSeconds: 0
+        hardStopAfterSeconds: 30
+        terminationGracePeriodSeconds: 40
+    templates:
+      - templates/logfire-service.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 40
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: rejects out-of-range haproxy.hardStopAfterSeconds
+    set:
+      haproxy:
+        hardStopAfterSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "haproxy\\.hardStopAfterSeconds must be an integer between 1 and 3600"
+
+  - it: rejects out-of-range haproxy.preStopSleepSeconds
+    set:
+      haproxy:
+        preStopSleepSeconds: -1
+    asserts:
+      - failedTemplate:
+          errorPattern: "haproxy\\.preStopSleepSeconds must be an integer between 0 and 600"
+
+  - it: rejects out-of-range haproxy.terminationGracePeriodSeconds
+    set:
+      haproxy:
+        terminationGracePeriodSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "haproxy\\.terminationGracePeriodSeconds must be an integer between 1 and 7200"
+
+  - it: configures KEEP_ALIVE_TIMEOUT and preStop sleep on logfire-remote-mcp
+    capabilities:
+      majorVersion: 1
+      minorVersion: 31
+    set:
+      mcp:
+        enabled: true
+    templates:
+      - templates/logfire-remote-mcp.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KEEP_ALIVE_TIMEOUT
+            value: "620"
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
+          value: 5
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: chunks logfire-intake-httproute matches to at most 8 per rule for Gateway API v1 CRD compliance
+    set:
+      public:
+        hostname: app.example.com
+        intake:
+          - ingest.example.com
+      ingress:
+        enabled: false
+      gateway:
+        enabled: true
+        create: true
+        gatewayClassName: istio
+        timeouts:
+          request: 60s
+    templates:
+      - templates/logfire-gateway-intake-httproute.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.rules
+          count: 2
+      - lengthEqual:
+          path: spec.rules[0].matches
+          count: 8
+      - lengthEqual:
+          path: spec.rules[1].matches
+          count: 2
+      - equal:
+          path: spec.rules[0].matches[0].path
+          value:
+            type: Exact
+            value: /v1/traces
+      - equal:
+          path: spec.rules[0].matches[7].path
+          value:
+            type: Exact
+            value: /.well-known/oauth-protected-resource/v1
+      - equal:
+          path: spec.rules[1].matches[0].path
+          value:
+            type: Exact
+            value: /v1/info
+      - equal:
+          path: spec.rules[1].matches[1].path
+          value:
+            type: Exact
+            value: /health
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - name: logfire-service
+              port: 8080
+      - equal:
+          path: spec.rules[1].backendRefs
+          value:
+            - name: logfire-service
+              port: 8080
+      - equal:
+          path: spec.rules[0].timeouts
+          value:
+            request: 60s
+      - equal:
+          path: spec.rules[1].timeouts
+          value:
+            request: 60s
 
   - it: emits HAProxy global/defaults/resolver/stats tuning, error-preserving log sampling, and O(1) ACLs
     set:
@@ -99,7 +279,7 @@ tests:
           pattern: "(?m)^  maxconn 10000$"
       - matchRegex:
           path: data["haproxy.cfg"]
-          pattern: "(?m)^  hard-stop-after 30s$"
+          pattern: "(?m)^  hard-stop-after 60s$"
       - matchRegex:
           path: data["haproxy.cfg"]
           pattern: "(?m)^  tune\\.ssl\\.cachesize 100000$"
