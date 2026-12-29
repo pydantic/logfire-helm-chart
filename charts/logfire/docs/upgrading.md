@@ -125,7 +125,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
 `helm rollback` to `0.16.6` or `0.16.7` needs no extra step unless you use the **AI Gateway End users tab**, an Experimental feature that `0.16.7` calls **AI Gateway budgets for each app user**. Earlier versions cannot read the custom limits that `0.16.8` stores for an end user.
 
 - **Before you roll back:** in **AI Gateway → End users**, remove the custom limits. Also delete the budgets that cover only selected API keys, because earlier versions apply them to every credential.
-- **If you already rolled back with custom limits in place:** AI Gateway requests that the budget covers return HTTP 503. Upgrade to `0.16.8` again. The gateway recovers, and your limits and spend are kept.
+- **If you already rolled back with custom limits in place:** AI Gateway requests that the budget covers return HTTP 503. Upgrade to `0.16.8` again. The gateway recovers, and your limits and spend are kept. An API key that was in use before the rollback can keep working for a while, because the gateway remembers it. It then fails at the next change to your AI Gateway settings, so do not take a working key as proof that the rollback is safe.
 - **Until you upgrade again:** the spend pages of these budgets, and the spend of one member or API key in any policy, return HTTP 500.
 
 ---
