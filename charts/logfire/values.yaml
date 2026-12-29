@@ -2214,9 +2214,19 @@ haproxy:
   # HTTP 200 with a `grpc-status` trailer remain sampled at `info`. Set to `""` to log every
   # request unsampled.
   accessLogSampling: "1:1000"
+  # -- Seconds the `logfire-service` container sleeps in its `preStop` hook before HAProxy
+  # receives `SIGUSR1` and closes listening sockets. Gives Kubernetes `EndpointSlice` consumers
+  # (GKE NEG, AWS ALB, `kube-proxy`) time to stop sending new connections. Set to `0` to disable
+  # the hook. Native `preStop.sleep` hooks require Kubernetes `1.30+`.
+  preStopSleepSeconds: 15
+  # -- Maximum seconds HAProxy waits for in-flight requests to drain after receiving `SIGUSR1`
+  # (`global.hard-stop-after`). HAProxy exits immediately once active sessions reach zero.
+  hardStopAfterSeconds: 60
   # -- Seconds Kubernetes waits before forcefully killing a terminating `logfire-service` pod.
-  # Covers the 5s preStop sleep plus HAProxy's 30s `hard-stop-after` drain window.
-  terminationGracePeriodSeconds: 65
+  # Covers `preStopSleepSeconds` plus `hardStopAfterSeconds` with a safety margin, and is floored
+  # in the template to `preStopSleepSeconds + hardStopAfterSeconds + 5` so `--reuse-values`
+  # upgrades from older releases never get SIGKILLed mid-drain.
+  terminationGracePeriodSeconds: 90
   # -- Container SecurityContext for the HAProxy proxies. The chart default pins the numeric
   # identity the image already uses, so the kubelet can verify `runAsNonRoot`, applies the
   # portable controls (no privilege escalation, all capabilities dropped, `RuntimeDefault`

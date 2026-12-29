@@ -119,7 +119,20 @@ spec:
       {{- $haproxy := default (dict) .Values.haproxy }}
       {{- $haproxyImage := get $haproxy "image" | default dict }}
       {{- $haproxyPodSecurityContext := get $haproxy "podSecurityContext" | default (include "logfire.podSecurityContext" . | fromJson) }}
-      terminationGracePeriodSeconds: {{ int (get $haproxy "terminationGracePeriodSeconds" | default 65) }}
+      {{- $preStopSleepSeconds := 15 }}
+      {{- if and (hasKey $haproxy "preStopSleepSeconds") (not (kindIs "invalid" (index $haproxy "preStopSleepSeconds"))) }}
+        {{- $preStopSleepSeconds = int (index $haproxy "preStopSleepSeconds") }}
+      {{- end }}
+      {{- $hardStopAfterSeconds := 60 }}
+      {{- if and (hasKey $haproxy "hardStopAfterSeconds") (not (kindIs "invalid" (index $haproxy "hardStopAfterSeconds"))) }}
+        {{- $hardStopAfterSeconds = int (index $haproxy "hardStopAfterSeconds") }}
+      {{- end }}
+      {{- $minGrace := add $preStopSleepSeconds $hardStopAfterSeconds 5 }}
+      {{- $configuredGrace := add $preStopSleepSeconds $hardStopAfterSeconds 15 }}
+      {{- if and (hasKey $haproxy "terminationGracePeriodSeconds") (not (kindIs "invalid" (index $haproxy "terminationGracePeriodSeconds"))) }}
+        {{- $configuredGrace = int (index $haproxy "terminationGracePeriodSeconds") }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ max $configuredGrace $minGrace }}
       {{- include "logfire.securityContext" $haproxyPodSecurityContext | nindent 6 }}
       {{- include "logfire.podScheduling" (dict "Values" .Values "serviceName" $serviceName) | nindent 6}}
       {{- $haproxyDefaults := dict
@@ -144,7 +157,9 @@ spec:
               readOnly: true
             {{- include "logfire.inClusterTls.server.volumeMount" (dict "ctx" . "mountPath" "/usr/local/etc/haproxy/tls") | nindent 12 }}
             {{- include "logfire.inClusterTls.caBundle.volumeMount" (dict "ctx" . "mountPath" "/usr/local/etc/haproxy/ca") | nindent 12 }}
-          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
+          {{- if gt $preStopSleepSeconds 0 }}
+          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" $preStopSleepSeconds) | nindent 10 }}
+          {{- end }}
           ports:
             - containerPort: 8080
             {{- if (include "logfire.haproxy.listeners.publicEnabled" . | eq "true") }}

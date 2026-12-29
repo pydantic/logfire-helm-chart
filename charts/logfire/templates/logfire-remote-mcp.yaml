@@ -37,6 +37,7 @@
           image: '{{ .Values.image.repository | default "" }}{{ include "logfire.pythonImage" (dict "Values" .Values "key" "remoteMcpImage") }}:{{ include "logfire.serviceTag" (dict "Values" .Values "serviceName" $serviceName "Chart" .Chart) }}'
           imagePullPolicy: "{{ .Values.image.pullPolicy }}"
           command: ["python", "-m", "logfire_remote_mcp"]
+          {{- include "logfire.preStopSleep" (dict "ctx" $ "seconds" 5) | nindent 10 }}
           {{- include "logfire.securityContext" $containerSecurityContext | nindent 10 }}
           {{- include "logfire.resources" (dict "Values" .Values "serviceName" $serviceName) | nindent 10 }}
           ports:
@@ -80,6 +81,8 @@
                 fieldPath: status.hostIP
           - name: APP_PORT
             value: {{ $servicePort | quote }}
+          - name: KEEP_ALIVE_TIMEOUT
+            value: "620"
           - name: LOGFIRE_BASE_URL
             value: {{ include "logfire.url" . | quote }}
           - name: FRONTEND_HOST

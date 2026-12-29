@@ -12,6 +12,10 @@
   {{- $nbthread = max 2 (min 8 (div (add $svcCpuMilli 999) 1000)) -}}
 {{- end -}}
 {{- $maxconn := int (get $haproxy "maxconn" | default 10000) -}}
+{{- $hardStopAfterSeconds := 60 -}}
+{{- if and (hasKey $haproxy "hardStopAfterSeconds") (not (kindIs "invalid" (index $haproxy "hardStopAfterSeconds"))) -}}
+  {{- $hardStopAfterSeconds = int (index $haproxy "hardStopAfterSeconds") -}}
+{{- end -}}
 {{- $accessLogSampling := "1:1000" -}}
 {{- if hasKey $haproxy "accessLogSampling" -}}
   {{- $accessLogSampling = get $haproxy "accessLogSampling" | default "" | toString -}}
@@ -37,7 +41,7 @@ data:
       daemon
       nbthread {{ int $nbthread }}
       maxconn {{ $maxconn }}
-      hard-stop-after 30s
+      hard-stop-after {{ $hardStopAfterSeconds }}s
       tune.ssl.cachesize 100000
       tune.ssl.lifetime 600
       tune.h2.initial-window-size 262144
