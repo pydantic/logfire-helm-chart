@@ -24,7 +24,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
 
 | Chart version | Platform release (`appVersion`) | Direct upgrade from | Required stop? | `helm rollback` supported? | Summary of upgrade gate / breaking change |
 | --- | --- | --- | --- | --- | --- |
-| **`0.16.8`** (release candidate) | `v2026-12-28.02` (`29010b72`) | `0.15.4`, `0.16.x` | — | **Yes to `0.16.6`–`0.16.7`**, with [an exception](#roll-back-from-0168) if you use AI Gateway budgets for each app user (**No** to `<= 0.16.5`; restore `crud` DB backup) | Pre-upgrade migrations store AI Gateway end-user budgets under the end-user ID instead of a hash. All SQL queries run in UTC. |
+| **`0.16.8`** (release candidate) | `v2026-12-29.01` (`1c878617`) | `0.15.4`, `0.16.x` | — | **Yes to `0.16.6`–`0.16.7`**, with [an exception](#roll-back-from-0168) if you use the AI Gateway End users tab (**No** to `<= 0.16.5`; restore `crud` DB backup) | Pre-upgrade migrations store AI Gateway end-user budgets under the end-user ID instead of a hash. All SQL queries run in UTC. Lowers query API memory and worker scratch space on `tiny`, `small`, and `standard`. |
 | **`0.16.7`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **Yes to `0.16.6`** (**No** to `<= 0.16.5`; restore `crud` DB backup) | Chart-only release on the same platform release as `0.16.6` (no new DB migrations). Right-sizes `tiny`/`small`/`standard` presets, adds HPA `scaleUp` stabilization across production presets and soft host spreading on `tiny`, optimizes HAProxy (`haproxy:3.4.9`, `1:1000` `2xx`/`3xx` access-log sampling) & nginx ingress, provisions a `1Gi` ephemeral scratch PVC on `logfire-ff-crud-api` under production presets, and adds opt-in external PostgreSQL private CA (`postgres.caBundle`) and 3-port HAProxy listener isolation (`haproxy.listeners`). |
 | **`0.16.6`** | `v2026-12-16.02` (`f500c58a`) | `0.15.4`, `0.16.x` | — | **No** to `<= 0.16.5` (restore `crud` DB backup) | Pre-upgrade migrations drop `crud` columns/plan values read by `<= 0.16.5` (~1–3m quiet window on multi-replica clusters); `logfire-admin-totp-secret` must be ≥ 16 base32 chars; frontend requires matching image (`render-app-config.sh`). Includes `0.16` domain values API (`0.15` keys still work), distroless Python images, tightened HAProxy edge rules, and HAProxy/Dex ConfigMaps. |
 | **`0.16.5`** | `v2026-11-27.03` (`ccb9c5cf`) | `0.15.4`, `0.16.x` | Optional | Yes (to `0.15.4` or `0.16.x`) | Optional last reversible `0.16.x` checkpoint before `0.16.6`. |
@@ -113,14 +113,16 @@ Follow these stops in order starting from your current chart version. **Bold** s
 ### Hop 5: `0.16.6` / `0.16.7` → `0.16.8` (Release candidate)
 
 1. **Back up the `crud` PostgreSQL database first.**
-2. **Images:** Mirror the `29010b72` images. The image names are the same as in `0.16.7`.
+2. **Images:** Mirror the `1c878617` images. The image names are the same as in `0.16.7`.
 3. **SQL that depends on a local time zone:** every query now runs in UTC, including the SQL of scheduled reports. Use `AT TIME ZONE` in the SQL where you need local days or hours.
 4. **AI Gateway spending policies:** while backend pods roll, spending policy pages can return HTTP 500. If you limit spend per end user, some AI Gateway requests can also return HTTP 503 in that window.
 5. **Migration lock:** a migration briefly locks two AI Gateway tables before the new pods start. If the `logfire-backend-migrations` Job fails with a lock timeout, run the upgrade again.
+6. **Query memory on `tiny`, `small`, and `standard`:** the query API requests 25% less memory, and the memory limit of a single query drops with it (`tiny` from 2 GB to 1.5 GB, `small` and `standard` from 4 GB to 3 GB). To keep the old limit, set `logfire-ff-query-api.resources.requests.memory` to `4Gi` on `tiny`, or `8Gi` on `small` and `standard`.
+7. **Older end-user budget rules:** if you created **End-user budgets** rules under **AI Gateway → Spending policies**, or turned them on for an API key, you can no longer add or edit them in the app. Rules you already have stay in force while `aiGateway.endUserBudgetsEnabled` is `true`. To replace them, see [AI Gateway](./features.md#ai-gateway).
 
 #### Roll back from `0.16.8`
 
-`helm rollback` to `0.16.6` or `0.16.7` needs no extra step unless you use **AI Gateway budgets for each app user**, an Early Access feature. Earlier versions cannot read the custom limits that `0.16.8` stores for an end user.
+`helm rollback` to `0.16.6` or `0.16.7` needs no extra step unless you use the **AI Gateway End users tab**, an Experimental feature that `0.16.7` calls **AI Gateway budgets for each app user**. Earlier versions cannot read the custom limits that `0.16.8` stores for an end user.
 
 - **Before you roll back:** in **AI Gateway → End users**, remove the custom limits. Also delete the budgets that cover only selected API keys, because earlier versions apply them to every credential.
 - **If you already rolled back with custom limits in place:** AI Gateway requests that the budget covers return HTTP 503. Upgrade to `0.16.8` again. The gateway recovers, and your limits and spend are kept.
