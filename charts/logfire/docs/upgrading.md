@@ -118,7 +118,7 @@ Follow these stops in order starting from your current chart version. **Bold** s
 4. **AI Gateway spending policies:** while backend pods roll, spending policy pages can return HTTP 500. If you limit spend per end user, some AI Gateway requests can also return HTTP 503 in that window.
 5. **Migration lock:** a migration briefly locks two AI Gateway tables before the new pods start. If the `logfire-backend-migrations` Job fails with a lock timeout, run the upgrade again.
 6. **Query memory on `tiny`, `small`, and `standard`:** the query API requests 25% less memory, and the memory limit of a single query drops with it (`tiny` from 2 GB to 1.5 GB, `small` and `standard` from 4 GB to 3 GB). To keep the old limit, set `logfire-ff-query-api.resources.requests.memory` to `4Gi` on `tiny`, or `8Gi` on `small` and `standard`.
-7. **Older end-user budget rules:** if you created **End-user budgets** rules under **AI Gateway → Spending policies**, or turned them on for an API key, you can no longer add or edit them in the app. Rules you already have stay in force while `aiGateway.endUserBudgetsEnabled` is `true`. To replace them, see [AI Gateway](./features.md#ai-gateway).
+7. **Older end-user budget rules:** if you set `aiGateway.endUserBudgetsEnabled` to `true` and turned on **Enforce end-user budgets** for an API key, you can no longer add or edit those rules in the app. Rules you already have stay in force while the value is `true`. To replace them, see [AI Gateway](./features.md#ai-gateway).
 
 #### Roll back from `0.16.8`
 
